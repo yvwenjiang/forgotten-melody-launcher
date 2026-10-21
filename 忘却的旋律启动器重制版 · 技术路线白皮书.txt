@@ -1,0 +1,336 @@
+忘却的旋律启动器重制版 · 技术路线白皮书
+
+目标：Windows 分发物为单个 .exe，体积控制在 1 MB 以内；不捆绑 JRE，依赖目标机已安装的 Java 8+ 运行时；功能核心为多线程分段下载与经典 Swing 启动界面；技术栈为 Java 8（Swing UI）+ Rust（JNI 下载核心） + ProGuard + femtojar + Launch4j。
+
+1. 架构总览与体积预算
+
+1.1 分层结构
+
+整个系统分为三层，编译产物是三个独立的文件，最终由 Launch4j 组装成一个 EXE：
+
+层 语言 产物 职责
+UI 层 Java 8 / Swing launcher.jar 窗口、按钮、进度条、配置读写、调用 native 方法
+Native 核心 Rust (cdylib) mc_download.dll（与 JAR 并列分发） 多线程 Range 下载、临时文件合并、进度回调
+启动头 C（Launch4j 内置） 忘却的旋律.exe 寻找 JRE、拉起 JVM、加载 launcher.jar
+
+mc_download.dll 不嵌入 JAR 内部，而是放在 EXE/JAR 同一目录下，由 Java 侧 System.loadLibrary 或绝对路径 System.load 加载。这样 JAR 本体可以保持极小，Rust 库的替换也不需要重新打包 JAR。
+
+1.2 体积预算（实测数据基准）
+
+组件 预估体积 依据
+Launch4j 启动头 ~35 KB 原生启动器本体，不含捆绑 JRE
+mc_download.dll（Rust + nyquest） ~366–450 KB strip + opt-level="z" + lto + panic="abort" 后可从 495 KB 降至 366 KB
+launcher.jar（ProGuard + femtojar 后） ~200–350 KB Swing UI + 业务逻辑，无外部依赖；femtojar 单独可减 15–30%，叠加 ProGuard 最高可达 70%
+合计 ~600–850 KB 留出约 15–40% 余量应对调试符号、资源文件膨胀
+
+2. 项目目录结构
+
+建议的 Maven 多模块结构如下，AI 生成代码时应严格遵循这个布局：
+
+```
+forgotten-melody/
+├── pom.xml                          # 父 POM
+├── launcher-java/
+│   ├── pom.xml
+│   └── src/main/java/
+│       └── com/forgottenmelody/
+│           ├── Main.java            # 入口，设置 LookAndFeel
+│           ├── ui/
+│           │   ├── MainFrame.java   # JFrame + 下载队列表格 + 进度条
+│           │   └── ProgressPanel.java
+│           ├── download/
+│           │   ├── DownloadTask.java    # 封装一次下载的生命周期
+│           │   └── NativeBridge.java    # 声明 native 方法 + 回调注册
+│           └── config/
+│               └── ConfigStore.java
+├── native-rust/
+│   ├── Cargo.toml
+│   └── src/
+│       ├── lib.rs                   # JNI 导出函数（Java_... 命名）
+│       ├── downloader.rs            # Range 分段 + 并发编排
+│       └── callback.rs              # JavaVM attach + 进度回调
+├── scripts/
+│   ├── launch4j.xml
+│   └── build.sh / build.ps1        # 串联 Maven → Rust → Launch4j
+└── dist/                            # 最终产物输出目录
+```
+
+关键原则：Java 侧只通过 NativeBridge 与 Rust 交互，所有 JNI 细节隔离在一个类中，方便 ProGuard 保留规则精确匹配。
+
+3. Rust 核心层规格
+
+3.1 Cargo 配置（体积优化的硬性要求）
+
+```toml
+[package]
+name = "mc_download"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+jni = "0.21"
+nyquest = { version = "0.4", features = ["blocking-stream"] }
+nyquest-preset = { version = "0.4", features = ["blocking-stream"] }
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
+```
+
+blocking-stream 特性启用 nyquest 的阻塞流式接口，这是分段下载的基础，同时不引入 tokio 或任何异步运行时。panic = "abort" 不可省略——它会移除栈展开表，是体积从 495 KB 向 366 KB 逼近的关键一步。
+
+3.2 JNI 导出函数命名规范
+
+Rust 侧导出的函数名必须严格遵循 Java_<包名>_<类名>_<方法名>，包名中的 . 替换为 _。假设 Java 类为 com.forgottenmelody.download.NativeBridge，方法为 startDownload，则 Rust 导出符号必须是：
+
+```rust
+#[no_mangle]
+pub extern "system" fn Java_com_forgottenmelody_download_NativeBridge_startDownload(
+    env: JNIEnv,
+    _class: JClass,
+    url: JString,
+    save_path: JString,
+    segment_count: jint,
+) -> jlong { ... }
+```
+
+#[no_mangle] 与 extern "system" 缺一不可，否则 JVM 找不到符号。返回值建议使用 jlong 作为下载句柄，而不是在 FFI 边界上传递复杂结构。
+
+3.3 多线程分段下载的核心策略
+
+不要在每个分片调用时新建 BlockingClient。nyquest 的阻塞 get 快捷函数每次调用都会创建新的内部客户端，文档明确建议“making many requests”时应复用 BlockingClient。正确做法是：在 startDownload 内部创建一个 BlockingClient，由它派生出的请求在 std::thread 中并发执行。
+
+每个分片线程的执行逻辑：
+
+1. 向下载服务器发起带 Range: bytes=start-end 头的 GET 请求；
+2. 从 Response 获取流式读取器，按块写入预分配文件的对应偏移位置（使用 File::seek + write_all，或更安全的 pwrite）；
+3. 每写入一块，更新一个 AtomicU64 累计进度，并按固定间隔（例如每 200 ms） 触发一次 Java 进度回调，避免回调过于频繁拖垮 EDT；
+4. 线程间通过 Arc<AtomicBool> 响应取消。
+
+所有分片完成后，如果下载是“临时分片 + 合并”模式，需要将分片文件按顺序合并为目标文件。更简洁的方案是预先 set_len 为目标文件大小，各线程直接写入不同区间，省去合并步骤。代价是需要事先知道文件总大小（从第一个 Range 响应的 Content-Range 头解析）。
+
+3.4 进度回调：JNI 跨线程的安全写法
+
+这是整个 JNI 集成中最容易出错的地方。JNIEnv 不是线程安全的，不能在 Rust 工作线程中直接使用从主线程传入的 JNIEnv。正确的模式是：
+
+1. 在 JNI_OnLoad 中保存全局 JavaVM 指针（JavaVM 本身是线程安全的）；
+2. 每个 Rust 工作线程在启动时调用 jvm.attach_current_thread() 获取本线程专属的 JNIEnv，该线程生命周期内复用；
+3. 通过 JNIEnv 调用 Java 侧的静态回调方法（例如 NativeBridge.onProgress(long handle, long downloaded, long total)）；
+4. 工作线程结束时，attach_current_thread 返回的 guard 在 drop 时自动 detach。
+
+jni crate 的 JavaVM::singleton() 可以简化全局 VM 的获取。如果使用 scoped 的 attach_current_thread(|env| { ... })，注意它每次闭包调用都会重新 attach，适合短任务，不适合高频回调；长期存活的工作线程应使用持久的 attach guard。
+
+3.5 错误处理与 Panic 边界
+
+panic = "abort" 下，任何 Rust panic 都会直接终止整个 JVM 进程。因此：
+
+· Rust 导出函数内部必须用 catch_unwind 包裹实际逻辑，将 panic 转换为 Java 侧可捕获的异常或错误码；
+· 所有 unwrap() / expect() 替换为显式的 match 或 ?，并在导出层统一转换；
+· 返回 jlong 句柄的函数，失败时返回负数（例如 -1），Java 侧据此抛出 RuntimeException。
+
+4. Java UI 层规格
+
+4.1 Swing 选型与 Java 8 兼容性
+
+Swing 自 Java 1.1 起就是 JDK 的一部分，不需要任何外部依赖，是 Java 8+ 环境下体积和兼容性的最优解。界面风格选择：
+
+· 设置 UIManager.setLookAndFeel("com.sun.java.swing.plaf.windows.WindowsClassicLookAndFeel") 获得 Windows Classic 外观，与“忘却的旋律”的复古定位一致；
+· 该 LookAndFeel 在 Java 8 和更高版本中均存在（Java 8 教程中曾以 “Windows XP / Vista” 命名，实际类名是 WindowsClassic 和 Windows）；
+· 不要依赖系统默认 LookAndFeel，显式设置可以保证跨 JRE 版本的行为一致。
+
+Java 8 的 Swing 不支持 HiDPI 缩放，在高 DPI 显示器上会被 Windows 位图拉伸而模糊。对于“复古启动器”的定位，这通常是可以接受的；如果希望改善，需要引入 Java 9+ 的 -Dsun.java2d.uiScale，但这会破坏 Java 8 兼容性，不建议。
+
+4.2 EDT 与进度更新
+
+所有 Swing 组件的创建和修改必须在 Event Dispatch Thread (EDT) 上进行。Rust 回调来自工作线程，不能直接调用 progressBar.setValue()。正确做法：
+
+```java
+public static void onProgress(long handle, long downloaded, long total) {
+    SwingUtilities.invokeLater(() -> {
+        // 更新对应任务的 JProgressBar
+    });
+}
+```
+
+不要使用 SwingWorker——它的生命周期管理与 native 下载句柄不匹配，会增加不必要的复杂性和类体积。直接使用 SwingUtilities.invokeLater 是最薄、最可控的方式。回调频率由 Rust 侧节流控制，Java 侧不再额外去重。
+
+4.3 Native 方法声明
+
+```java
+package com.forgottenmelody.download;
+
+public final class NativeBridge {
+    static { System.loadLibrary("mc_download"); }
+
+    public static native long startDownload(String url, String savePath, int segmentCount);
+    public static native void cancelDownload(long handle);
+    public static native void freeHandle(long handle);
+
+    // 由 Rust 工作线程通过 JNI 调用，必须为 public static
+    public static void onProgress(long handle, long downloaded, long total) { ... }
+    public static void onComplete(long handle) { ... }
+    public static void onError(long handle, String message) { ... }
+}
+```
+
+System.loadLibrary("mc_download") 会按平台查找 mc_download.dll / .so / .dylib。Windows 分发时，DLL 必须与 EXE 同目录，Launch4j 的 chdir 设为 . 可以保证工作目录正确。
+
+5. 构建流水线（严格顺序）
+
+构建必须按以下顺序执行，任何一步的产物都是下一步的输入：
+
+第 1 步：编译 Rust 动态库
+
+```bash
+cd native-rust
+cargo build --release --target x86_64-pc-windows-msvc
+```
+
+产物为 target/x86_64-pc-windows-msvc/release/mc_download.dll。如果需要 32 位兼容，额外构建 i686-pc-windows-msvc。
+
+第 2 步：编译 Java 并生成 shaded JAR
+
+使用 maven-shade-plugin 生成一个包含所有依赖的 uber JAR（这个项目实际上没有第三方 Java 依赖，shade 的意义主要是设置 Main-Class manifest）。编译目标必须锁定 Java 8：
+
+```xml
+<properties>
+    <maven.compiler.source>1.8</maven.compiler.source>
+    <maven.compiler.target>1.8</maven.compiler.target>
+</properties>
+```
+
+如果使用 JDK 9+ 编译，必须加 --release 8，否则生成的 class 文件版本高于 52.0，Java 8 运行时会抛出 UnsupportedClassVersionError。
+
+第 3 步：ProGuard 收缩与混淆
+
+ProGuard 的 Maven 配置需要以 Java 8 的 rt.jar 作为库路径：
+
+```xml
+<libs>
+    <lib>${java.home}/lib/rt.jar</lib>
+    <lib>${java.home}/lib/jce.jar</lib>
+</libs>
+```
+
+必须保留的规则：
+
+```
+-keepclasseswithmembernames class * {
+    native <methods>;
+}
+-keep class com.forgottenmelody.download.NativeBridge { *; }
+-keepclassmembers class com.forgottenmelody.download.NativeBridge {
+    public static void onProgress(long, long, long);
+    public static void onComplete(long);
+    public static void onError(long, java.lang.String);
+}
+```
+
+第一条规则保留所有 native 方法名，防止 ProGuard 混淆后 Rust 侧的 Java_... 导出符号失配。后续规则显式保留 NativeBridge 及其回调方法，因为 Rust 会通过 JNI 按名称反射调用它们。
+
+体积激进优化选项（在确认兼容性后追加）：
+
+```
+-optimizationpasses 3
+-overloadaggressively
+-repackageclasses ''
+-allowaccessmodification
+```
+
+-repackageclasses '' 将所有类移到默认包，能进一步压缩常量池；但会让堆栈信息可读性变差，对启动器场景可以接受。
+
+第 4 步：femtojar 再压缩
+
+femtojar 以 Maven 插件形式在 package 阶段运行，将 ProGuard 输出的 JAR 重新编码为单一压缩 blob，并通过自定义 BundleBootstrap 类加载器加载：
+
+```xml
+<plugin>
+    <groupId>me.bechberger</groupId>
+    <artifactId>femtojar</artifactId>
+    <version>0.1.6</version>
+    <executions>
+        <execution>
+            <phase>package</phase>
+            <goals><goal>reencode-jars</goal></goals>
+        </execution>
+    </executions>
+    <configuration>
+        <compressionMode>MAX</compressionMode>
+        <bundleResources>true</bundleResources>
+    </configuration>
+</plugin>
+```
+
+顺序很重要：femtojar 在 ProGuard 之后运行。femtojar 自身可选运行 ProGuard，但在 Maven 流水线中应由 ProGuard 插件先产出优化后的 JAR，femtojar 只做 re-encode。compressionMode=MAX 使用 Zopfli 压缩，构建时间较长，但能榨出额外字节。
+
+femtojar 当前定位是 early proof-of-concept，官方建议始终对产物做黑盒测试。如果 femtojar 导致启动失败，回退到仅 ProGuard 的 JAR，体积大概率仍在 1 MB 以内。
+
+第 5 步：Launch4j 生成 EXE
+
+Launch4j 配置的核心是 <dontWrapJar>true</dontWrapJar>：EXE 不内嵌 JAR，而是与 JAR 并列存放，运行时由启动头拉起 javaw 加载 JAR。这使 EXE 本体保持在 ~35 KB 量级，同时 JAR 可以独立替换而无需重新生成 EXE。
+
+```xml
+<launch4jConfig>
+    <dontWrapJar>true</dontWrapJar>
+    <headerType>gui</headerType>
+    <jar>launcher.jar</jar>
+    <outfile>忘却的旋律.exe</outfile>
+    <chdir>.</chdir>
+    <priority>normal</priority>
+    <stayAlive>false</stayAlive>
+    <jre>
+        <path></path>
+        <minVersion>1.8.0</minVersion>
+        <jdkPreference>preferJre</jdkPreference>
+    </jre>
+</launch4jConfig>
+```
+
+minVersion=1.8.0 声明最低 Java 8。jdkPreference=preferJre 优先使用 JRE 而非 JDK，减少不必要的模块加载。chdir=. 保证 DLL 在当前目录可被 System.loadLibrary 找到。
+
+Launch4j 优于 jpackage 的原因：jpackage 的设计目标是自包含（捆绑运行时），不支持“仅打包 JAR 而依赖系统 JRE”的模式。社区中 jlink + launch4j 的组合主要服务于需要精细裁剪运行时的场景；对于本项目“零捆绑、最小分发”的目标，Launch4j 单独使用就是正确的工具。
+
+6. 体积校验与回退策略
+
+6.1 构建后体积检查
+
+每次构建后统计三个文件的总和：
+
+```bash
+ls -l dist/忘却的旋律.exe dist/launcher.jar dist/mc_download.dll
+```
+
+如果总体积超过 1 MB，按以下优先级回退：
+
+1. 检查 Rust DLL 是否真正 strip：size mc_download.dll 或在 Windows 上用 dumpbin /headers 确认没有调试符号。strip = true 在 [profile.release] 中是最低要求。
+2. 确认 femtojar 的 compressionMode 为 MAX，且确实在 ProGuard 之后运行。
+3. 收紧 ProGuard 规则：移除不必要的 -keep，确保 -dontshrink 没有被启用。
+4. 裁剪 Swing 资源：不使用图片图标，只保留最简单的 16x16 图标（或纯代码绘制）。
+5. 如果仍然超标：接受 ~1.1–1.2 MB 的体积，或考虑将 Rust 核心进一步缩减（例如取消多源回退、简化重试逻辑）。
+
+6.2 不可省略的测试
+
+测试项 目的
+在纯净的 Java 8 JRE 上启动 验证 --release 8 字节码兼容性，没有高版本 API 泄漏
+在 Java 11/17/21 JRE 上启动 验证向上兼容性（Swing 和 JNI 在更高版本上是否仍工作）
+ProGuard 后运行完整下载流程 确认 native 方法名和回调方法没有被误删/混淆
+femtojar 产物黑盒测试 femtojar 官方明确要求，字节码转换可能破坏边缘情况
+取消下载 + 重新下载 验证句柄生命周期、临时文件清理、取消信号传播
+
+7. 关键风险清单（AI 编码时必须显式处理）
+
+1. JNI 函数命名失配：Rust 导出符号必须与 Java 完全限定名精确对应。ProGuard 混淆 Java 类名后，如果未保留 NativeBridge，符号会断裂。
+2. JNIEnv 跨线程使用：绝不在工作线程中复用主线程的 JNIEnv；必须通过 JavaVM::attach_current_thread 获取线程本地 env。
+3. EDT 阻塞：任何 Swing 更新必须 SwingUtilities.invokeLater；Rust 回调频率需要节流。
+4. panic = "abort" 下的 panic 即进程死亡：所有导出函数内部 catch_unwind，失败路径返回错误码。
+5. Java 8 rt.jar 路径：ProGuard 在 JDK 9+ 上运行但目标为 Java 8 时，${java.home}/lib/rt.jar 可能不存在（JDK 9+ 用 jrt-fs）。建议在 JDK 8 下执行 ProGuard，或使用 ProGuard 7.x 对模块化 JDK 的支持配置。
+6. Launch4j 的 dontWrapJar 与 DLL 位置：EXE、JAR、DLL 必须在同一目录，chdir=. 不可省略。
+7. femtojar 的 PoC 属性：必须准备“仅 ProGuard”的回退构建配置，并在 CI 中同时产出两个版本以便对比。
+
+总结：这套流水线的体积控制逻辑是乘法关系而非加法关系——Rust 的 366 KB 底子、JAR 经过 ProGuard+femtojar 后的数百 KB、以及 35 KB 的启动头，三者相乘出的最终 EXE 体积有充分的数据支撑落在 600–850 KB。真正的工程风险不在体积，而在 JNI 跨线程回调的正确性和 ProGuard 与 femtojar 的兼容性，这两点必须在编码阶段用 catch_unwind、显式 -keep 规则和双版本构建来对冲。

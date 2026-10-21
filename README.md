@@ -1,0 +1,101 @@
+# 忘却的旋律启动器重制版
+
+按《忘却的旋律启动器重制版 · 技术路线白皮书》实现的 Windows 桌面启动器：
+Java 8 Swing UI + Rust JNI 多线程分段下载核心，最终由 Launch4j 组装为单个 `.exe`（< 1 MB，不捆绑 JRE）。
+
+## 目录结构
+
+```
+forgotten-melody/
+├── pom.xml                    # 父 POM（模块聚合，锁定 Java 8）
+├── launcher-java/             # Java 8 Swing UI
+│   ├── pom.xml                # shade + ProGuard + femtojar 流水线
+│   ├── proguard.pro           # ProGuard 保留规则（JNI 回调、入口、native 方法）
+│   └── src/main/java/com/forgottenmelody/
+│       ├── Main.java          # 入口：Windows Classic L&F + EDT
+│       ├── config/ConfigStore.java      # 配置读写（~/.forgotten-melody/）
+│       ├── download/NativeBridge.java   # JNI 唯一入口 + 回调派发到 EDT
+│       ├── download/DownloadTask.java   # 下载生命周期状态机
+│       └── ui/                # MainFrame / ProgressPanel
+├── native-rust/               # Rust JNI 下载核心（cdylib → mc_download.dll）
+│   ├── Cargo.toml             # nyquest 0.4 + jni 0.21；release 体积优化
+│   └── src/
+│       ├── lib.rs             # JNI_OnLoad + 导出符号 + 句柄注册表
+│       ├── downloader.rs      # Range 探测 / 分段并发下载 / 临时文件合并 / 取消
+│       └── callback.rs        # JavaVM 线程附着 + 节流进度回调
+├── scripts/
+│   ├── launch4j.xml           # dontWrapJar=true, chdir=. , minVersion 1.8.0
+│   ├── build.sh               # Linux/macOS 联调构建
+│   └── build.ps1              # Windows 正式构建（MSVC）
+└── dist/                      # 最终分发物：exe + jar + dll 同目录
+```
+
+## 构建
+
+前置：JDK 8+、Maven、Rust（Windows 需 `x86_64-pc-windows-msvc` 工具链）、Launch4j。
+
+Windows（正式分发）：
+
+```powershell
+.\scripts\build.ps1                # 完整流水线
+.\scripts\build.ps1 -NoProguard    # ProGuard 在 JDK 9+ 下需要 jmods 配置，见下
+```
+
+Linux/macOS（开发联调）：
+
+```bash
+./scripts/build.sh
+```
+
+产物位于 `dist/`：`忘却的旋律.exe`、`launcher.jar`、`mc_download.dll`（Linux 为 `libmc_download.so`）。
+三者必须同目录分发，`chdir=.` 保证 `System.loadLibrary("mc_download")` 能找到 DLL。
+
+## 关键实现说明
+
+- **Java 8 字节码**：JDK 9+ 下由父 POM 的 `jdk9+` profile 自动追加 `--release 8`，
+  产物 class 版本为 52.0，可在 Java 8 与更高版本 JRE 上运行。
+- **JNI 隔离**：所有 JNI 细节集中在 `download.NativeBridge`，Rust 工作线程通过
+  `JavaVM::attach_current_thread_permanently` 获取线程本地 `JNIEnv`，回调经
+  `SwingUtilities.invokeLater` 派发到 EDT，进度按 200ms 节流。
+- **分段下载**：先 `Range: bytes=0-0` 探测服务器是否支持分段与总大小；支持则按
+  分段数并发下载并直接写入预分配文件的偏移区间，不支持则退化为单段顺序下载；
+  完成/取消时合并校验并清理临时文件。
+- **panic = "abort" 与 catch_unwind 的矛盾**（白皮书风险 #4 / 3.5）：
+  `panic = "abort"` 下 `catch_unwind` 实际不生效（进程直接终止）。本实现的真正防护是
+  「库代码内零 panic」——全程 `match` / `?` 显式错误处理，`unwrap`/`expect` 禁用；
+  `catch_unwind` 仅作为 dev 构建（默认 unwind）下的额外兜底保留，并已在 `lib.rs` 注释中说明。
+- **ProGuard 与 JDK 9+**（白皮书风险 #5）：`proguard.pro` 默认用 JDK 8 的
+  `rt.jar`/`jce.jar` 作 libraryjars。在 JDK 9+ 上运行 ProGuard 需将 `launcher-java/pom.xml`
+  中 `proguard` profile 的 `<libs>` 切换为 jmods（如
+  `${java.home}/jmods/java.base.jmod`、`java.desktop.jmod`），或直接使用 JDK 8。
+- **femtojar**（白皮书风险 #7）：为 PoC，仅做 re-encode。若产物启动失败，
+  回退到 `-NoFemtojar` 的仅 ProGuard 版本，体积通常仍在 1 MB 以内。
+
+## 体积预算
+
+| 产物 | 预算 |
+| --- | --- |
+| Launch4j 启动头 | ~35 KB |
+| mc_download.dll | ~366–450 KB |
+| launcher.jar（ProGuard + femtojar） | ~200–350 KB |
+| 合计 | 600–850 KB |
+
+Rust release profile 已启用 `opt-level="z"`、`lto=true`、`codegen-units=1`、
+`panic="abort"`、`strip=true`。本机（Linux）release 实测约 407 KB，落在预算内。
+
+## 测试清单（对应白皮书 6.2）
+
+已在本机完成端到端验证：
+
+- [x] `javac --release 8` 编译通过，class major version = 52
+- [x] 本地 HTTP 服务器 5 MB 分段下载，字节级一致
+- [x] 取消下载：状态流转 CANCELLED、临时文件清理、可重新下载
+- [x] Rust `cargo test` 2 项通过、`cargo build --release` 无警告
+
+待 Windows 真机完成：
+
+- [ ] 纯净 Java 8 JRE 启动
+- [ ] Java 11/17/21 JRE 启动
+- [ ] ProGuard 后完整下载流程（native 方法名与回调保留）
+- [ ] femtojar 产物黑盒测试
+- [ ] Launch4j 生成 EXE + DLL 同目录加载

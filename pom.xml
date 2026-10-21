@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <groupId>com.forgottenmelody</groupId>
+    <artifactId>forgotten-melody</artifactId>
+    <version>1.0.0</version>
+    <packaging>pom</packaging>
+    <name>忘却的旋律启动器重制版</name>
+
+    <modules>
+        <module>launcher-java</module>
+    </modules>
+
+    <properties>
+        <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+        <!-- 目标锁定 Java 8：JDK 9+ 下由 jdk9+ profile 追加 --release 8 -->
+        <maven.compiler.source>1.8</maven.compiler.source>
+        <maven.compiler.target>1.8</maven.compiler.target>
+    </properties>
+
+    <profiles>
+        <!-- JDK 9+ 编译必须加 --release 8，否则 class 版本高于 52.0 会在 Java 8 运行时抛
+             UnsupportedClassVersionError。maven-compiler-plugin 的 release 参数需要 JDK 9+。 -->
+        <profile>
+            <id>jdk9+</id>
+            <activation>
+                <jdk>[9,)</jdk>
+            </activation>
+            <properties>
+                <maven.compiler.release>8</maven.compiler.release>
+            </properties>
+        </profile>
+    </profiles>
+</project>

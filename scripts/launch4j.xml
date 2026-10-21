@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  忘却的旋律启动器 · Launch4j 配置
+  依据白皮书 3.6：
+    - <dontWrapJar>true</dontWrapJar>：EXE 不内嵌 JAR，JAR 与 EXE、DLL 并列存放。
+    - <chdir>.</chdir>：运行期工作目录设为 EXE 所在目录，保证 System.loadLibrary("mc_download")
+      能在当前目录找到 mc_download.dll。
+    - minVersion=1.8.0 / jdkPreference=preferJre：依赖系统 Java 8+，优先 JRE。
+  构建脚本会在 dist/ 目录下调用 launch4j，故 jar/outfile 用相对文件名。
+-->
+<launch4jConfig>
+    <dontWrapJar>true</dontWrapJar>
+    <headerType>gui</headerType>
+    <jar>launcher.jar</jar>
+    <outfile>忘却的旋律.exe</outfile>
+    <errTitle>忘却的旋律启动器</errTitle>
+    <cmdLine></cmdLine>
+    <chdir>.</chdir>
+    <priority>normal</priority>
+    <downloadUrl>https://www.java.com/zh-CN/download/</downloadUrl>
+    <supportUrl></supportUrl>
+    <stayAlive>false</stayAlive>
+    <restartOnCrash>false</restartOnCrash>
+    <manifest></manifest>
+    <icon></icon>
+    <jre>
+        <path></path>
+        <bundledJre64Bit>false</bundledJre64Bit>
+        <bundledJreAsFallback>false</bundledJreAsFallback>
+        <minVersion>1.8.0</minVersion>
+        <maxVersion></maxVersion>
+        <jdkPreference>preferJre</jdkPreference>
+        <runtimeBits>64/32</runtimeBits>
+    </jre>
+    <versionInfo>
+        <fileVersion>1.0.0.0</fileVersion>
+        <txtFileVersion>1.0.0</txtFileVersion>
+        <fileDescription>忘却的旋律启动器重制版</fileDescription>
+        <copyright></copyright>
+        <productVersion>1.0.0.0</productVersion>
+        <txtProductVersion>1.0.0</txtProductVersion>
+        <productName>忘却的旋律启动器</productName>
+        <companyName></companyName>
+        <internalName>forgotten-melody</internalName>
+        <originalFilename>忘却的旋律.exe</originalFilename>
+        <trademarks></trademarks>
+        <language>CHINESE_SIMPLIFIED</language>
+    </versionInfo>
+</launch4jConfig>

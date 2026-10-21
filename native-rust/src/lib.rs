@@ -1,0 +1,130 @@
+//! mc_download —— Rust JNI 多线程分段下载核心。
+//!
+//! 导出符号严格遵循 `Java_<包名>_<类名>_<方法名>` 命名规范，对应
+//! `com.forgottenmelody.download.NativeBridge` 的 native 方法。
+//!
+//! 白皮书 3.5 要求导出函数用 `catch_unwind` 包裹并将失败转换为错误码。这里
+//! 需要澄清一处白皮书的内部矛盾：`panic = "abort"`（3.1）下 `catch_unwind`
+//! 实际不生效（abort 直接终止进程）。因此真正的防护是「库代码内零 panic」——
+//! 不使用 `unwrap` / `expect`，全部走显式 `match` / `?`；`catch_unwind` 仅作为
+//! dev 构建（默认 unwind）下的额外兜底保留。
+
+mod callback;
+mod downloader;
+
+use jni::objects::{JClass, JString};
+use jni::sys::{jint, jlong, JNI_VERSION_1_8};
+use jni::{JNIEnv, JavaVM};
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
+
+/// 活跃下载句柄注册表。Java 侧 `freeHandle` 时从这里移除。
+static HANDLES: OnceLock<Mutex<HashMap<i64, Arc<downloader::DownloadHandle>>>> = OnceLock::new();
+
+/// 单调递增的句柄 id 生成器（从 1 开始，负值保留给错误码）。
+static NEXT_HANDLE: AtomicI64 = AtomicI64::new(1);
+
+fn handles() -> &'static Mutex<HashMap<i64, Arc<downloader::DownloadHandle>>> {
+    HANDLES.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn next_handle() -> i64 {
+    NEXT_HANDLE.fetch_add(1, Ordering::Relaxed)
+}
+
+/// JVM 加载动态库时调用一次：注册 nyquest 后端并保存全局 JavaVM。
+#[no_mangle]
+#[allow(non_snake_case)]
+pub extern "system" fn JNI_OnLoad(
+    vm: *mut jni::sys::JavaVM,
+    _reserved: *mut std::ffi::c_void,
+) -> jint {
+    // nyquest 后端只能注册一次，重复注册会 panic。JNI_OnLoad 按规范只调用一次；
+    // dev 构建（unwind）下 catch_unwind 可捕获意外重复注册。
+    let _ = std::panic::catch_unwind(|| {
+        nyquest_preset::register();
+    });
+
+    match unsafe { JavaVM::from_raw(vm) } {
+        Ok(jvm) => {
+            let _ = callback::set_java_vm(jvm);
+            JNI_VERSION_1_8
+        }
+        Err(_) => 0,
+    }
+}
+
+#[no_mangle]
+#[allow(non_snake_case)]
+pub extern "system" fn Java_com_forgottenmelody_download_NativeBridge_startDownload(
+    mut env: JNIEnv,
+    _class: JClass,
+    url: JString,
+    save_path: JString,
+    segment_count: jint,
+) -> jlong {
+    // 失败统一返回 -1，Java 侧据此视为失败。
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        start_download_impl(&mut env, &url, &save_path, segment_count).unwrap_or(-1)
+    }))
+    .unwrap_or(-1)
+}
+
+fn start_download_impl(
+    env: &mut JNIEnv,
+    url: &JString,
+    save_path: &JString,
+    segment_count: jint,
+) -> Result<i64, String> {
+    let url: String = env
+        .get_string(url)
+        .map_err(|e| format!("读取 url 参数失败: {e}"))
+        .map(String::from)?;
+    let save_path: String = env
+        .get_string(save_path)
+        .map_err(|e| format!("读取 savePath 参数失败: {e}"))
+        .map(String::from)?;
+    let segments = segment_count.clamp(1, 32) as usize;
+
+    if callback::java_vm().is_none() {
+        return Err("JavaVM 未初始化".to_string());
+    }
+    let id = next_handle();
+    let handle = downloader::spawn_download(id, url, save_path, segments)
+        .map_err(|e| format!("启动下载失败: {e}"))?;
+
+    let mut registry = handles().lock().map_err(|_| "句柄注册表锁中毒".to_string())?;
+    registry.insert(id, Arc::clone(&handle));
+    Ok(id)
+}
+
+#[no_mangle]
+#[allow(non_snake_case)]
+pub extern "system" fn Java_com_forgottenmelody_download_NativeBridge_cancelDownload(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+) {
+    let _ = std::panic::catch_unwind(|| {
+        if let Ok(registry) = handles().lock() {
+            if let Some(h) = registry.get(&handle) {
+                h.cancel.store(true, Ordering::Relaxed);
+            }
+        }
+    });
+}
+
+#[no_mangle]
+#[allow(non_snake_case)]
+pub extern "system" fn Java_com_forgottenmelody_download_NativeBridge_freeHandle(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+) {
+    let _ = std::panic::catch_unwind(|| {
+        if let Ok(mut registry) = handles().lock() {
+            registry.remove(&handle);
+        }
+    });
+}

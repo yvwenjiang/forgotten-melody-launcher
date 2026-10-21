@@ -1,0 +1,25 @@
+# 构建产物
+**/target/
+/dist/*
+!/dist/.gitkeep
+
+# 分发物（由构建脚本生成）
+/dist/*.exe
+/dist/*.jar
+/dist/*.dll
+/dist/*.so
+/dist/*.dylib
+
+# Java
+*.class
+
+# IDE
+.idea/
+*.iml
+.vscode/
+
+# 系统
+.DS_Store
+
+# 本地构建中间产物
+*.jar

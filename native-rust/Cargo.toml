@@ -1,0 +1,25 @@
+[package]
+name = "mc_download"
+version = "0.1.0"
+edition = "2021"
+description = "忘却的旋律启动器 · Rust JNI 多线程分段下载核心"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+jni = "0.21"
+# 白皮书原定 0.4；当前 0.4/0.5 的 blocking 接口一致，此处沿用 0.4。
+# blocking-stream 启用阻塞流式接口，不引入 tokio 或任何异步运行时。
+nyquest = { version = "0.4", features = ["blocking-stream"] }
+nyquest-preset = { version = "0.4", features = ["blocking-stream"] }
+
+[profile.release]
+# 体积硬性要求：opt-level="z" + lto + codegen-units=1 + strip 将产物压到 366 KB 量级。
+opt-level = "z"
+lto = true
+codegen-units = 1
+# panic = "abort" 移除栈展开表，是体积收敛的关键一步。
+# 注意：abort 下 catch_unwind 不生效，因此代码内禁止 unwrap/expect 并避免任何 panic。
+panic = "abort"
+strip = true

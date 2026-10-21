@@ -1,0 +1,115 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>com.forgottenmelody</groupId>
+        <artifactId>forgotten-melody</artifactId>
+        <version>1.0.0</version>
+    </parent>
+
+    <artifactId>launcher-java</artifactId>
+    <packaging>jar</packaging>
+    <name>launcher-java (Swing UI)</name>
+
+    <build>
+        <!-- 最终 JAR 名：launcher.jar，供 Launch4j 的 <jar> 引用 -->
+        <finalName>launcher</finalName>
+        <plugins>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-compiler-plugin</artifactId>
+                <version>3.13.0</version>
+            </plugin>
+
+            <!-- 生成 uber JAR 并写入 Main-Class manifest。本项目无第三方 Java 依赖，
+                 shade 的意义主要是设置入口类。 -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-shade-plugin</artifactId>
+                <version>3.5.3</version>
+                <executions>
+                    <execution>
+                        <phase>package</phase>
+                        <goals>
+                            <goal>shade</goal>
+                        </goals>
+                        <configuration>
+                            <createDependencyReducedPom>false</createDependencyReducedPom>
+                            <transformers>
+                                <transformer implementation="org.apache.maven.plugins.shade.resource.ManifestResourceTransformer">
+                                    <mainClass>com.forgottenmelody.Main</mainClass>
+                                </transformer>
+                            </transformers>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
+        </plugins>
+    </build>
+
+    <profiles>
+        <!-- ProGuard 收缩与混淆（可选，体积优化）。产物覆盖 target/launcher.jar。
+             白皮书风险 #5：rt.jar 仅存在于 JDK 8；JDK 9+ 下请改用 jmods（见下方 jdk9+ 配置），
+             或在 JDK 8 下执行 ProGuard。 -->
+        <profile>
+            <id>proguard</id>
+            <build>
+                <plugins>
+                    <plugin>
+                        <groupId>com.github.wvengen</groupId>
+                        <artifactId>proguard-maven-plugin</artifactId>
+                        <version>2.6.1</version>
+                        <executions>
+                            <execution>
+                                <phase>package</phase>
+                                <goals>
+                                    <goal>proguard</goal>
+                                </goals>
+                            </execution>
+                        </executions>
+                        <configuration>
+                            <proguardVersion>7.4.2</proguardVersion>
+                            <injar>${project.build.directory}/launcher.jar</injar>
+                            <obfuscate>true</obfuscate>
+                            <proguardInclude>${project.basedir}/proguard.pro</proguardInclude>
+                            <libs>
+                                <lib>${java.home}/lib/rt.jar</lib>
+                                <lib>${java.home}/lib/jce.jar</lib>
+                            </libs>
+                        </configuration>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
+
+        <!-- femtojar 再压缩（可选 PoC）。必须在 ProGuard 之后运行，仅做 re-encode。
+             compressionMode=MAX 使用 Zopfli，构建较慢但可榨出额外字节。 -->
+        <profile>
+            <id>femtojar</id>
+            <build>
+                <plugins>
+                    <plugin>
+                        <groupId>me.bechberger</groupId>
+                        <artifactId>femtojar</artifactId>
+                        <version>0.1.6</version>
+                        <executions>
+                            <execution>
+                                <phase>package</phase>
+                                <goals>
+                                    <goal>reencode-jars</goal>
+                                </goals>
+                            </execution>
+                        </executions>
+                        <configuration>
+                            <compressionMode>MAX</compressionMode>
+                            <bundleResources>true</bundleResources>
+                        </configuration>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
+    </profiles>
+</project>
