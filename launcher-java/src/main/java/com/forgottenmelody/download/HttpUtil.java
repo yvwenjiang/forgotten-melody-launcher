@@ -10,6 +10,7 @@ import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.util.Map;
 
 /**
  * 轻量 HTTP 客户端（HttpURLConnection，零依赖），用于 JSON 元数据与小文件下载。
@@ -50,7 +51,7 @@ public final class HttpUtil {
             String loc = conn.getHeaderField("Location");
             conn.disconnect();
             if (loc != null) {
-                return get(loc);
+                return get(resolveRedirect(url, loc));
             }
             throw new IOException("重定向缺少 Location：" + url);
         }
@@ -93,6 +94,62 @@ public final class HttpUtil {
         }
     }
 
+    /**
+     * POST 表单（application/x-www-form-urlencoded），用于微软 OAuth 设备码流程。
+     *
+     * @throws IOException 非 2xx 时抛出，消息携带响应体（含 error 字段）。
+     */
+    public static String postForm(String url, String formBody) throws IOException {
+        HttpURLConnection conn = open(url, "POST");
+        conn.setRequestProperty("Content-Type", "application/x-www-form-urlencoded");
+        conn.setRequestProperty("Accept", "application/json");
+        conn.setDoOutput(true);
+        try {
+            OutputStream out = conn.getOutputStream();
+            out.write(formBody.getBytes(StandardCharsets.UTF_8));
+            out.flush();
+            out.close();
+
+            int code = conn.getResponseCode();
+            InputStream in = (code >= 200 && code < 300) ? conn.getInputStream() : conn.getErrorStream();
+            String body = in == null ? "" : new String(readAll(in), StandardCharsets.UTF_8);
+            if (code >= 200 && code < 300) {
+                return body;
+            }
+            throw new IOException("HTTP " + code + "：" + body);
+        } finally {
+            conn.disconnect();
+        }
+    }
+
+    /** GET 并携带自定义请求头（如 Bearer 令牌）。 */
+    public static String getString(String url, Map<String, String> headers) throws IOException {
+        HttpURLConnection conn = open(url, "GET");
+        if (headers != null) {
+            for (Map.Entry<String, String> e : headers.entrySet()) {
+                conn.setRequestProperty(e.getKey(), e.getValue());
+            }
+        }
+        int code = conn.getResponseCode();
+        if (code >= 300 && code < 400) {
+            String loc = conn.getHeaderField("Location");
+            conn.disconnect();
+            if (loc != null) {
+                return getString(resolveRedirect(url, loc), headers);
+            }
+            throw new IOException("重定向缺少 Location：" + url);
+        }
+        if (code != 200) {
+            conn.disconnect();
+            throw new IOException("HTTP " + code + "：" + url);
+        }
+        try {
+            return new String(readAll(conn.getInputStream()), StandardCharsets.UTF_8);
+        } finally {
+            conn.disconnect();
+        }
+    }
+
     /** 带进度与取消的落盘下载（用于资源对象等小文件）。 */
     public static void downloadToFile(String url, File dest, ProgressCallback progress, CancelCheck cancel)
             throws IOException {
@@ -102,7 +159,7 @@ public final class HttpUtil {
             String loc = conn.getHeaderField("Location");
             conn.disconnect();
             if (loc != null) {
-                downloadToFile(loc, dest, progress, cancel);
+                downloadToFile(resolveRedirect(url, loc), dest, progress, cancel);
                 return;
             }
             throw new IOException("重定向缺少 Location：" + url);
@@ -144,6 +201,21 @@ public final class HttpUtil {
             }
         } finally {
             conn.disconnect();
+        }
+    }
+
+    /** 解析重定向 Location：支持相对路径（如 BMCLAPI 的 302 相对跳转）。 */
+    private static String resolveRedirect(String base, String location) {
+        if (location == null) {
+            return null;
+        }
+        if (location.startsWith("http://") || location.startsWith("https://")) {
+            return location;
+        }
+        try {
+            return new URL(new URL(base), location).toString();
+        } catch (IOException e) {
+            return location;
         }
     }
 

@@ -2,9 +2,12 @@ package com.forgottenmelody.ui;
 
 import com.forgottenmelody.auth.AuthResult;
 import com.forgottenmelody.auth.AuthService;
+import com.forgottenmelody.auth.MicrosoftAuth;
 import com.forgottenmelody.config.ConfigStore;
 import com.forgottenmelody.download.DownloadTask;
 import com.forgottenmelody.download.HttpUtil;
+import com.forgottenmelody.mc.DownloadSource;
+import com.forgottenmelody.mc.DownloadSources;
 import com.forgottenmelody.mc.MinecraftLauncher;
 import com.forgottenmelody.mc.VersionManifest;
 
@@ -70,6 +73,7 @@ public final class MainFrame extends JFrame {
     // ---- 登录 / 启动状态 ----
     private volatile AuthResult authResult;
     private File gameDir;
+    private volatile JDialog deviceDialog;
 
     // ---- 启动器卡片组件 ----
     private final JTextField usernameField = new JTextField(14);
@@ -77,6 +81,8 @@ public final class MainFrame extends JFrame {
     private final JCheckBox rememberBox = new JCheckBox("记住账号");
     private final JButton loginButton = new JButton("登录");
     private final JLabel loginStatus = new JLabel("未登录");
+    private final JComboBox<String> loginMethodCombo =
+            new JComboBox<String>(new String[]{"微软账号 (推荐)", "Mojang 正版账号"});
 
     private final JComboBox<String> versionTypeCombo =
             new JComboBox<String>(new String[]{"游戏版本", "Forge", "Forge+OptiFine"});
@@ -234,7 +240,7 @@ public final class MainFrame extends JFrame {
         c.weightx = 1;
         c.weighty = 1;
         c.anchor = GridBagConstraints.NORTH;
-        JLabel tip = new JLabel("提示：请先在左侧登录正版账号，再选择版本启动游戏。");
+        JLabel tip = new JLabel("提示：请先在左侧登录账号（微软 / Mojang 正版），再选择版本启动游戏。");
         tip.setForeground(Color.WHITE);
         card.add(tip, c);
         return card;
@@ -245,7 +251,7 @@ public final class MainFrame extends JFrame {
         box.setOpaque(true);
         box.setBackground(new Color(0xF5F5F5));
         box.setBorder(BorderFactory.createTitledBorder(
-                BorderFactory.createEtchedBorder(), "正版登录"));
+                BorderFactory.createEtchedBorder(), "账号登录"));
 
         GridBagConstraints c = new GridBagConstraints();
         c.insets = new Insets(4, 6, 4, 6);
@@ -255,13 +261,22 @@ public final class MainFrame extends JFrame {
         c.gridx = 0;
         c.gridy = 0;
         c.weightx = 0;
+        box.add(new JLabel("登录方式:"), c);
+        c.gridx = 1;
+        c.weightx = 1;
+        box.add(loginMethodCombo, c);
+        loginMethodCombo.addActionListener(e -> updateLoginMethodUi());
+
+        c.gridx = 0;
+        c.gridy = 1;
+        c.weightx = 0;
         box.add(new JLabel("用户名:"), c);
         c.gridx = 1;
         c.weightx = 1;
         box.add(usernameField, c);
 
         c.gridx = 0;
-        c.gridy = 1;
+        c.gridy = 2;
         c.weightx = 0;
         box.add(new JLabel("密　码:"), c);
         c.gridx = 1;
@@ -269,7 +284,7 @@ public final class MainFrame extends JFrame {
         box.add(passwordField, c);
 
         c.gridx = 0;
-        c.gridy = 2;
+        c.gridy = 3;
         c.weightx = 0;
         box.add(rememberBox, c);
         c.gridx = 1;
@@ -279,7 +294,7 @@ public final class MainFrame extends JFrame {
         loginButton.addActionListener(e -> doLogin());
 
         c.gridx = 0;
-        c.gridy = 3;
+        c.gridy = 4;
         c.gridwidth = 2;
         c.weightx = 1;
         c.anchor = GridBagConstraints.WEST;
@@ -510,6 +525,8 @@ public final class MainFrame extends JFrame {
         memorySpinner.setValue(config.getMemoryMb());
         segmentSpinner.setValue(config.getSegmentCount());
         saveField.setText(config.getGameDir());
+        loginMethodCombo.setSelectedIndex("microsoft".equals(config.getLoginMethod()) ? 0 : 1);
+        updateLoginMethodUi();
     }
 
     // ---- 版本清单 ----
@@ -524,7 +541,8 @@ public final class MainFrame extends JFrame {
                 List<String> list = new ArrayList<String>();
                 list.addAll(MinecraftLauncher.scanLocalVersions(dir));
                 try {
-                    List<VersionManifest.Entry> entries = VersionManifest.fetch(false);
+                    List<VersionManifest.Entry> entries = VersionManifest.fetch(false,
+                            DownloadSources.byId(config.getDownloadSource()));
                     for (VersionManifest.Entry e : entries) {
                         if (!list.contains(e.id)) {
                             list.add(e.id);
@@ -554,6 +572,10 @@ public final class MainFrame extends JFrame {
     // ---- 登录 ----
 
     private void doLogin() {
+        if (!"mojang".equals(loginMethod())) {
+            doMicrosoftLogin();
+            return;
+        }
         final String username = usernameField.getText().trim();
         final String password = new String(passwordField.getPassword());
         if (username.isEmpty()) {
@@ -578,6 +600,7 @@ public final class MainFrame extends JFrame {
                             loginStatus.setText("登录成功：" + result.playerName);
                             loginButton.setEnabled(true);
                             config.setUsername(username);
+                            config.setLoginMethod("mojang");
                             config.setRememberLogin(rememberBox.isSelected());
                             config.save();
                         }
@@ -592,6 +615,151 @@ public final class MainFrame extends JFrame {
                                     "登录失败", JOptionPane.ERROR_MESSAGE);
                         }
                     });
+                }
+            }
+        });
+    }
+
+    private String loginMethod() {
+        return loginMethodCombo.getSelectedIndex() == 0 ? "microsoft" : "mojang";
+    }
+
+    private void updateLoginMethodUi() {
+        boolean mojang = "mojang".equals(loginMethod());
+        usernameField.setEnabled(mojang);
+        passwordField.setEnabled(mojang);
+        rememberBox.setEnabled(mojang);
+        loginButton.setText(mojang ? "登录" : "登录（浏览器授权）");
+    }
+
+    private void doMicrosoftLogin() {
+        loginButton.setEnabled(false);
+        loginStatus.setText("正在获取验证码...");
+        workers.submit(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    final AuthResult result = MicrosoftAuth.authenticate(
+                            new MicrosoftAuth.DeviceCodeListener() {
+                                @Override
+                                public void onDeviceCode(String userCode, String verificationUri,
+                                                         String message) {
+                                    showDeviceCodeDialog(userCode, verificationUri, message);
+                                }
+                            });
+                    authResult = result;
+                    closeDeviceDialog();
+                    SwingUtilities.invokeLater(new Runnable() {
+                        @Override
+                        public void run() {
+                            loginStatus.setText("登录成功：" + result.playerName);
+                            loginButton.setEnabled(true);
+                            config.setUsername(result.playerName);
+                            config.setLoginMethod("microsoft");
+                            config.save();
+                        }
+                    });
+                } catch (final Exception ex) {
+                    closeDeviceDialog();
+                    SwingUtilities.invokeLater(new Runnable() {
+                        @Override
+                        public void run() {
+                            loginStatus.setText("登录失败");
+                            loginButton.setEnabled(true);
+                            JOptionPane.showMessageDialog(MainFrame.this, ex.getMessage(),
+                                    "登录失败", JOptionPane.ERROR_MESSAGE);
+                        }
+                    });
+                }
+            }
+        });
+    }
+
+    private void showDeviceCodeDialog(final String userCode, final String verificationUri,
+                                      final String message) {
+        try {
+            SwingUtilities.invokeAndWait(new Runnable() {
+                @Override
+                public void run() {
+                    JDialog d = new JDialog(MainFrame.this, "微软账号登录", false);
+                    d.setLayout(new GridBagLayout());
+                    GridBagConstraints c = new GridBagConstraints();
+                    c.insets = new Insets(8, 12, 8, 12);
+                    c.fill = GridBagConstraints.HORIZONTAL;
+                    c.anchor = GridBagConstraints.WEST;
+
+                    c.gridx = 0;
+                    c.gridy = 0;
+                    c.gridwidth = 2;
+                    d.add(new JLabel("请使用浏览器打开以下地址并输入验证码："), c);
+
+                    JLabel uri = new JLabel(verificationUri);
+                    uri.setForeground(new Color(0x0033CC));
+                    uri.setFont(uri.getFont().deriveFont(java.awt.Font.BOLD, 14f));
+                    c.gridy = 1;
+                    d.add(uri, c);
+
+                    JLabel code = new JLabel(userCode);
+                    code.setFont(code.getFont().deriveFont(java.awt.Font.BOLD, 22f));
+                    code.setForeground(new Color(0xCC0000));
+                    c.gridy = 2;
+                    d.add(code, c);
+
+                    if (message != null && !message.isEmpty()) {
+                        JTextArea msg = new JTextArea(message);
+                        msg.setEditable(false);
+                        msg.setLineWrap(true);
+                        msg.setWrapStyleWord(true);
+                        msg.setOpaque(false);
+                        msg.setRows(2);
+                        c.gridy = 3;
+                        d.add(msg, c);
+                    }
+
+                    c.gridy = 4;
+                    c.gridwidth = 2;
+                    c.anchor = GridBagConstraints.CENTER;
+                    JPanel buttons = new JPanel(new FlowLayout(FlowLayout.CENTER, 8, 0));
+                    JButton copy = new JButton("复制验证码");
+                    copy.addActionListener(e -> {
+                        try {
+                            java.awt.datatransfer.StringSelection sel =
+                                    new java.awt.datatransfer.StringSelection(userCode);
+                            java.awt.Toolkit.getDefaultToolkit().getSystemClipboard()
+                                    .setContents(sel, null);
+                            copy.setText("已复制");
+                        } catch (Exception ignored) {
+                            // 剪贴板不可用时忽略。
+                        }
+                    });
+                    buttons.add(copy);
+                    d.add(buttons, c);
+
+                    c.gridy = 5;
+                    c.anchor = GridBagConstraints.CENTER;
+                    JLabel wait = new JLabel("等待授权完成，请勿关闭浏览器页面...");
+                    wait.setForeground(new Color(0x555555));
+                    d.add(wait, c);
+
+                    d.pack();
+                    d.setLocationRelativeTo(MainFrame.this);
+                    deviceDialog = d;
+                    d.setVisible(true);
+                }
+            });
+        } catch (Exception e) {
+            // EDT 被中断时忽略。
+        }
+    }
+
+    private void closeDeviceDialog() {
+        SwingUtilities.invokeLater(new Runnable() {
+            @Override
+            public void run() {
+                JDialog d = deviceDialog;
+                if (d != null) {
+                    d.dispose();
+                    deviceDialog = null;
                 }
             }
         });
@@ -624,6 +792,7 @@ public final class MainFrame extends JFrame {
         cfg.memoryMB = ((Number) memorySpinner.getValue()).intValue();
         cfg.segments = config.getSegmentCount();
         cfg.auth = authResult;
+        cfg.source = DownloadSources.byId(config.getDownloadSource());
 
         config.setVersion(cfg.versionId);
         config.setVersionType(cfg.versionType);
@@ -778,6 +947,8 @@ public final class MainFrame extends JFrame {
         final JTextField dirField = new JTextField(gameDir.getAbsolutePath(), 28);
         final JTextField javaField = new JTextField(config.getJavaPath(), 28);
         final JSpinner segSpinner = new JSpinner(new SpinnerNumberModel(config.getSegmentCount(), 1, 32, 1));
+        final JComboBox<DownloadSource> sourceCombo = new JComboBox<DownloadSource>(DownloadSources.all());
+        sourceCombo.setSelectedItem(DownloadSources.byId(config.getDownloadSource()));
 
         c.gridx = 0;
         c.gridy = 0;
@@ -837,6 +1008,14 @@ public final class MainFrame extends JFrame {
 
         c.gridx = 0;
         c.gridy = 3;
+        c.weightx = 0;
+        dialog.add(new JLabel("下载源:"), c);
+        c.gridx = 1;
+        c.weightx = 1;
+        dialog.add(sourceCombo, c);
+
+        c.gridx = 0;
+        c.gridy = 4;
         c.gridwidth = 3;
         c.weightx = 1;
         c.anchor = GridBagConstraints.EAST;
@@ -857,6 +1036,8 @@ public final class MainFrame extends JFrame {
             config.setGameDir(d.getAbsolutePath());
             config.setJavaPath(javaField.getText().trim());
             config.setSegmentCount(((Number) segSpinner.getValue()).intValue());
+            DownloadSource sel = (DownloadSource) sourceCombo.getSelectedItem();
+            config.setDownloadSource(sel == null ? "official" : sel.id);
             config.save();
             dirLabel.setText(d.getAbsolutePath());
             saveField.setText(d.getAbsolutePath());

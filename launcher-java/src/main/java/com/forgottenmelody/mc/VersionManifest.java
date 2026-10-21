@@ -40,13 +40,19 @@ public final class VersionManifest {
     private VersionManifest() {
     }
 
+    /** 使用默认官方源拉取版本清单。 */
+    public static List<Entry> fetch(boolean includeSnapshots) throws Exception {
+        return fetch(includeSnapshots, DownloadSources.OFFICIAL);
+    }
+
     /**
      * 拉取并解析版本清单。
      *
      * @param includeSnapshots 是否包含快照版本
+     * @param source 下载源（决定清单地址）
      */
-    public static List<Entry> fetch(boolean includeSnapshots) throws Exception {
-        String text = HttpUtil.getString(MANIFEST_URL);
+    public static List<Entry> fetch(boolean includeSnapshots, DownloadSource source) throws Exception {
+        String text = HttpUtil.getString(source.versionManifestUrl());
         Object root = Json.parse(text);
         Map<String, Object> m = Json.obj(root);
         if (m == null) {

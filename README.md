@@ -14,10 +14,10 @@ forgotten-melody/
 │   ├── src/main/resources/    # mclauncher.png / bgskin.jpg / banner.jpg（原版资源）
 │   └── src/main/java/com/forgottenmelody/
 │       ├── Main.java          # 入口：Windows Classic L&F + EDT
-│       ├── auth/              # AuthResult / AuthService（Mojang Yggdrasil 登录）
-│       ├── config/ConfigStore.java      # 原版 INI 配置 mclauncher.cfg
+│       ├── auth/              # AuthResult / AuthService（Mojang 正版）/ MicrosoftAuth（微软设备码）
+│       ├── config/ConfigStore.java      # 原版 INI 配置 mclauncher.cfg（含下载源/登录方式）
 │       ├── download/          # NativeBridge（JNI）/ DownloadTask / FileDownloader / HttpUtil
-│       ├── mc/                # VersionManifest / VersionInfo / MinecraftLauncher
+│       ├── mc/                # VersionManifest / VersionInfo / MinecraftLauncher / DownloadSource（内置下载源）
 │       ├── util/Json.java     # 零依赖 JSON 解析器
 │       └── ui/                # MainFrame / ProgressPanel
 ├── native-rust/               # Rust JNI 下载核心（cdylib → mc_download.dll）
@@ -47,8 +47,14 @@ forgotten-melody/
   `88888888-8888-8888-8888-888888888888`、正版登录（Mojang authserver）、
   版本列表/资源/运行库下载、Forge 整合包、分段下载与自更新检查。
 - 原版 `mcsky.net` / `googlecode` / `s3.amazonaws.com` 等端点已失效，
-  改用 Mojang 现行官方端点（`piston-meta.mojang.com`、`launcher.mojang.com`、
-  `libraries.minecraft.net`、`launchermeta.mojang.com`）。
+  改用 Mojang 现行官方端点（`piston-meta.mojang.com`、`piston-data.mojang.com`、
+  `launcher.mojang.com`、`libraries.minecraft.net`、`launchermeta.mojang.com`）。
+- **内置下载源**：新增 `mc.DownloadSource` / `mc.DownloadSources`，内置官方源与
+  BMCLAPI 镜像（`bmclapi2.bangbang93.com`），在「设置」中切换；版本清单、版本 JSON、
+  客户端 jar、运行库、资源索引、资源对象、Forge 仓库统一按主机名重写到当前源。
+- **现代化登录**：新增 `auth.MicrosoftAuth`，微软账号 OAuth 设备码流程
+  （设备码 → 浏览器授权 → Xbox Live/XSTS → Minecraft 服务令牌 → 玩家档案），
+  与 Mojang 正版登录在登录框中可切换（默认微软登录）。
 - `NativeBridge` 在 DLL 缺失时自动回退到 `HttpURLConnection` 下载，JAR 可独立运行。
 
 ## 构建
@@ -73,6 +79,12 @@ Linux/macOS（开发联调）：
 
 ## 关键实现说明
 
+- **内置下载源重写**：`DownloadSource.rewrite(url)` 按主机名映射（libraries / resources /
+  piston-data / piston-meta / launcher / launchermeta / forge），官方源为恒等映射，镜像源替换
+  为基础路径并保留 path。BMCLAPI 的 `/version/{id}/json` 会 302 到相对路径，
+  `HttpUtil` 已支持相对 Location 解析。
+- **微软登录流程**：设备码轮询兼容 `authorization_pending` / `slow_down` 等 pending 状态，
+  XSTS 的 `XErr` 映射为中文提示（儿童账户/地区限制等）。
 - **Java 8 字节码**：JDK 9+ 下由父 POM 的 `jdk9+` profile 自动追加 `--release 8`，
   产物 class 版本为 52.0，可在 Java 8 与更高版本 JRE 上运行。
 - **JNI 隔离**：所有 JNI 细节集中在 `download.NativeBridge`，Rust 工作线程通过
@@ -118,6 +130,10 @@ Rust release profile 已启用 `opt-level="z"`、`lto=true`、`codegen-units=1`�
 - [x] 旧式/新版 natives 库分类与解压（lwjgl 2.9.4-nightly / lwjgl-glfw 3.3.1）
 - [x] 库规则与参数规则「最后匹配生效」（与官方启动器一致）
 - [x] 旧版/新版启动命令构建与令牌替换
+- [x] 内置下载源重写（官方恒等 / BMCLAPI 主机映射，含 piston-data、piston-meta、Forge）
+- [x] BMCLAPI 镜像端到端可达性（清单 / 版本 JSON / 客户端 / 资源索引 / 运行库 / 资源对象均 200）
+- [x] `HttpUtil` 相对重定向解析（BMCLAPI `/version/{id}/json` 302 跳转）
+- [x] 微软登录模块编译与常量验证（设备码流程，实机授权需真实账号）
 
 待 Windows 真机完成：
 

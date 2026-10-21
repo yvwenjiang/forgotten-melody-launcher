@@ -203,4 +203,22 @@ public final class ConfigStore {
     public void setSegmentCount(int n) {
         put(SEC_LAUNCHER, "segments", String.valueOf(Math.max(1, Math.min(32, n))));
     }
+
+    /** 下载源 ID（见 {@code DownloadSources}），默认 official。 */
+    public String getDownloadSource() {
+        return get(SEC_LAUNCHER, "download_source", "official");
+    }
+
+    public void setDownloadSource(String id) {
+        put(SEC_LAUNCHER, "download_source", id == null ? "official" : id);
+    }
+
+    /** 登录方式：{@code mojang}（正版）或 {@code microsoft}（现代化微软登录）。 */
+    public String getLoginMethod() {
+        return get(SEC_LOGIN, "method", "microsoft");
+    }
+
+    public void setLoginMethod(String method) {
+        put(SEC_LOGIN, "method", method == null ? "microsoft" : method);
+    }
 }
