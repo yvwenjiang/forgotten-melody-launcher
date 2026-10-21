@@ -1,7 +1,6 @@
 package com.forgottenmelody.ui;
 
 import com.forgottenmelody.auth.AuthResult;
-import com.forgottenmelody.auth.AuthService;
 import com.forgottenmelody.auth.MicrosoftAuth;
 import com.forgottenmelody.config.ConfigStore;
 import com.forgottenmelody.download.DownloadTask;
@@ -14,7 +13,6 @@ import com.forgottenmelody.mc.VersionManifest;
 import javax.imageio.ImageIO;
 import javax.swing.BorderFactory;
 import javax.swing.JButton;
-import javax.swing.JCheckBox;
 import javax.swing.JComboBox;
 import javax.swing.JDialog;
 import javax.swing.JFileChooser;
@@ -25,7 +23,6 @@ import javax.swing.JMenuBar;
 import javax.swing.JMenuItem;
 import javax.swing.JOptionPane;
 import javax.swing.JPanel;
-import javax.swing.JPasswordField;
 import javax.swing.JScrollPane;
 import javax.swing.JSpinner;
 import javax.swing.JTable;
@@ -61,7 +58,7 @@ import java.util.concurrent.ThreadFactory;
  * 主窗口：忠实还原「忘却的旋律启动器」的界面与行为。
  *
  * <p>布局与功能对齐原版：菜单栏（启动游戏 / 更新游戏 / 下载中心 / 设置）、
- * 正版登录、版本/内存选择、启动游戏；同时保留白皮书的分段下载中心。
+ * 微软账号登录、版本/内存选择、启动游戏；同时保留白皮书的分段下载中心。
  * 所有耗时操作（认证、版本清单、启动下载）在后台线程执行，UI 仅在 EDT 上更新。
  */
 public final class MainFrame extends JFrame {
@@ -77,12 +74,8 @@ public final class MainFrame extends JFrame {
 
     // ---- 启动器卡片组件 ----
     private final JTextField usernameField = new JTextField(14);
-    private final JPasswordField passwordField = new JPasswordField(14);
-    private final JCheckBox rememberBox = new JCheckBox("记住账号");
-    private final JButton loginButton = new JButton("登录");
+    private final JButton loginButton = new JButton("登录（浏览器授权）");
     private final JLabel loginStatus = new JLabel("未登录");
-    private final JComboBox<String> loginMethodCombo =
-            new JComboBox<String>(new String[]{"微软账号 (推荐)", "Mojang 正版账号"});
 
     private final JComboBox<String> versionTypeCombo =
             new JComboBox<String>(new String[]{"游戏版本", "Forge", "Forge+OptiFine"});
@@ -240,7 +233,7 @@ public final class MainFrame extends JFrame {
         c.weightx = 1;
         c.weighty = 1;
         c.anchor = GridBagConstraints.NORTH;
-        JLabel tip = new JLabel("提示：请先在左侧登录账号（微软 / Mojang 正版），再选择版本启动游戏。");
+        JLabel tip = new JLabel("提示：请先在左侧登录微软账号，再选择版本启动游戏。");
         tip.setForeground(Color.WHITE);
         card.add(tip, c);
         return card;
@@ -260,41 +253,29 @@ public final class MainFrame extends JFrame {
 
         c.gridx = 0;
         c.gridy = 0;
-        c.weightx = 0;
-        box.add(new JLabel("登录方式:"), c);
-        c.gridx = 1;
-        c.weightx = 1;
-        box.add(loginMethodCombo, c);
-        loginMethodCombo.addActionListener(e -> updateLoginMethodUi());
+        c.gridwidth = 2;
+        JLabel note = new JLabel("<html>Mojang 账号已迁移至微软账号，<br>请使用微软账号登录。</html>");
+        note.setForeground(new Color(0x555555));
+        box.add(note, c);
 
         c.gridx = 0;
         c.gridy = 1;
         c.weightx = 0;
-        box.add(new JLabel("用户名:"), c);
+        box.add(new JLabel("玩家名:"), c);
         c.gridx = 1;
         c.weightx = 1;
         box.add(usernameField, c);
 
         c.gridx = 0;
         c.gridy = 2;
-        c.weightx = 0;
-        box.add(new JLabel("密　码:"), c);
-        c.gridx = 1;
-        c.weightx = 1;
-        box.add(passwordField, c);
-
-        c.gridx = 0;
-        c.gridy = 3;
-        c.weightx = 0;
-        box.add(rememberBox, c);
-        c.gridx = 1;
+        c.gridwidth = 2;
         c.weightx = 1;
         c.anchor = GridBagConstraints.EAST;
         box.add(loginButton, c);
         loginButton.addActionListener(e -> doLogin());
 
         c.gridx = 0;
-        c.gridy = 4;
+        c.gridy = 3;
         c.gridwidth = 2;
         c.weightx = 1;
         c.anchor = GridBagConstraints.WEST;
@@ -520,13 +501,10 @@ public final class MainFrame extends JFrame {
         dirLabel.setText(gameDir.getAbsolutePath());
 
         usernameField.setText(config.getUsername());
-        rememberBox.setSelected(config.isRememberLogin());
         versionTypeCombo.setSelectedItem(config.getVersionType());
         memorySpinner.setValue(config.getMemoryMb());
         segmentSpinner.setValue(config.getSegmentCount());
         saveField.setText(config.getGameDir());
-        loginMethodCombo.setSelectedIndex("microsoft".equals(config.getLoginMethod()) ? 0 : 1);
-        updateLoginMethodUi();
     }
 
     // ---- 版本清单 ----
@@ -572,64 +550,7 @@ public final class MainFrame extends JFrame {
     // ---- 登录 ----
 
     private void doLogin() {
-        if (!"mojang".equals(loginMethod())) {
-            doMicrosoftLogin();
-            return;
-        }
-        final String username = usernameField.getText().trim();
-        final String password = new String(passwordField.getPassword());
-        if (username.isEmpty()) {
-            JOptionPane.showMessageDialog(this, "请输入用户名", "提示", JOptionPane.WARNING_MESSAGE);
-            return;
-        }
-        if (password.isEmpty()) {
-            JOptionPane.showMessageDialog(this, "请输入密码", "提示", JOptionPane.WARNING_MESSAGE);
-            return;
-        }
-        loginButton.setEnabled(false);
-        loginStatus.setText("正在登录...");
-        workers.submit(new Runnable() {
-            @Override
-            public void run() {
-                try {
-                    final AuthResult result = AuthService.authenticate(username, password);
-                    authResult = result;
-                    SwingUtilities.invokeLater(new Runnable() {
-                        @Override
-                        public void run() {
-                            loginStatus.setText("登录成功：" + result.playerName);
-                            loginButton.setEnabled(true);
-                            config.setUsername(username);
-                            config.setLoginMethod("mojang");
-                            config.setRememberLogin(rememberBox.isSelected());
-                            config.save();
-                        }
-                    });
-                } catch (final Exception ex) {
-                    SwingUtilities.invokeLater(new Runnable() {
-                        @Override
-                        public void run() {
-                            loginStatus.setText("登录失败");
-                            loginButton.setEnabled(true);
-                            JOptionPane.showMessageDialog(MainFrame.this, ex.getMessage(),
-                                    "登录失败", JOptionPane.ERROR_MESSAGE);
-                        }
-                    });
-                }
-            }
-        });
-    }
-
-    private String loginMethod() {
-        return loginMethodCombo.getSelectedIndex() == 0 ? "microsoft" : "mojang";
-    }
-
-    private void updateLoginMethodUi() {
-        boolean mojang = "mojang".equals(loginMethod());
-        usernameField.setEnabled(mojang);
-        passwordField.setEnabled(mojang);
-        rememberBox.setEnabled(mojang);
-        loginButton.setText(mojang ? "登录" : "登录（浏览器授权）");
+        doMicrosoftLogin();
     }
 
     private void doMicrosoftLogin() {
@@ -654,8 +575,8 @@ public final class MainFrame extends JFrame {
                         public void run() {
                             loginStatus.setText("登录成功：" + result.playerName);
                             loginButton.setEnabled(true);
+                            usernameField.setText(result.playerName);
                             config.setUsername(result.playerName);
-                            config.setLoginMethod("microsoft");
                             config.save();
                         }
                     });
@@ -666,8 +587,7 @@ public final class MainFrame extends JFrame {
                         public void run() {
                             loginStatus.setText("登录失败");
                             loginButton.setEnabled(true);
-                            JOptionPane.showMessageDialog(MainFrame.this, ex.getMessage(),
-                                    "登录失败", JOptionPane.ERROR_MESSAGE);
+                            showError("登录失败", ex.getMessage());
                         }
                     });
                 }
@@ -775,7 +695,7 @@ public final class MainFrame extends JFrame {
         }
         if (authResult == null) {
             int r = JOptionPane.showConfirmDialog(this,
-                    "尚未登录正版账号，是否以离线模式继续启动？", "提示",
+                    "尚未登录微软账号，是否以离线模式继续启动？", "提示",
                     JOptionPane.YES_NO_OPTION, JOptionPane.QUESTION_MESSAGE);
             if (r != JOptionPane.YES_OPTION) {
                 return;
@@ -832,8 +752,7 @@ public final class MainFrame extends JFrame {
                         @Override
                         public void run() {
                             appendLog("启动失败：" + ex.getMessage());
-                            JOptionPane.showMessageDialog(MainFrame.this,
-                                    ex.getMessage(), "启动失败", JOptionPane.ERROR_MESSAGE);
+                            showError("启动失败", ex.getMessage());
                         }
                     });
                 } finally {
@@ -1120,6 +1039,26 @@ public final class MainFrame extends JFrame {
                 progressPanel.setStatus(status);
             }
         });
+    }
+
+    /** 统一错误弹窗：截断超长消息并用可滚动区域承载，避免弹窗过大。 */
+    private void showError(String title, String message) {
+        String msg = message == null ? "未知错误" : message.trim();
+        if (msg.isEmpty()) {
+            msg = "未知错误";
+        }
+        if (msg.length() > 400) {
+            msg = msg.substring(0, 400) + "...";
+        }
+        JTextArea area = new JTextArea(msg);
+        area.setEditable(false);
+        area.setLineWrap(true);
+        area.setWrapStyleWord(true);
+        area.setOpaque(false);
+        JScrollPane scroll = new JScrollPane(area);
+        scroll.setPreferredSize(new Dimension(420, 150));
+        scroll.setBorder(null);
+        JOptionPane.showMessageDialog(this, scroll, title, JOptionPane.ERROR_MESSAGE);
     }
 
     private void updateProgress(final long downloaded, final long total) {

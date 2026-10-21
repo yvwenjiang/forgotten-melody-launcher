@@ -58,7 +58,7 @@ public final class MicrosoftAuth {
             deviceResp = postForm(DEVICE_URL,
                     form("client_id", CLIENT_ID, "scope", SCOPE));
         } catch (IOException e) {
-            throw new AuthException("无法连接微软登录服务：" + e.getMessage());
+            throw new AuthException("无法连接微软登录服务：" + brief(e.getMessage()));
         }
         Map<String, Object> d = Json.obj(Json.parse(deviceResp));
         String deviceCode = Json.str(d.get("device_code"));
@@ -100,7 +100,7 @@ public final class MicrosoftAuth {
                 if ("expired_token".equals(errCode) || "bad_verification_code".equals(errCode)) {
                     throw new AuthException("验证码已过期，请重新登录");
                 }
-                throw new AuthException("登录失败：" + (errCode == null ? e.getMessage() : errCode));
+                throw new AuthException("登录失败：" + (errCode == null ? brief(e.getMessage()) : errCode));
             }
             Map<String, Object> t = Json.obj(Json.parse(tokenResp));
             if (t == null) {
@@ -145,7 +145,7 @@ public final class MicrosoftAuth {
             Map<String, Object> mc = Json.obj(Json.parse(HttpUtil.postJson(MC_LOGIN_URL, mcBody)));
             mcToken = mc == null ? null : Json.str(mc.get("access_token"));
         } catch (IOException e) {
-            throw new AuthException("获取 Minecraft 令牌失败：" + e.getMessage());
+            throw new AuthException("获取 Minecraft 令牌失败：" + brief(e.getMessage()));
         }
         if (mcToken == null || mcToken.isEmpty()) {
             throw new AuthException("获取 Minecraft 令牌失败");
@@ -161,7 +161,7 @@ public final class MicrosoftAuth {
             if (e.getMessage() != null && e.getMessage().contains("404")) {
                 throw new AuthException("该账号未拥有 Minecraft（Java 版）");
             }
-            throw new AuthException("获取玩家档案失败：" + e.getMessage());
+            throw new AuthException("获取玩家档案失败：" + brief(e.getMessage()));
         }
         Map<String, Object> p = Json.obj(Json.parse(profileResp));
         if (p == null) {
@@ -188,7 +188,7 @@ public final class MicrosoftAuth {
             }
             return token;
         } catch (IOException e) {
-            throw new AuthException("Xbox Live 认证失败：" + e.getMessage());
+            throw new AuthException("Xbox Live 认证失败：" + brief(e.getMessage()));
         }
     }
 
@@ -284,6 +284,18 @@ public final class MicrosoftAuth {
         }
         return s.replace("\\", "\\\\").replace("\"", "\\\"")
                 .replace("\n", "\\n").replace("\r", "\\r");
+    }
+
+    /** 截断异常消息：合并换行并限制长度，避免弹窗显示超长 HTML/JSON 响应体。 */
+    private static String brief(String msg) {
+        if (msg == null) {
+            return "";
+        }
+        String s = msg.replace('\n', ' ').replace('\r', ' ').trim();
+        if (s.length() > 200) {
+            s = s.substring(0, 200) + "...";
+        }
+        return s;
     }
 
     /** 认证异常，message 为面向用户的中文提示。 */

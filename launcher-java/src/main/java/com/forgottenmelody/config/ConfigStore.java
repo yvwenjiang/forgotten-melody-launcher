@@ -136,14 +136,6 @@ public final class ConfigStore {
         put(SEC_LOGIN, "username", username == null ? "" : username.trim());
     }
 
-    public boolean isRememberLogin() {
-        return "true".equalsIgnoreCase(get(SEC_LOGIN, "remember", "false"));
-    }
-
-    public void setRememberLogin(boolean remember) {
-        put(SEC_LOGIN, "remember", remember ? "true" : "false");
-    }
-
     // ---- 启动器 ----
 
     public String getGameDir() {
@@ -211,14 +203,5 @@ public final class ConfigStore {
 
     public void setDownloadSource(String id) {
         put(SEC_LAUNCHER, "download_source", id == null ? "official" : id);
-    }
-
-    /** 登录方式：{@code mojang}（正版）或 {@code microsoft}（现代化微软登录）。 */
-    public String getLoginMethod() {
-        return get(SEC_LOGIN, "method", "microsoft");
-    }
-
-    public void setLoginMethod(String method) {
-        put(SEC_LOGIN, "method", method == null ? "microsoft" : method);
     }
 }

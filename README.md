@@ -14,8 +14,8 @@ forgotten-melody/
 │   ├── src/main/resources/    # mclauncher.png / bgskin.jpg / banner.jpg（原版资源）
 │   └── src/main/java/com/forgottenmelody/
 │       ├── Main.java          # 入口：Windows Classic L&F + EDT
-│       ├── auth/              # AuthResult / AuthService（Mojang 正版）/ MicrosoftAuth（微软设备码）
-│       ├── config/ConfigStore.java      # 原版 INI 配置 mclauncher.cfg（含下载源/登录方式）
+│       ├── auth/              # AuthResult / MicrosoftAuth（微软设备码）
+│       ├── config/ConfigStore.java      # 原版 INI 配置 mclauncher.cfg（含下载源）
 │       ├── download/          # NativeBridge（JNI）/ DownloadTask / FileDownloader / HttpUtil
 │       ├── mc/                # VersionManifest / VersionInfo / MinecraftLauncher / DownloadSource（内置下载源）
 │       ├── util/Json.java     # 零依赖 JSON 解析器
@@ -43,9 +43,9 @@ forgotten-melody/
 - 逆向产物详见 `docs/逆向分析报告.md`（语言判定、资源清单、UI 文案偏移、功能流程）。
 - 提取的原版资源位于 `assets/original/`（图标、皮肤 `bgskin.jpg`、横幅 `banner.jpg`），
   并已转换为 Java 资源内嵌于 `launcher.jar`。
-- 还原要点：原版 INI 配置 `mclauncher.cfg`、固定 client token
-  `88888888-8888-8888-8888-888888888888`、正版登录（Mojang authserver）、
-  版本列表/资源/运行库下载、Forge 整合包、分段下载与自更新检查。
+- 还原要点：原版 INI 配置 `mclauncher.cfg`、版本列表/资源/运行库下载、
+  Forge 整合包、分段下载与自更新检查。原版依赖的 Mojang 正版登录
+  （authserver.mojang.com）已随 Mojang 账号迁移到微软账号而下线，已移除。
 - 原版 `mcsky.net` / `googlecode` / `s3.amazonaws.com` 等端点已失效，
   改用 Mojang 现行官方端点（`piston-meta.mojang.com`、`piston-data.mojang.com`、
   `launcher.mojang.com`、`libraries.minecraft.net`、`launchermeta.mojang.com`）。
@@ -53,8 +53,9 @@ forgotten-melody/
   BMCLAPI 镜像（`bmclapi2.bangbang93.com`），在「设置」中切换；版本清单、版本 JSON、
   客户端 jar、运行库、资源索引、资源对象、Forge 仓库统一按主机名重写到当前源。
 - **现代化登录**：新增 `auth.MicrosoftAuth`，微软账号 OAuth 设备码流程
-  （设备码 → 浏览器授权 → Xbox Live/XSTS → Minecraft 服务令牌 → 玩家档案），
-  与 Mojang 正版登录在登录框中可切换（默认微软登录）。
+  （设备码 → 浏览器授权 → Xbox Live/XSTS → Minecraft 服务令牌 → 玩家档案）。
+  登录框仅保留微软账号登录（Mojang 正版登录已下线）；错误弹窗会截断超长
+  消息并用可滚动区域显示，避免弹窗过大。
 - `NativeBridge` 在 DLL 缺失时自动回退到 `HttpURLConnection` 下载，JAR 可独立运行。
 
 ## 构建
@@ -134,6 +135,8 @@ Rust release profile 已启用 `opt-level="z"`、`lto=true`、`codegen-units=1`�
 - [x] BMCLAPI 镜像端到端可达性（清单 / 版本 JSON / 客户端 / 资源索引 / 运行库 / 资源对象均 200）
 - [x] `HttpUtil` 相对重定向解析（BMCLAPI `/version/{id}/json` 302 跳转）
 - [x] 微软登录模块编译与常量验证（设备码流程，实机授权需真实账号）
+- [x] 移除已下线的 Mojang 正版登录（`AuthService`），登录框统一为微软账号登录
+- [x] 错误弹窗超长消息截断 + 可滚动显示（登录/启动失败）
 
 待 Windows 真机完成：
 
