@@ -16,21 +16,36 @@ import java.util.Map;
  * Minecraft 服务令牌 → 玩家档案。最终得到可用于启动的 {@link AuthResult}
  * （userType = {@code msa}，accessToken 为 Minecraft 服务令牌）。
  *
- * <p>{@link #CLIENT_ID} 为公开的 Xbox Live 客户端 ID（第三方启动器常用），
- * 如需使用自己的 Azure AD 应用，替换该常量即可。
+ * <p>设备码端点有两套，按 client_id 形态自动选择：
+ * <ul>
+ *   <li>{@code 00000000402b5328} 这类纯数字 ID 属于 Microsoft 账号（MSA）应用，
+ *       必须走 {@code login.live.com}；</li>
+ *   <li>GUID 形式（含 {@code -}）属于 Azure AD 应用注册，走
+ *       {@code login.microsoftonline.com/consumers}。</li>
+ * </ul>
+ * 早期版本把 MSA 客户端 ID 发到 consumers 端点，会返回
+ * {@code AADSTS700016: Application with identifier '...' was not found}，
+ * 这是之前「微软账号无法登录」的根因。
+ *
+ * <p>可用系统属性 {@code -Dmclauncher.ms.clientid=<your-client-id>} 覆盖默认客户端 ID。
  */
 public final class MicrosoftAuth {
 
-    /** Xbox Live 公开客户端 ID；可替换为自建 Azure AD 应用注册的 client_id。 */
-    public static final String CLIENT_ID = "00000000402b5328";
+    /** 公开的 Xbox Live（MSA）客户端 ID；可用系统属性覆盖为自建 Azure AD 应用。 */
+    public static final String CLIENT_ID =
+            System.getProperty("mclauncher.ms.clientid", "00000000402b5328");
     public static final String SCOPE = "XboxLive.signin offline_access";
 
-    private static final String DEVICE_URL =
+    private static final String MSA_DEVICE_URL = "https://login.live.com/oauth20_connect.srf";
+    private static final String MSA_TOKEN_URL = "https://login.live.com/oauth20_token.srf";
+    private static final String AAD_DEVICE_URL =
             "https://login.microsoftonline.com/consumers/oauth2/v2.0/devicecode";
-    private static final String TOKEN_URL =
+    private static final String AAD_TOKEN_URL =
             "https://login.microsoftonline.com/consumers/oauth2/v2.0/token";
     private static final String GRANT_DEVICE =
             "urn:ietf:params:oauth:grant-type:device_code";
+    /** 轮询令牌时允许连续网络失败次数（超时等瞬时故障不应直接终止登录）。 */
+    private static final int MAX_NETWORK_FAILURES = 5;
     private static final String XBL_URL = "https://user.auth.xboxlive.com/user/authenticate";
     private static final String XSTS_URL = "https://xsts.auth.xboxlive.com/xsts/authorize";
     private static final String MC_LOGIN_URL =
@@ -43,24 +58,50 @@ public final class MicrosoftAuth {
         void onDeviceCode(String userCode, String verificationUri, String message);
     }
 
+    /** 流程步骤回调（可选），用于诊断窗口逐步输出。 */
+    public interface StepListener {
+        void onStep(String step, String detail);
+    }
+
     private MicrosoftAuth() {
+    }
+
+    /** 是否使用 Azure AD（consumers）设备码端点；GUID 形式客户端 ID 才走这里。 */
+    public static boolean usesAzureEndpoint() {
+        return CLIENT_ID.indexOf('-') > 0;
+    }
+
+    public static AuthResult authenticate(DeviceCodeListener listener) throws AuthException {
+        return authenticate(listener, null);
     }
 
     /**
      * 执行微软账号登录（阻塞，须在工作线程调用）。
      *
+     * @param listener 设备码展示回调
+     * @param steps    步骤输出回调，可为 null
      * @throws AuthException 携带可读中文错误信息。
      */
-    public static AuthResult authenticate(DeviceCodeListener listener) throws AuthException {
+    public static AuthResult authenticate(DeviceCodeListener listener, StepListener steps)
+            throws AuthException {
+        boolean azure = usesAzureEndpoint();
+
         // 1. 获取设备码
+        step(steps, "device-code", (azure ? "Azure AD" : "Microsoft 账号") + " 设备码端点");
         String deviceResp;
         try {
-            deviceResp = postForm(DEVICE_URL,
-                    form("client_id", CLIENT_ID, "scope", SCOPE));
+            deviceResp = azure
+                    ? HttpUtil.postForm(AAD_DEVICE_URL, form(
+                            "client_id", CLIENT_ID,
+                            "scope", SCOPE))
+                    : HttpUtil.postForm(MSA_DEVICE_URL, form(
+                            "client_id", CLIENT_ID,
+                            "scope", SCOPE,
+                            "response_type", "device_code"));
         } catch (IOException e) {
-            throw new AuthException("无法连接微软登录服务：" + brief(e.getMessage()));
+            throw new AuthException("无法获取登录验证码：" + briefHttpError(e.getMessage()));
         }
-        Map<String, Object> d = Json.obj(Json.parse(deviceResp));
+        Map<String, Object> d = obj(deviceResp);
         String deviceCode = Json.str(d.get("device_code"));
         String userCode = Json.str(d.get("user_code"));
         String verificationUri = Json.str(d.get("verification_uri"));
@@ -68,25 +109,33 @@ public final class MicrosoftAuth {
         long interval = Json.lng(d.get("interval"), 5);
         long expiresIn = Json.lng(d.get("expires_in"), 900);
         if (deviceCode == null || userCode == null || verificationUri == null) {
-            throw new AuthException("无法获取登录验证码");
+            throw new AuthException("无法获取登录验证码：" + brief(deviceResp));
         }
+        step(steps, "device-code-ok", "userCode=" + userCode + " uri=" + verificationUri);
         listener.onDeviceCode(userCode, verificationUri, message);
 
         // 2. 轮询令牌
         long deadline = System.currentTimeMillis() + expiresIn * 1000L;
         long wait = Math.max(2, interval);
         String msaToken = null;
+        int networkFailures = 0;
         while (System.currentTimeMillis() < deadline) {
             sleep(wait);
             String tokenResp;
             try {
-                tokenResp = postForm(TOKEN_URL, form(
-                        "grant_type", GRANT_DEVICE,
-                        "client_id", CLIENT_ID,
-                        "device_code", deviceCode));
+                tokenResp = azure
+                        ? HttpUtil.postForm(AAD_TOKEN_URL, form(
+                                "grant_type", GRANT_DEVICE,
+                                "client_id", CLIENT_ID,
+                                "device_code", deviceCode))
+                        : HttpUtil.postForm(MSA_TOKEN_URL, form(
+                                "grant_type", GRANT_DEVICE,
+                                "client_id", CLIENT_ID,
+                                "device_code", deviceCode));
             } catch (IOException e) {
                 Map<String, Object> err = parseErrorBody(e.getMessage());
                 String errCode = Json.str(err.get("error"));
+                step(steps, "poll", errCode == null ? brief(e.getMessage()) : errCode);
                 if ("authorization_pending".equals(errCode)) {
                     continue;
                 }
@@ -100,14 +149,20 @@ public final class MicrosoftAuth {
                 if ("expired_token".equals(errCode) || "bad_verification_code".equals(errCode)) {
                     throw new AuthException("验证码已过期，请重新登录");
                 }
-                throw new AuthException("登录失败：" + (errCode == null ? brief(e.getMessage()) : errCode));
+                if (errCode == null) {
+                    // 网络超时/瞬时故障：重试几次再放弃，不能因一次超时就判定登录失败。
+                    if (++networkFailures <= MAX_NETWORK_FAILURES) {
+                        step(steps, "poll-retry", "网络异常，第 " + networkFailures + " 次重试");
+                        continue;
+                    }
+                    throw new AuthException("登录服务连接不稳定：" + briefHttpError(e.getMessage()));
+                }
+                throw new AuthException("登录失败：" + errCode);
             }
-            Map<String, Object> t = Json.obj(Json.parse(tokenResp));
-            if (t == null) {
-                throw new AuthException("登录响应格式错误");
-            }
+            Map<String, Object> t = obj(tokenResp);
             msaToken = Json.str(t.get("access_token"));
             if (msaToken != null && !msaToken.isEmpty()) {
+                step(steps, "msa-token-ok", "长度 " + msaToken.length());
                 break;
             }
             throw new AuthException("登录响应缺少 access_token");
@@ -116,19 +171,19 @@ public final class MicrosoftAuth {
             throw new AuthException("登录超时，请重新登录");
         }
 
-        // 3. Xbox Live 认证（XBL）
-        String xblToken = xblAuthenticate(msaToken);
+        // 3. Xbox Live 认证（XBL）。MSA 令牌用裸值；Azure AD 令牌用 "d=" 前缀。
+        String xblToken = xblAuthenticate(msaToken, steps);
 
         // 4. XSTS 授权
         String xstsToken;
         String uhs;
+        step(steps, "xsts", "请求 XSTS 授权");
         try {
             String xstsBody = "{\"Properties\":{\"SandboxId\":\"RETAIL\",\"UserTokens\":[\""
-                    + esc(xblToken) + "\"]},\"RelyingParty\":\"rp://api.minecraftservices.com/\",\"TokenType\":\"JWT\"}";
-            Map<String, Object> xsts = Json.obj(Json.parse(HttpUtil.postJson(XSTS_URL, xstsBody)));
-            if (xsts == null) {
-                throw new AuthException("Xbox Live 授权失败");
-            }
+                    + esc(xblToken) + "\"]},\"RelyingParty\":\"rp://api.minecraftservices.com/\","
+                    + "\"TokenType\":\"JWT\"}";
+            String xstsResp = HttpUtil.postJson(XSTS_URL, xstsBody);
+            Map<String, Object> xsts = obj(xstsResp);
             xstsToken = Json.str(xsts.get("Token"));
             uhs = xuiUhs(xsts);
         } catch (IOException e) {
@@ -137,19 +192,22 @@ public final class MicrosoftAuth {
         if (xstsToken == null || uhs == null) {
             throw new AuthException("Xbox Live 授权失败");
         }
+        step(steps, "xsts-ok", "uhs=" + uhs);
 
         // 5. Minecraft 服务令牌
+        step(steps, "mc-login", "用 XSTS 令牌换取 Minecraft 令牌");
         String mcBody = "{\"identityToken\":\"XBL3.0 x=" + uhs + ";" + xstsToken + "\"}";
         String mcToken;
         try {
-            Map<String, Object> mc = Json.obj(Json.parse(HttpUtil.postJson(MC_LOGIN_URL, mcBody)));
-            mcToken = mc == null ? null : Json.str(mc.get("access_token"));
+            Map<String, Object> mc = obj(HttpUtil.postJson(MC_LOGIN_URL, mcBody));
+            mcToken = Json.str(mc.get("access_token"));
         } catch (IOException e) {
-            throw new AuthException("获取 Minecraft 令牌失败：" + brief(e.getMessage()));
+            throw new AuthException("获取 Minecraft 令牌失败：" + briefHttpError(e.getMessage()));
         }
         if (mcToken == null || mcToken.isEmpty()) {
             throw new AuthException("获取 Minecraft 令牌失败");
         }
+        step(steps, "mc-token-ok", "长度 " + mcToken.length());
 
         // 6. 玩家档案
         Map<String, String> headers = new LinkedHashMap<String, String>();
@@ -158,38 +216,54 @@ public final class MicrosoftAuth {
         try {
             profileResp = HttpUtil.getString(MC_PROFILE_URL, headers);
         } catch (IOException e) {
-            if (e.getMessage() != null && e.getMessage().contains("404")) {
-                throw new AuthException("该账号未拥有 Minecraft（Java 版）");
+            String msg = e.getMessage();
+            if (msg != null && msg.contains("404")) {
+                throw new AuthException("该微软账号未拥有 Minecraft（Java 版）");
             }
-            throw new AuthException("获取玩家档案失败：" + brief(e.getMessage()));
+            throw new AuthException("获取玩家档案失败：" + briefHttpError(msg));
         }
-        Map<String, Object> p = Json.obj(Json.parse(profileResp));
-        if (p == null) {
-            throw new AuthException("玩家档案格式错误");
-        }
+        Map<String, Object> p = obj(profileResp);
         String uuid = Json.str(p.get("id"), "");
         String name = Json.str(p.get("name"), "");
         if (uuid.isEmpty() || name.isEmpty()) {
             throw new AuthException("玩家档案格式错误");
         }
+        step(steps, "profile-ok", name + " / " + uuid);
         return new AuthResult(mcToken, "", uuid, name, "msa",
                 new LinkedHashMap<String, String>());
     }
 
-    private static String xblAuthenticate(String msaToken) throws AuthException {
-        String body = "{\"Properties\":{\"AuthMethod\":\"RPS\",\"SiteName\":\"user.auth.xboxlive.com\","
-                + "\"RpsTicket\":\"d=" + esc(msaToken) + "\"},"
-                + "\"RelyingParty\":\"http://auth.xboxlive.com\",\"TokenType\":\"JWT\"}";
-        try {
-            Map<String, Object> m = Json.obj(Json.parse(HttpUtil.postJson(XBL_URL, body)));
-            String token = Json.str(m.get("Token"));
-            if (token == null || token.isEmpty()) {
-                throw new AuthException("Xbox Live 认证失败");
+    /**
+     * Xbox Live 用户认证。实测两套令牌都需要 {@code d=} 前缀（login.live.com 的 MSA
+     * 令牌若用裸值会返回 HTTP 401），因此先试带前缀；仅当失败时再试裸值兼容旧端点。
+     */
+    private static String xblAuthenticate(String msaToken, StepListener steps)
+            throws AuthException {
+        String prefixed = "d=" + msaToken;
+        String[] tickets = {prefixed, msaToken};
+        String lastError = null;
+        for (String ticket : tickets) {
+            boolean isPrefixed = ticket.startsWith("d=");
+            step(steps, "xbl", "Xbox Live 认证（RpsTicket "
+                    + (isPrefixed ? "带 d= 前缀" : "裸值") + "）");
+            String body = "{\"Properties\":{\"AuthMethod\":\"RPS\","
+                    + "\"SiteName\":\"user.auth.xboxlive.com\","
+                    + "\"RpsTicket\":\"" + esc(ticket) + "\"},"
+                    + "\"RelyingParty\":\"http://auth.xboxlive.com\",\"TokenType\":\"JWT\"}";
+            try {
+                Map<String, Object> m = obj(HttpUtil.postJson(XBL_URL, body));
+                String token = Json.str(m.get("Token"));
+                if (token != null && !token.isEmpty()) {
+                    step(steps, "xbl-ok", "长度 " + token.length());
+                    return token;
+                }
+                lastError = "响应缺少 Token";
+            } catch (IOException e) {
+                lastError = briefHttpError(e.getMessage());
+                step(steps, "xbl-fail", lastError);
             }
-            return token;
-        } catch (IOException e) {
-            throw new AuthException("Xbox Live 认证失败：" + brief(e.getMessage()));
         }
+        throw new AuthException("Xbox Live 认证失败：" + (lastError == null ? "" : lastError));
     }
 
     private static String xuiUhs(Map<String, Object> xsts) {
@@ -211,20 +285,18 @@ public final class MicrosoftAuth {
         String xErr = Json.str(body.get("XErr"));
         long code = parseXErr(xErr);
         switch ((int) code) {
-            case 0x8015DC00:
-                return "该账号尚未加入 Xbox Live";
-            case 0x8015DC01:
-                return "Xbox Live 服务不可用";
-            case 0x8015DC02:
-                return "Xbox Live 账户信息不完整";
             case 0x8015DC03:
-                return "该国家/地区无法访问 Xbox Live";
-            case 0x8015DC04:
-            case 0x8015DC05:
-            case 0x8015DC06:
-                return "需要成年人的账户才能登录（儿童账户）";
-            case 0x8015DC08:
-                return "该账号是儿童账户，需由家长添加到家庭";
+                return "该账号所在国家/地区无法访问 Xbox Live";
+            case 0x8015DC09:
+                return "该账号尚未创建 Xbox 档案，请先在 xbox.com 登录一次";
+            case 0x8015DC0B:
+                return "该账号所在国家/地区禁止使用 Xbox Live";
+            case 0x8015DC0C:
+            case 0x8015DC0D:
+            case 0x8015DC0E:
+                return "该账号为儿童账号，需要由家长加入 Microsoft 家庭";
+            case 0x8015DC26:
+                return "Xbox Live 需要接受新的服务条款";
             default:
                 return "Xbox Live 授权失败" + (xErr == null ? "" : "（XErr " + xErr + "）");
         }
@@ -271,8 +343,20 @@ public final class MicrosoftAuth {
         }
     }
 
-    private static String postForm(String url, String body) throws IOException {
-        return HttpUtil.postForm(url, body);
+    /** 安全地把 JSON 文本转成对象，解析失败返回空 map（绝不返回 null）。 */
+    private static Map<String, Object> obj(String json) {
+        Map<String, Object> m = Json.obj(Json.parse(json));
+        return m == null ? new LinkedHashMap<String, Object>() : m;
+    }
+
+    private static void step(StepListener steps, String name, String detail) {
+        if (steps != null) {
+            try {
+                steps.onStep(name, detail);
+            } catch (RuntimeException ignored) {
+                // 诊断回调异常不能影响登录流程。
+            }
+        }
     }
 
     private static String form(String... kv) {
@@ -309,6 +393,25 @@ public final class MicrosoftAuth {
         }
         return s.replace("\\", "\\\\").replace("\"", "\\\"")
                 .replace("\n", "\\n").replace("\r", "\\r");
+    }
+
+    /** 从 HTTP 异常消息里提取可读部分（优先 JSON 的 error_description / error）。 */
+    private static String briefHttpError(String msg) {
+        Map<String, Object> body = parseErrorBody(msg);
+        String desc = Json.str(body.get("error_description"));
+        if (desc != null && !desc.isEmpty()) {
+            // AADSTS 描述带 Trace ID 等噪声，只保留第一句。
+            int dot = desc.indexOf(" Trace ID:");
+            if (dot > 0) {
+                desc = desc.substring(0, dot);
+            }
+            return brief(desc);
+        }
+        String err = Json.str(body.get("error"));
+        if (err != null && !err.isEmpty()) {
+            return brief(err);
+        }
+        return brief(msg);
     }
 
     /** 截断异常消息：合并换行并限制长度，避免弹窗显示超长 HTML/JSON 响应体。 */

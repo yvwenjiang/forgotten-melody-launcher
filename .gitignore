@@ -27,3 +27,4 @@ mclauncher.exe
 
 # 本地构建中间产物
 *.jar
+tools/out/

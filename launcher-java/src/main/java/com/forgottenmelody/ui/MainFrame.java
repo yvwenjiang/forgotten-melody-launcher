@@ -85,6 +85,10 @@ public final class MainFrame extends JFrame {
     private final JComboBox<String> versionTypeCombo =
             new JComboBox<String>(new String[]{"游戏版本", "Forge", "Forge+OptiFine"});
     private final JComboBox<String> versionCombo = new JComboBox<String>();
+    private final JComboBox<DownloadSource> mainSourceCombo =
+            new JComboBox<DownloadSource>(DownloadSources.all());
+    /** 配置回填时抑制 combo 的 action，避免启动阶段重复拉取版本清单。 */
+    private boolean syncingSource;
     private final JSpinner memorySpinner = new JSpinner(new SpinnerNumberModel(1024, 256, 16384, 256));
     private final JButton launchButton = new JButton("启动游戏");
     private final JLabel dirLabel = new JLabel(" ");
@@ -341,6 +345,15 @@ public final class MainFrame extends JFrame {
         c.gridx = 0;
         c.gridy = 3;
         c.weightx = 0;
+        box.add(new JLabel("下载源:"), c);
+        c.gridx = 1;
+        c.weightx = 1;
+        box.add(mainSourceCombo, c);
+        mainSourceCombo.addActionListener(e -> onMainSourceChanged());
+
+        c.gridx = 0;
+        c.gridy = 4;
+        c.weightx = 0;
         box.add(new JLabel("游戏目录:"), c);
         c.gridx = 1;
         c.weightx = 1;
@@ -349,20 +362,35 @@ public final class MainFrame extends JFrame {
         box.add(dirButton, c);
 
         c.gridx = 0;
-        c.gridy = 4;
+        c.gridy = 5;
         c.gridwidth = 2;
         c.weightx = 1;
         dirLabel.setForeground(new Color(0x333333));
         box.add(dirLabel, c);
 
         c.gridx = 0;
-        c.gridy = 5;
+        c.gridy = 6;
         c.gridwidth = 2;
         c.weightx = 1;
         c.anchor = GridBagConstraints.EAST;
         box.add(launchButton, c);
         launchButton.addActionListener(e -> doLaunch());
         return box;
+    }
+
+    /** 主界面切换下载源：立即持久化并重新拉取版本清单。 */
+    private void onMainSourceChanged() {
+        if (syncingSource) {
+            return;
+        }
+        DownloadSource sel = (DownloadSource) mainSourceCombo.getSelectedItem();
+        if (sel == null) {
+            return;
+        }
+        config.setDownloadSource(sel.id);
+        config.save();
+        setStatus("下载源已切换为「" + sel.name + "」，正在刷新版本列表...");
+        fetchVersionsAsync();
     }
 
     private JPanel buildDownloaderCard() {
@@ -514,6 +542,12 @@ public final class MainFrame extends JFrame {
         dirLabel.setText(gameDir.getAbsolutePath());
 
         refreshAccountCombo();
+        syncingSource = true;
+        try {
+            mainSourceCombo.setSelectedItem(DownloadSources.byId(config.getDownloadSource()));
+        } finally {
+            syncingSource = false;
+        }
         versionTypeCombo.setSelectedItem(config.getVersionType());
         memorySpinner.setValue(config.getMemoryMb());
         segmentSpinner.setValue(config.getSegmentCount());
@@ -526,38 +560,87 @@ public final class MainFrame extends JFrame {
         versionCombo.removeAllItems();
         versionCombo.addItem("加载中...");
         final File dir = gameDir;
+        final DownloadSource wanted = DownloadSources.byId(config.getDownloadSource());
+        setStatus("正在从「" + wanted.name + "」获取版本清单...");
         workers.submit(new Runnable() {
             @Override
             public void run() {
-                List<String> list = new ArrayList<String>();
+                final List<String> list = new ArrayList<String>();
                 list.addAll(MinecraftLauncher.scanLocalVersions(dir));
-                try {
-                    List<VersionManifest.Entry> entries = VersionManifest.fetch(false,
-                            DownloadSources.byId(config.getDownloadSource()));
+                final int localCount = list.size();
+
+                // 先在选定源上拉取；失败则自动回退到另一个源，避免“版本列表一直是空的”。
+                DownloadSource used = wanted;
+                String error = null;
+                List<VersionManifest.Entry> entries = null;
+                for (DownloadSource s : new DownloadSource[]{wanted, otherSource(wanted)}) {
+                    if (s == null) {
+                        continue;
+                    }
+                    try {
+                        entries = VersionManifest.fetch(false, s);
+                        used = s;
+                        break;
+                    } catch (Exception ex) {
+                        error = s.name + "：" + briefMessage(ex.getMessage());
+                    }
+                }
+                if (entries != null) {
                     for (VersionManifest.Entry e : entries) {
                         if (!list.contains(e.id)) {
                             list.add(e.id);
                         }
                     }
-                } catch (Exception ignored) {
-                    // 离线时仅显示本地版本。
                 }
-                final List<String> result = list;
+
+                final DownloadSource usedSource = used;
+                final boolean ok = entries != null;
+                final String failReason = error;
+                final int remoteCount = entries == null ? 0 : entries.size();
                 SwingUtilities.invokeLater(new Runnable() {
                     @Override
                     public void run() {
                         versionCombo.removeAllItems();
-                        for (String id : result) {
+                        for (String id : list) {
                             versionCombo.addItem(id);
                         }
                         String saved = config.getVersion();
                         if (saved != null && !saved.isEmpty()) {
                             versionCombo.setSelectedItem(saved);
                         }
+                        if (ok) {
+                            setStatus("版本清单已加载：" + remoteCount + " 个在线版本，"
+                                    + localCount + " 个本地版本（源：" + usedSource.name + "）");
+                            if (usedSource != wanted) {
+                                appendLog("「" + wanted.name + "」不可用，已自动切换到「"
+                                        + usedSource.name + "」");
+                            }
+                        } else {
+                            setStatus("版本清单获取失败，仅显示本地版本");
+                            appendLog("版本清单获取失败：" + (failReason == null ? "未知原因" : failReason));
+                        }
                     }
                 });
             }
         });
+    }
+
+    /** 取另一个内置源（用于失败回退）；只有一个源时返回 null。 */
+    private static DownloadSource otherSource(DownloadSource current) {
+        for (DownloadSource s : DownloadSources.all()) {
+            if (s != current) {
+                return s;
+            }
+        }
+        return null;
+    }
+
+    private static String briefMessage(String msg) {
+        if (msg == null) {
+            return "";
+        }
+        String s = msg.replace('\n', ' ').replace('\r', ' ').trim();
+        return s.length() > 160 ? s.substring(0, 160) + "..." : s;
     }
 
     // ---- 账号管理 ----
@@ -1027,6 +1110,12 @@ public final class MainFrame extends JFrame {
             DownloadSource sel = (DownloadSource) sourceCombo.getSelectedItem();
             config.setDownloadSource(sel == null ? "official" : sel.id);
             config.save();
+            syncingSource = true;
+            try {
+                mainSourceCombo.setSelectedItem(DownloadSources.byId(config.getDownloadSource()));
+            } finally {
+                syncingSource = false;
+            }
             dirLabel.setText(d.getAbsolutePath());
             saveField.setText(d.getAbsolutePath());
             dialog.dispose();

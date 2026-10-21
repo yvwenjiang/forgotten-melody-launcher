@@ -29,7 +29,9 @@ forgotten-melody/
 ├── scripts/
 │   ├── launch4j.xml           # dontWrapJar=true, chdir=. , minVersion 1.8.0
 │   ├── build.sh               # Linux/macOS 联调构建
-│   └── build.ps1              # Windows 正式构建（MSVC）
+│   ├── build.ps1              # Windows 正式构建（MSVC）
+│   └── login-test.sh          # 微软账号登录诊断窗口
+├── tools/LoginTestWindow.java # 登录诊断窗口（逐步输出设备码→XBL→XSTS→MC→档案）
 ├── assets/original/           # 从原版 EXE 提取的图标/皮肤/横幅
 ├── docs/逆向分析报告.md        # 原版启动器逆向分析与还原策略
 └── dist/                      # 最终分发物：exe + jar + dll 同目录
@@ -58,6 +60,17 @@ forgotten-melody/
   规则派生）。账号持久化到 `~/.forgotten-melody/accounts.json`（不存密码），
   支持添加/切换/删除；启动时按当前选中账号构造会话。Mojang 正版登录已下线移除；
   错误弹窗会截断超长消息并用可滚动区域显示，避免弹窗过大。
+- **微软登录端点选择**：设备码端点必须与客户端 ID 类型匹配。`00000000402b5328`
+  是 Microsoft 账号（MSA）应用，只能走 `login.live.com/oauth20_connect.srf`；
+  早期版本误发到 `login.microsoftonline.com/consumers/oauth2/v2.0/devicecode`，
+  会返回 `AADSTS700016: Application with identifier '...' was not found`，
+  这就是「微软账号无法登录」的根因。GUID 形式的自建 Azure AD 应用才走 consumers
+  端点（可用 `-Dmclauncher.ms.clientid=<guid>` 覆盖）。轮询令牌时宽容网络超时
+  （连续 5 次才判定失败），Xbox Live 的 `RpsTicket` 先试 `d=` 前缀（实测裸值返回
+  401），失败再回退裸值。
+- **下载源切换**：主界面「版本选择」区新增「下载源」下拉框，直连 `DownloadSources`
+  并即时持久化到 `download_source`；切换后立即重新拉取版本清单。版本清单获取失败
+  会自动回退到另一个内置源，并在状态栏/日志给出原因，不再静默失败导致版本列表空白。
 - `NativeBridge` 在 DLL 缺失时自动回退到 `HttpURLConnection` 下载，JAR 可独立运行。
 
 ## 构建
@@ -129,6 +142,10 @@ Rust release profile 已启用 `opt-level="z"`、`lto=true`、`codegen-units=1`�
 - [x] 取消下载：状态流转 CANCELLED、临时文件清理、可重新下载
 - [x] 账号管理：正版/离线账号添加、切换、删除、持久化重载、离线 UUID 派生
 - [x] 原生下载进度：开始回报 0/总数、完成回报满进度（UI 可达 100%）
+- [x] 真实微软账号登录全链路（`tools/LoginTestWindow`）：设备码 → MSA 令牌 →
+  XBL → XSTS（uhs）→ Minecraft 令牌 → 玩家档案，得到的令牌可反查 profile
+- [x] 真实令牌作为正版账号写入 `accounts.json` 并重载，启动令牌 `userType=msa`
+- [x] 主界面下载源切换持久化（`download_source=official|bmclapi`）与清单失败自动回退
 - [x] Rust `cargo test` 2 项通过、`cargo build --release` 无警告
 - [x] 忠实还原单元测试 19 项通过（JSON / 旧版 1.8.9 / 新版 1.20.1 / Forge 合并 / 会话序列化）
 - [x] `FileDownloader` 原生分段下载 + HTTP 回退（5 MB 字节级一致）
@@ -142,6 +159,17 @@ Rust release profile 已启用 `opt-level="z"`、`lto=true`、`codegen-units=1`�
 - [x] 微软登录模块编译与常量验证（设备码流程，实机授权需真实账号）
 - [x] 移除已下线的 Mojang 正版登录（`AuthService`），登录框统一为微软账号登录
 - [x] 错误弹窗超长消息截断 + 可滚动显示（登录/启动失败）
+
+登录诊断窗口（开发用，不随发行包分发）：
+
+```bash
+./scripts/login-test.sh          # 打开窗口，点「开始微软登录」
+./scripts/login-test.sh --auto   # 打开即申请验证码
+```
+
+窗口会逐步输出 `device-code / msa-token / xbl / xsts / mc-login / profile` 每一步的
+结果，失败时停在出错的那一步；成功后把会话写入
+`~/.forgotten-melody/login-test.json`（权限 600），便于用真实账号验证启动流程。
 
 待 Windows 真机完成：
 
