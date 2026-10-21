@@ -80,6 +80,9 @@ fn run_download(handle: &DownloadHandle, url: &str, segments: usize) -> Result<(
         f.set_len(total).map_err(|e| format!("预分配文件失败: {e}"))?;
     }
 
+    // 2.5 立即回报一次初始进度，确保小文件即使很快完成 UI 也能看到进度。
+    let _ = callback::notify_progress(&mut env, handle.id, 0, total);
+
     // 3. 计算分段并启动分段线程。
     let seg_count = if supports_range { segments.max(1) } else { 1 };
     let chunk = total.div_ceil(seg_count as u64).max(1);
@@ -160,6 +163,8 @@ fn run_download(handle: &DownloadHandle, url: &str, segments: usize) -> Result<(
         let _ = callback::notify_error(&mut env, handle.id, &e);
         return Ok(());
     }
+    // 收尾回报满进度，保证 UI 进度条能到达 100%。
+    let _ = callback::notify_progress(&mut env, handle.id, total, total);
     let _ = callback::notify_complete(&mut env, handle.id);
     Ok(())
 }
@@ -195,6 +200,10 @@ fn probe(client: &BlockingClient, url: &str) -> Result<(u64, bool), String> {
             if len == 0 {
                 return Err("远端文件大小为 0".to_string());
             }
+            // 必须把探测响应体读空：否则该连接会残留未读数据，导致后续
+            // 分段请求复用连接时协议错乱（表现为 IO Error）。
+            let mut stream = resp.into_read();
+            std::io::copy(&mut stream, &mut std::io::sink()).map_err(|e| e.to_string())?;
             Ok((len, false))
         }
         other => Err(format!("探测失败，HTTP 状态码: {other}")),

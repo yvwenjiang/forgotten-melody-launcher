@@ -1,0 +1,102 @@
+package com.forgottenmelody.auth;
+
+import java.nio.charset.StandardCharsets;
+import java.util.LinkedHashMap;
+import java.util.UUID;
+
+/**
+ * 启动器账号模型：支持两种账号类型。
+ *
+ * <ul>
+ *   <li>{@link Type#MICROSOFT}：微软正版账号（设备码登录后的 Minecraft 服务令牌 + 档案）。</li>
+ *   <li>{@link Type#OFFLINE}：离线账号（仅玩家名，UUID 由名字按官方离线规则派生）。</li>
+ * </ul>
+ *
+ * <p>账号不存储密码；正版账号仅保存 Minecraft 服务访问令牌（有效期约 24 小时，
+ * 过期后需在账号管理中重新登录刷新令牌）。
+ */
+public final class Account {
+
+    public enum Type {
+        OFFLINE, MICROSOFT;
+
+        static Type from(String s) {
+            if ("microsoft".equalsIgnoreCase(s)) {
+                return MICROSOFT;
+            }
+            return OFFLINE;
+        }
+    }
+
+    public final Type type;
+    public final String name;         // 离线：玩家名；正版：Minecraft 档案名
+    public final String uuid;         // 离线：派生 UUID；正版：Mojang UUID（无连字符）
+    public final String accessToken;  // 离线：空；正版：Minecraft 服务令牌
+
+    public Account(Type type, String name, String uuid, String accessToken) {
+        this.type = type == null ? Type.OFFLINE : type;
+        this.name = name == null ? "" : name.trim();
+        this.uuid = uuid == null ? "" : uuid;
+        this.accessToken = accessToken == null ? "" : accessToken;
+    }
+
+    /** 创建离线账号：按名字派生官方离线 UUID（与官方服务器一致）。 */
+    public static Account offline(String name) {
+        String n = name == null ? "" : name.trim();
+        if (n.isEmpty()) {
+            n = "Player";
+        }
+        return new Account(Type.OFFLINE, n, offlineUuid(n), "");
+    }
+
+    /** 由微软登录结果创建正版账号。 */
+    public static Account microsoft(AuthResult result) {
+        return new Account(Type.MICROSOFT, result.playerName, result.uuid, result.accessToken);
+    }
+
+    /** 转成启动游戏所需的 {@link AuthResult}。 */
+    public AuthResult toAuthResult() {
+        String userType = type == Type.MICROSOFT ? "msa" : "mojang";
+        return new AuthResult(accessToken, "", uuid, name, userType,
+                new LinkedHashMap<String, String>());
+    }
+
+    /** 是否代表同一个账号（同类型 + 同名），用于更新而非重复添加。 */
+    public boolean sameIdentity(Account other) {
+        return other != null && type == other.type && name.equals(other.name);
+    }
+
+    public String label() {
+        return (type == Type.MICROSOFT ? "正版 " : "离线 ") + name;
+    }
+
+    @Override
+    public boolean equals(Object o) {
+        if (this == o) {
+            return true;
+        }
+        if (!(o instanceof Account)) {
+            return false;
+        }
+        Account other = (Account) o;
+        return type == other.type && name.equals(other.name);
+    }
+
+    @Override
+    public int hashCode() {
+        int result = type.hashCode();
+        result = 31 * result + name.hashCode();
+        return result;
+    }
+
+    @Override
+    public String toString() {
+        return label();
+    }
+
+    /** 官方离线 UUID：UUID.nameUUIDFromBytes(("OfflinePlayer:" + name).getBytes(UTF_8))。 */
+    private static String offlineUuid(String name) {
+        byte[] bytes = ("OfflinePlayer:" + name).getBytes(StandardCharsets.UTF_8);
+        return UUID.nameUUIDFromBytes(bytes).toString().replace("-", "");
+    }
+}

@@ -199,6 +199,10 @@ public final class HttpUtil {
                 copyFile(tmp, dest);
                 tmp.delete();
             }
+        } catch (IOException e) {
+            // 下载失败 / 取消时清理临时文件，避免残留 .part。
+            tmp.delete();
+            throw e;
         } finally {
             conn.disconnect();
         }

@@ -14,7 +14,7 @@ forgotten-melody/
 │   ├── src/main/resources/    # mclauncher.png / bgskin.jpg / banner.jpg（原版资源）
 │   └── src/main/java/com/forgottenmelody/
 │       ├── Main.java          # 入口：Windows Classic L&F + EDT
-│       ├── auth/              # AuthResult / MicrosoftAuth（微软设备码）
+│       ├── auth/              # Account / AccountStore（正版+离线账号管理）/ MicrosoftAuth（微软设备码）
 │       ├── config/ConfigStore.java      # 原版 INI 配置 mclauncher.cfg（含下载源）
 │       ├── download/          # NativeBridge（JNI）/ DownloadTask / FileDownloader / HttpUtil
 │       ├── mc/                # VersionManifest / VersionInfo / MinecraftLauncher / DownloadSource（内置下载源）
@@ -52,10 +52,12 @@ forgotten-melody/
 - **内置下载源**：新增 `mc.DownloadSource` / `mc.DownloadSources`，内置官方源与
   BMCLAPI 镜像（`bmclapi2.bangbang93.com`），在「设置」中切换；版本清单、版本 JSON、
   客户端 jar、运行库、资源索引、资源对象、Forge 仓库统一按主机名重写到当前源。
-- **现代化登录**：新增 `auth.MicrosoftAuth`，微软账号 OAuth 设备码流程
-  （设备码 → 浏览器授权 → Xbox Live/XSTS → Minecraft 服务令牌 → 玩家档案）。
-  登录框仅保留微软账号登录（Mojang 正版登录已下线）；错误弹窗会截断超长
-  消息并用可滚动区域显示，避免弹窗过大。
+- **账号管理**：新增 `auth.Account` / `auth.AccountStore`，支持微软正版账号
+  （`MicrosoftAuth` OAuth 设备码：设备码 → 浏览器授权 → Xbox Live/XSTS →
+  Minecraft 服务令牌 → 玩家档案）与离线账号（可指定玩家名，UUID 按官方离线
+  规则派生）。账号持久化到 `~/.forgotten-melody/accounts.json`（不存密码），
+  支持添加/切换/删除；启动时按当前选中账号构造会话。Mojang 正版登录已下线移除；
+  错误弹窗会截断超长消息并用可滚动区域显示，避免弹窗过大。
 - `NativeBridge` 在 DLL 缺失时自动回退到 `HttpURLConnection` 下载，JAR 可独立运行。
 
 ## 构建
@@ -92,8 +94,9 @@ Linux/macOS（开发联调）：
   `JavaVM::attach_current_thread_permanently` 获取线程本地 `JNIEnv`，回调经
   `SwingUtilities.invokeLater` 派发到 EDT，进度按 200ms 节流。
 - **分段下载**：先 `Range: bytes=0-0` 探测服务器是否支持分段与总大小；支持则按
-  分段数并发下载并直接写入预分配文件的偏移区间，不支持则退化为单段顺序下载；
-  完成/取消时合并校验并清理临时文件。
+  分段数并发下载并直接写入预分配文件的偏移区间，不支持则退化为单段顺序下载
+  （探测到的 200 响应体会被读空，避免连接复用出错）；下载开始即回报初始进度、
+  完成时回报满进度，保证 UI 进度条可达 100%；完成/取消时清理临时文件。
 - **panic = "abort" 与 catch_unwind 的矛盾**（白皮书风险 #4 / 3.5）：
   `panic = "abort"` 下 `catch_unwind` 实际不生效（进程直接终止）。本实现的真正防护是
   「库代码内零 panic」——全程 `match` / `?` 显式错误处理，`unwrap`/`expect` 禁用；
@@ -124,6 +127,8 @@ Rust release profile 已启用 `opt-level="z"`、`lto=true`、`codegen-units=1`�
 - [x] `javac --release 8` 编译通过，class major version = 52
 - [x] 本地 HTTP 服务器 5 MB 分段下载，字节级一致
 - [x] 取消下载：状态流转 CANCELLED、临时文件清理、可重新下载
+- [x] 账号管理：正版/离线账号添加、切换、删除、持久化重载、离线 UUID 派生
+- [x] 原生下载进度：开始回报 0/总数、完成回报满进度（UI 可达 100%）
 - [x] Rust `cargo test` 2 项通过、`cargo build --release` 无警告
 - [x] 忠实还原单元测试 19 项通过（JSON / 旧版 1.8.9 / 新版 1.20.1 / Forge 合并 / 会话序列化）
 - [x] `FileDownloader` 原生分段下载 + HTTP 回退（5 MB 字节级一致）

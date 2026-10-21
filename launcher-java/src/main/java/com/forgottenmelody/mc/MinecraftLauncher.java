@@ -115,14 +115,14 @@ public final class MinecraftLauncher {
         listener.onLog("版本：" + vi.id + "（" + (vi.inheritsFrom == null ? vi.type : "继承 " + vi.inheritsFrom) + "）");
 
         // 2. 客户端 jar
-        downloadClientJar(gameDir, vi, listener, cancel, cfg.source);
+        downloadClientJar(gameDir, vi, listener, cancel, cfg.source, cfg.segments);
 
         // 3. 运行库 + 原生库
         File nativesDir = new File(new File(gameDir, "versions"), vi.id + File.separator + vi.id + "-natives");
-        List<File> classpath = downloadLibraries(gameDir, vi, nativesDir, listener, cancel, cfg.source);
+        List<File> classpath = downloadLibraries(gameDir, vi, nativesDir, listener, cancel, cfg.source, cfg.segments);
 
         // 4. 资源文件
-        File assetsRoot = downloadAssets(gameDir, vi, listener, cancel, cfg.source);
+        File assetsRoot = downloadAssets(gameDir, vi, listener, cancel, cfg.source, cfg.segments);
 
         // 5. 构建命令并启动
         List<String> cmd = buildCommand(cfg, vi, classpath, nativesDir, assetsRoot);
@@ -183,7 +183,7 @@ public final class MinecraftLauncher {
     // ---- 客户端 jar ----
 
     private static void downloadClientJar(File gameDir, VersionInfo vi, Listener l, HttpUtil.CancelCheck cancel,
-                                          DownloadSource source)
+                                          DownloadSource source, int segments)
             throws Exception {
         File jar = new File(new File(gameDir, "versions"), vi.id + File.separator + vi.jarName);
         if (jar.isFile() && (vi.clientSize <= 0 || jar.length() == vi.clientSize)) {
@@ -198,7 +198,7 @@ public final class MinecraftLauncher {
             throw new Exception("该版本没有可用的客户端下载地址，请手动放置 " + vi.jarName);
         }
         l.onStatus("下载客户端 " + vi.jarName);
-        FileDownloader.download(source.rewrite(vi.clientUrl), jar, 4, new HttpUtil.ProgressCallback() {
+        FileDownloader.download(source.rewrite(vi.clientUrl), jar, segments, new HttpUtil.ProgressCallback() {
             @Override
             public void onProgress(long downloaded, long total) {
                 l.onProgress(downloaded, total);
@@ -209,7 +209,8 @@ public final class MinecraftLauncher {
     // ---- 运行库 / 原生库 ----
 
     private static List<File> downloadLibraries(File gameDir, VersionInfo vi, File nativesDir,
-                                                Listener l, HttpUtil.CancelCheck cancel, DownloadSource source)
+                                                Listener l, HttpUtil.CancelCheck cancel, DownloadSource source,
+                                                int segments)
             throws Exception {
         File libDir = new File(gameDir, "libraries");
         List<File> classpath = new ArrayList<File>();
@@ -233,19 +234,19 @@ public final class MinecraftLauncher {
                 String url = (d != null && d.url != null) ? source.rewrite(d.url) : mavenUrl(lib, classifierKey, source);
                 long size = d != null ? d.size : 0;
                 File jar = new File(libDir, path);
-                downloadIfNeeded(url, jar, size, l, cancel);
+                downloadIfNeeded(url, jar, size, segments, l, cancel);
                 extractNatives(jar, nativesDir, l);
             } else if (modernNatives) {
                 String path = lib.artifactPath != null ? lib.artifactPath : mavenPath(lib, nameClassifier);
                 String url = lib.artifactUrl != null ? source.rewrite(lib.artifactUrl) : mavenUrl(lib, nameClassifier, source);
                 File jar = new File(libDir, path);
-                downloadIfNeeded(url, jar, lib.artifactSize, l, cancel);
+                downloadIfNeeded(url, jar, lib.artifactSize, segments, l, cancel);
                 extractNatives(jar, nativesDir, l);
             } else {
                 String path = lib.artifactPath != null ? lib.artifactPath : mavenPath(lib, null);
                 String url = lib.artifactUrl != null ? source.rewrite(lib.artifactUrl) : mavenUrl(lib, null, source);
                 File jar = new File(libDir, path);
-                downloadIfNeeded(url, jar, lib.artifactSize, l, cancel);
+                downloadIfNeeded(url, jar, lib.artifactSize, segments, l, cancel);
                 classpath.add(jar);
             }
         }
@@ -260,13 +261,13 @@ public final class MinecraftLauncher {
         return parts.length >= 4 ? parts[3] : null;
     }
 
-    private static void downloadIfNeeded(String url, File dest, long size, Listener l,
+    private static void downloadIfNeeded(String url, File dest, long size, int segments, Listener l,
                                          HttpUtil.CancelCheck cancel) throws Exception {
         if (dest.isFile() && (size <= 0 || dest.length() == size)) {
             return;
         }
         l.onStatus("下载 " + dest.getName());
-        FileDownloader.download(url, dest, 4, new HttpUtil.ProgressCallback() {
+        FileDownloader.download(url, dest, segments, new HttpUtil.ProgressCallback() {
             @Override
             public void onProgress(long downloaded, long total) {
                 l.onProgress(downloaded, total);
@@ -355,7 +356,7 @@ public final class MinecraftLauncher {
     // ---- 资源文件 ----
 
     private static File downloadAssets(File gameDir, VersionInfo vi, Listener l, HttpUtil.CancelCheck cancel,
-                                       DownloadSource source)
+                                       DownloadSource source, int segments)
             throws Exception {
         if (vi.assetIndexId == null) {
             return new File(gameDir, "assets");
@@ -367,7 +368,7 @@ public final class MinecraftLauncher {
                 throw new Exception("缺少资源索引下载地址");
             }
             l.onStatus("下载资源索引 " + vi.assetIndexId);
-            FileDownloader.download(source.rewrite(vi.assetIndexUrl), indexFile, 4, new HttpUtil.ProgressCallback() {
+            FileDownloader.download(source.rewrite(vi.assetIndexUrl), indexFile, segments, new HttpUtil.ProgressCallback() {
                 @Override
                 public void onProgress(long downloaded, long total) {
                     l.onProgress(downloaded, total);

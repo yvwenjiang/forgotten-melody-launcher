@@ -1,5 +1,7 @@
 package com.forgottenmelody.ui;
 
+import com.forgottenmelody.auth.Account;
+import com.forgottenmelody.auth.AccountStore;
 import com.forgottenmelody.auth.AuthResult;
 import com.forgottenmelody.auth.MicrosoftAuth;
 import com.forgottenmelody.config.ConfigStore;
@@ -58,7 +60,7 @@ import java.util.concurrent.ThreadFactory;
  * 主窗口：忠实还原「忘却的旋律启动器」的界面与行为。
  *
  * <p>布局与功能对齐原版：菜单栏（启动游戏 / 更新游戏 / 下载中心 / 设置）、
- * 微软账号登录、版本/内存选择、启动游戏；同时保留白皮书的分段下载中心。
+ * 正版/离线账号管理、版本/内存选择、启动游戏；同时保留白皮书的分段下载中心。
  * 所有耗时操作（认证、版本清单、启动下载）在后台线程执行，UI 仅在 EDT 上更新。
  */
 public final class MainFrame extends JFrame {
@@ -68,13 +70,16 @@ public final class MainFrame extends JFrame {
     private final ConfigStore config = new ConfigStore();
 
     // ---- 登录 / 启动状态 ----
-    private volatile AuthResult authResult;
+    private final AccountStore accounts = new AccountStore();
+    private volatile Account current;
     private File gameDir;
     private volatile JDialog deviceDialog;
 
     // ---- 启动器卡片组件 ----
-    private final JTextField usernameField = new JTextField(14);
-    private final JButton loginButton = new JButton("登录（浏览器授权）");
+    private final JComboBox<Account> accountCombo = new JComboBox<Account>();
+    private final JButton premiumButton = new JButton("正版登录");
+    private final JButton offlineButton = new JButton("离线登录");
+    private final JButton removeButton = new JButton("删除账号");
     private final JLabel loginStatus = new JLabel("未登录");
 
     private final JComboBox<String> versionTypeCombo =
@@ -233,7 +238,7 @@ public final class MainFrame extends JFrame {
         c.weightx = 1;
         c.weighty = 1;
         c.anchor = GridBagConstraints.NORTH;
-        JLabel tip = new JLabel("提示：请先在左侧登录微软账号，再选择版本启动游戏。");
+        JLabel tip = new JLabel("提示：请先在左侧登录正版账号或添加离线账号，再选择版本启动游戏。");
         tip.setForeground(Color.WHITE);
         card.add(tip, c);
         return card;
@@ -244,7 +249,7 @@ public final class MainFrame extends JFrame {
         box.setOpaque(true);
         box.setBackground(new Color(0xF5F5F5));
         box.setBorder(BorderFactory.createTitledBorder(
-                BorderFactory.createEtchedBorder(), "账号登录"));
+                BorderFactory.createEtchedBorder(), "账号管理"));
 
         GridBagConstraints c = new GridBagConstraints();
         c.insets = new Insets(4, 6, 4, 6);
@@ -254,25 +259,33 @@ public final class MainFrame extends JFrame {
         c.gridx = 0;
         c.gridy = 0;
         c.gridwidth = 2;
-        JLabel note = new JLabel("<html>Mojang 账号已迁移至微软账号，<br>请使用微软账号登录。</html>");
+        JLabel note = new JLabel("<html>Mojang 账号已迁移至微软账号；<br>正版请用微软登录，离线可直接添加玩家名。</html>");
         note.setForeground(new Color(0x555555));
         box.add(note, c);
 
         c.gridx = 0;
         c.gridy = 1;
         c.weightx = 0;
-        box.add(new JLabel("玩家名:"), c);
+        box.add(new JLabel("当前账号:"), c);
         c.gridx = 1;
         c.weightx = 1;
-        box.add(usernameField, c);
+        box.add(accountCombo, c);
+        accountCombo.addActionListener(e -> onAccountSelected());
 
         c.gridx = 0;
         c.gridy = 2;
         c.gridwidth = 2;
         c.weightx = 1;
         c.anchor = GridBagConstraints.EAST;
-        box.add(loginButton, c);
-        loginButton.addActionListener(e -> doLogin());
+        JPanel buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT, 4, 0));
+        buttons.setOpaque(false);
+        buttons.add(premiumButton);
+        buttons.add(offlineButton);
+        buttons.add(removeButton);
+        box.add(buttons, c);
+        premiumButton.addActionListener(e -> doPremiumLogin());
+        offlineButton.addActionListener(e -> doOfflineLogin());
+        removeButton.addActionListener(e -> doRemoveAccount());
 
         c.gridx = 0;
         c.gridy = 3;
@@ -500,7 +513,7 @@ public final class MainFrame extends JFrame {
         gameDir = dir == null || dir.isEmpty() ? MinecraftLauncher.defaultGameDir() : new File(dir);
         dirLabel.setText(gameDir.getAbsolutePath());
 
-        usernameField.setText(config.getUsername());
+        refreshAccountCombo();
         versionTypeCombo.setSelectedItem(config.getVersionType());
         memorySpinner.setValue(config.getMemoryMb());
         segmentSpinner.setValue(config.getSegmentCount());
@@ -547,14 +560,10 @@ public final class MainFrame extends JFrame {
         });
     }
 
-    // ---- 登录 ----
+    // ---- 账号管理 ----
 
-    private void doLogin() {
-        doMicrosoftLogin();
-    }
-
-    private void doMicrosoftLogin() {
-        loginButton.setEnabled(false);
+    private void doPremiumLogin() {
+        premiumButton.setEnabled(false);
         loginStatus.setText("正在获取验证码...");
         workers.submit(new Runnable() {
             @Override
@@ -568,16 +577,14 @@ public final class MainFrame extends JFrame {
                                     showDeviceCodeDialog(userCode, verificationUri, message);
                                 }
                             });
-                    authResult = result;
                     closeDeviceDialog();
+                    accounts.add(Account.microsoft(result));
                     SwingUtilities.invokeLater(new Runnable() {
                         @Override
                         public void run() {
+                            refreshAccountCombo();
                             loginStatus.setText("登录成功：" + result.playerName);
-                            loginButton.setEnabled(true);
-                            usernameField.setText(result.playerName);
-                            config.setUsername(result.playerName);
-                            config.save();
+                            premiumButton.setEnabled(true);
                         }
                     });
                 } catch (final Exception ex) {
@@ -586,13 +593,74 @@ public final class MainFrame extends JFrame {
                         @Override
                         public void run() {
                             loginStatus.setText("登录失败");
-                            loginButton.setEnabled(true);
+                            premiumButton.setEnabled(true);
                             showError("登录失败", ex.getMessage());
                         }
                     });
                 }
             }
         });
+    }
+
+    private void doOfflineLogin() {
+        String name = (String) JOptionPane.showInputDialog(this,
+                "请输入离线玩家名：", "离线登录", JOptionPane.PLAIN_MESSAGE, null, null, "");
+        if (name == null) {
+            return; // 用户取消
+        }
+        String trimmed = name.trim();
+        if (trimmed.isEmpty()) {
+            JOptionPane.showMessageDialog(this, "玩家名不能为空", "提示", JOptionPane.WARNING_MESSAGE);
+            return;
+        }
+        accounts.add(Account.offline(trimmed));
+        refreshAccountCombo();
+        loginStatus.setText("已登录离线账号：" + trimmed);
+    }
+
+    private void doRemoveAccount() {
+        Account account = (Account) accountCombo.getSelectedItem();
+        if (account == null) {
+            JOptionPane.showMessageDialog(this, "请先选择要删除的账号", "提示", JOptionPane.WARNING_MESSAGE);
+            return;
+        }
+        int r = JOptionPane.showConfirmDialog(this,
+                "确定删除账号 " + account.label() + " 吗？", "删除账号",
+                JOptionPane.YES_NO_OPTION, JOptionPane.QUESTION_MESSAGE);
+        if (r != JOptionPane.YES_OPTION) {
+            return;
+        }
+        accounts.remove(account);
+        refreshAccountCombo();
+        loginStatus.setText("已删除：" + account.label());
+    }
+
+    private void refreshAccountCombo() {
+        accountCombo.removeAllItems();
+        for (Account a : accounts.all()) {
+            accountCombo.addItem(a);
+        }
+        Account sel = accounts.selected();
+        if (sel != null) {
+            accountCombo.setSelectedItem(sel);
+        }
+        updateAccountSelection();
+    }
+
+    private void onAccountSelected() {
+        updateAccountSelection();
+    }
+
+    private void updateAccountSelection() {
+        Account account = (Account) accountCombo.getSelectedItem();
+        current = account;
+        if (account != null) {
+            accounts.select(account);
+            loginStatus.setText("当前账号：" + account.label());
+        } else {
+            loginStatus.setText("未登录");
+        }
+        removeButton.setEnabled(account != null);
     }
 
     private void showDeviceCodeDialog(final String userCode, final String verificationUri,
@@ -693,16 +761,17 @@ public final class MainFrame extends JFrame {
             JOptionPane.showMessageDialog(this, "请选择游戏版本", "提示", JOptionPane.WARNING_MESSAGE);
             return;
         }
-        if (authResult == null) {
+        if (current == null) {
             int r = JOptionPane.showConfirmDialog(this,
-                    "尚未登录微软账号，是否以离线模式继续启动？", "提示",
+                    "尚未选择账号。是否现在添加一个离线账号？", "提示",
                     JOptionPane.YES_NO_OPTION, JOptionPane.QUESTION_MESSAGE);
             if (r != JOptionPane.YES_OPTION) {
                 return;
             }
-            String name = usernameField.getText().trim();
-            authResult = AuthResult.empty(name.isEmpty() ? "Player" : name);
+            doOfflineLogin();
+            return;
         }
+        final AuthResult authResult = current.toAuthResult();
 
         final MinecraftLauncher.Config cfg = new MinecraftLauncher.Config();
         cfg.gameDir = gameDir;

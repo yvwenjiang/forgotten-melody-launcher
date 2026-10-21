@@ -209,7 +209,7 @@ public final class MicrosoftAuth {
     private static String xstsErrorMessage(String httpMessage) {
         Map<String, Object> body = parseErrorBody(httpMessage);
         String xErr = Json.str(body.get("XErr"));
-        long code = xErr == null ? -1 : Long.parseLong(xErr, 16);
+        long code = parseXErr(xErr);
         switch ((int) code) {
             case 0x8015DC00:
                 return "该账号尚未加入 Xbox Live";
@@ -227,6 +227,31 @@ public final class MicrosoftAuth {
                 return "该账号是儿童账户，需由家长添加到家庭";
             default:
                 return "Xbox Live 授权失败" + (xErr == null ? "" : "（XErr " + xErr + "）");
+        }
+    }
+
+    /**
+     * 解析 XSTS 的 XErr。API 通常返回十进制数字（如 2148916227），个别实现返回
+     * 十六进制字符串（如 0x8015DC03）；两者都兼容。
+     */
+    private static long parseXErr(String xErr) {
+        if (xErr == null) {
+            return -1;
+        }
+        String s = xErr.trim();
+        if (s.isEmpty()) {
+            return -1;
+        }
+        try {
+            return Long.parseLong(s);   // 十进制
+        } catch (NumberFormatException ignored) {
+            // 继续尝试十六进制
+        }
+        String hex = s.startsWith("0x") || s.startsWith("0X") ? s.substring(2) : s;
+        try {
+            return Long.parseLong(hex, 16);
+        } catch (NumberFormatException ignored) {
+            return -1;
         }
     }
 

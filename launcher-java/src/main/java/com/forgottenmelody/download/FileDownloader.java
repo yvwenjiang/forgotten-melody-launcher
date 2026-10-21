@@ -15,9 +15,6 @@ import java.util.concurrent.atomic.AtomicBoolean;
  */
 public final class FileDownloader {
 
-    /** 小于该阈值的文件直接用 HTTP，避免为小文件建立分段连接的开销。 */
-    private static final long NATIVE_MIN_BYTES = 512L * 1024L;
-
     private FileDownloader() {
     }
 
@@ -37,6 +34,7 @@ public final class FileDownloader {
             parent.mkdirs();
         }
 
+        // 分段数 > 1 且原生库可用时才走 Rust 分段核心；否则回退顺序 HTTP。
         boolean useNative = NativeBridge.isAvailable() && segments > 1;
         if (!useNative) {
             HttpUtil.downloadToFile(url, dest, progress, cancel);
