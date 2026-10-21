@@ -31,6 +31,7 @@ import javax.swing.JTable;
 import javax.swing.JTextArea;
 import javax.swing.JTextField;
 import javax.swing.ListSelectionModel;
+import javax.swing.ScrollPaneConstants;
 import javax.swing.SpinnerNumberModel;
 import javax.swing.SwingUtilities;
 import javax.swing.WindowConstants;
@@ -38,18 +39,23 @@ import javax.swing.table.AbstractTableModel;
 import java.awt.BorderLayout;
 import java.awt.CardLayout;
 import java.awt.Color;
+import java.awt.Desktop;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
 import java.awt.Graphics;
+import java.awt.Graphics2D;
 import java.awt.GridBagConstraints;
 import java.awt.GridBagLayout;
 import java.awt.Insets;
 import java.awt.LayoutManager;
+import java.awt.RenderingHints;
+import java.awt.Toolkit;
 import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
 import java.awt.image.BufferedImage;
 import java.io.File;
 import java.io.InputStream;
+import java.net.URI;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
@@ -140,10 +146,28 @@ public final class MainFrame extends JFrame {
         loadImages();
         buildUi();
         loadConfig();
-        setSize(new Dimension(860, 560));
-        setMinimumSize(new Dimension(780, 520));
-        setLocationRelativeTo(null);
+        fitWindowToContent();
         fetchVersionsAsync();
+    }
+
+    /**
+     * 按内容实际需要定窗口大小，并限制在屏幕内。
+     *
+     * <p>之前固定 {@code setSize(860, 560)}，而卡片内容（横幅 + 账号/版本面板 + 底部
+     * 进度与日志）需要约 950px 高，导致「正版登录 / 离线登录 / 下载源 / 启动游戏」
+     * 都被裁到可视区之外——看起来就像“界面没有配置好、下载源不填充”。
+     */
+    private void fitWindowToContent() {
+        pack();
+        Dimension pref = getSize();
+        Dimension screen = Toolkit.getDefaultToolkit().getScreenSize();
+        int maxW = (int) (screen.width * 0.95);
+        int maxH = (int) (screen.height * 0.92);
+        int w = Math.min(Math.max(pref.width, 860), maxW);
+        int h = Math.min(Math.max(pref.height, 620), maxH);
+        setSize(w, h);
+        setMinimumSize(new Dimension(680, 460));
+        setLocationRelativeTo(null);
     }
 
     // ---- UI 构建 ----
@@ -157,7 +181,15 @@ public final class MainFrame extends JFrame {
         cardPanel.setOpaque(false);
         cardPanel.add(buildLauncherCard(), "launcher");
         cardPanel.add(buildDownloaderCard(), "downloader");
-        root.add(cardPanel, BorderLayout.CENTER);
+        // 窗口小于内容时也能滚动查看，避免控件被裁掉、看起来像“没配置”。
+        JScrollPane cardScroll = new JScrollPane(cardPanel,
+                ScrollPaneConstants.VERTICAL_SCROLLBAR_AS_NEEDED,
+                ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
+        cardScroll.setOpaque(false);
+        cardScroll.setBorder(BorderFactory.createEmptyBorder());
+        cardScroll.getViewport().setOpaque(false);
+        cardScroll.getVerticalScrollBar().setUnitIncrement(24);
+        root.add(cardScroll, BorderLayout.CENTER);
         root.add(buildBottomPanel(), BorderLayout.SOUTH);
 
         addWindowListener(new WindowAdapter() {
@@ -214,12 +246,13 @@ public final class MainFrame extends JFrame {
         c.anchor = GridBagConstraints.NORTH;
 
         if (bannerImage != null) {
-            JLabel banner = new JLabel(new javax.swing.ImageIcon(bannerImage));
+            JLabel banner = new JLabel(new javax.swing.ImageIcon(scaleImage(bannerImage, 760, 200)));
             banner.setBorder(BorderFactory.createLineBorder(new Color(0, 0, 0, 80)));
             c.gridx = 0;
             c.gridy = 0;
             c.gridwidth = 2;
             c.weightx = 1;
+            c.anchor = GridBagConstraints.CENTER;
             card.add(banner, c);
         }
 
@@ -479,7 +512,7 @@ public final class MainFrame extends JFrame {
         logArea.setBackground(new Color(0x1E1E1E));
         logArea.setForeground(new Color(0xDDDDDD));
         JScrollPane logScroll = new JScrollPane(logArea);
-        logScroll.setPreferredSize(new Dimension(100, 110));
+        logScroll.setPreferredSize(new Dimension(100, 92));
         bottom.add(logScroll, BorderLayout.CENTER);
         return bottom;
     }
@@ -532,6 +565,26 @@ public final class MainFrame extends JFrame {
                 // 忽略关闭异常。
             }
         }
+    }
+
+    /** 按最大宽高等比缩小（只缩不放），避免横幅沍掉整个版面。 */
+    private static BufferedImage scaleImage(BufferedImage src, int maxWidth, int maxHeight) {
+        int w = src.getWidth();
+        int h = src.getHeight();
+        if (w <= maxWidth && h <= maxHeight) {
+            return src;
+        }
+        double scale = Math.min((double) maxWidth / w, (double) maxHeight / h);
+        int nw = Math.max(1, (int) Math.round(w * scale));
+        int nh = Math.max(1, (int) Math.round(h * scale));
+        BufferedImage out = new BufferedImage(nw, nh, BufferedImage.TYPE_INT_RGB);
+        Graphics2D g = out.createGraphics();
+        g.setRenderingHint(RenderingHints.KEY_INTERPOLATION,
+                RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+        g.setRenderingHint(RenderingHints.KEY_RENDERING, RenderingHints.VALUE_RENDER_QUALITY);
+        g.drawImage(src, 0, 0, nw, nh, null);
+        g.dispose();
+        return out;
     }
 
     // ---- 配置加载 ----
@@ -648,6 +701,8 @@ public final class MainFrame extends JFrame {
     private void doPremiumLogin() {
         premiumButton.setEnabled(false);
         loginStatus.setText("正在获取验证码...");
+        final java.util.concurrent.atomic.AtomicBoolean cancelled =
+                new java.util.concurrent.atomic.AtomicBoolean(false);
         workers.submit(new Runnable() {
             @Override
             public void run() {
@@ -657,7 +712,21 @@ public final class MainFrame extends JFrame {
                                 @Override
                                 public void onDeviceCode(String userCode, String verificationUri,
                                                          String message) {
-                                    showDeviceCodeDialog(userCode, verificationUri, message);
+                                    showDeviceCodeDialog(userCode, verificationUri, message, cancelled);
+                                    final String code = userCode;
+                                    SwingUtilities.invokeLater(new Runnable() {
+                                        @Override
+                                        public void run() {
+                                            loginStatus.setText("请在浏览器输入验证码 " + code + " 完成授权");
+                                        }
+                                    });
+                                }
+                            },
+                            null,
+                            new MicrosoftAuth.CancelCheck() {
+                                @Override
+                                public boolean cancelled() {
+                                    return cancelled.get();
                                 }
                             });
                     closeDeviceDialog();
@@ -672,12 +741,15 @@ public final class MainFrame extends JFrame {
                     });
                 } catch (final Exception ex) {
                     closeDeviceDialog();
+                    final boolean wasCancelled = cancelled.get();
                     SwingUtilities.invokeLater(new Runnable() {
                         @Override
                         public void run() {
-                            loginStatus.setText("登录失败");
+                            loginStatus.setText(wasCancelled ? "已取消登录" : "登录失败");
                             premiumButton.setEnabled(true);
-                            showError("登录失败", ex.getMessage());
+                            if (!wasCancelled) {
+                                showError("登录失败", ex.getMessage());
+                            }
                         }
                     });
                 }
@@ -747,12 +819,13 @@ public final class MainFrame extends JFrame {
     }
 
     private void showDeviceCodeDialog(final String userCode, final String verificationUri,
-                                      final String message) {
+                                      final String message,
+                                      final java.util.concurrent.atomic.AtomicBoolean cancelled) {
         try {
             SwingUtilities.invokeAndWait(new Runnable() {
                 @Override
                 public void run() {
-                    JDialog d = new JDialog(MainFrame.this, "微软账号登录", false);
+                    final JDialog d = new JDialog(MainFrame.this, "微软账号登录", false);
                     d.setLayout(new GridBagLayout());
                     GridBagConstraints c = new GridBagConstraints();
                     c.insets = new Insets(8, 12, 8, 12);
@@ -804,7 +877,24 @@ public final class MainFrame extends JFrame {
                         }
                     });
                     buttons.add(copy);
+                    JButton openBrowser = new JButton("打开授权页");
+                    openBrowser.addActionListener(e -> openInBrowser(verificationUri));
+                    buttons.add(openBrowser);
+                    JButton cancel = new JButton("取消登录");
+                    cancel.addActionListener(e -> {
+                        cancelled.set(true);
+                        d.dispose();
+                    });
+                    buttons.add(cancel);
                     d.add(buttons, c);
+
+                    d.addWindowListener(new WindowAdapter() {
+                        @Override
+                        public void windowClosing(WindowEvent e) {
+                            cancelled.set(true);
+                            d.dispose();
+                        }
+                    });
 
                     c.gridy = 5;
                     c.anchor = GridBagConstraints.CENTER;
@@ -816,10 +906,36 @@ public final class MainFrame extends JFrame {
                     d.setLocationRelativeTo(MainFrame.this);
                     deviceDialog = d;
                     d.setVisible(true);
+                    d.toFront();
+                    d.requestFocus();
                 }
             });
         } catch (Exception e) {
             // EDT 被中断时忽略。
+        }
+    }
+
+    /** 用默认浏览器打开授权页（Desktop 不可用时回退 xdg-open / open）。 */
+    private static void openInBrowser(final String uri) {
+        if (uri == null || uri.isEmpty()) {
+            return;
+        }
+        try {
+            if (Desktop.isDesktopSupported()
+                    && Desktop.getDesktop().isSupported(Desktop.Action.BROWSE)) {
+                Desktop.getDesktop().browse(new URI(uri));
+                return;
+            }
+        } catch (Exception ignored) {
+            // 继续尝试命令行。
+        }
+        for (String cmd : new String[]{"xdg-open", "open"}) {
+            try {
+                new ProcessBuilder(cmd, uri).start();
+                return;
+            } catch (Exception ignored) {
+                // 尝试下一个。
+            }
         }
     }
 

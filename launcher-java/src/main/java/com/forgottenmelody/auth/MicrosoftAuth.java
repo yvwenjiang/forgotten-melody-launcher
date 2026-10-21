@@ -63,6 +63,11 @@ public final class MicrosoftAuth {
         void onStep(String step, String detail);
     }
 
+    /** 取消检查回调：用户关闭登录窗口后应尽快停止轮询。 */
+    public interface CancelCheck {
+        boolean cancelled();
+    }
+
     private MicrosoftAuth() {
     }
 
@@ -84,6 +89,19 @@ public final class MicrosoftAuth {
      */
     public static AuthResult authenticate(DeviceCodeListener listener, StepListener steps)
             throws AuthException {
+        return authenticate(listener, steps, null);
+    }
+
+    /**
+     * 执行微软账号登录（阻塞，须在工作线程调用），支持取消。
+     *
+     * @param listener 设备码展示回调
+     * @param steps    步骤输出回调，可为 null
+     * @param cancel   取消检查，可为 null；返回 true 时抛出“已取消登录”
+     * @throws AuthException 携带可读中文错误信息。
+     */
+    public static AuthResult authenticate(DeviceCodeListener listener, StepListener steps,
+                                          CancelCheck cancel) throws AuthException {
         boolean azure = usesAzureEndpoint();
 
         // 1. 获取设备码
@@ -120,7 +138,13 @@ public final class MicrosoftAuth {
         String msaToken = null;
         int networkFailures = 0;
         while (System.currentTimeMillis() < deadline) {
+            if (cancel != null && cancel.cancelled()) {
+                throw new AuthException("已取消登录");
+            }
             sleep(wait);
+            if (cancel != null && cancel.cancelled()) {
+                throw new AuthException("已取消登录");
+            }
             String tokenResp;
             try {
                 tokenResp = azure

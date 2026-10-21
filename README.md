@@ -71,6 +71,14 @@ forgotten-melody/
 - **下载源切换**：主界面「版本选择」区新增「下载源」下拉框，直连 `DownloadSources`
   并即时持久化到 `download_source`；切换后立即重新拉取版本清单。版本清单获取失败
   会自动回退到另一个内置源，并在状态栏/日志给出原因，不再静默失败导致版本列表空白。
+- **窗口尺寸自适应（界面裁切修复）**：此前主窗口固定 `setSize(860, 560)`，而卡片内容
+  需要约 950px 高，导致「正版登录 / 离线登录 / 删除账号 / 下载源 / 游戏目录 / 启动游戏」
+  整块被裁到可视区之外——表现就是“下载源不填充、登录按钮点了没反应”。现在：
+  卡片区包进 `JScrollPane`（窗口再小也能滚动到所有控件）、启动时 `pack()` 后按内容
+  与屏幕取合适尺寸（默认 860×737，限制在屏幕 95%×92%）、横幅按最大 700×170 等比缩放。
+- **登录对话框**：补「打开授权页」「取消登录」按钮，窗口关闭即中止轮询
+  （`MicrosoftAuth.CancelCheck`），并 `toFront()` 置顶，避免对话框跑到主窗口后面
+ 让人觉得“点了没反应”。
 - `NativeBridge` 在 DLL 缺失时自动回退到 `HttpURLConnection` 下载，JAR 可独立运行。
 
 ## 构建
@@ -146,6 +154,8 @@ Rust release profile 已启用 `opt-level="z"`、`lto=true`、`codegen-units=1`�
   XBL → XSTS（uhs）→ Minecraft 令牌 → 玩家档案，得到的令牌可反查 profile
 - [x] 真实令牌作为正版账号写入 `accounts.json` 并重载，启动令牌 `userType=msa`
 - [x] 主界面下载源切换持久化（`download_source=official|bmclapi`）与清单失败自动回退
+- [x] 主窗口默认尺寸 860×737 下所有控件可见（账号按钮、下载源、启动按钮）；
+  小窗口下滚动条可到达；登录对话框含取消按钮，取消后状态栏显示“已取消登录”
 - [x] Rust `cargo test` 2 项通过、`cargo build --release` 无警告
 - [x] 忠实还原单元测试 19 项通过（JSON / 旧版 1.8.9 / 新版 1.20.1 / Forge 合并 / 会话序列化）
 - [x] `FileDownloader` 原生分段下载 + HTTP 回退（5 MB 字节级一致）
