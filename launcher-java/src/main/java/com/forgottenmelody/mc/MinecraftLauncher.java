@@ -1,0 +1,708 @@
+package com.forgottenmelody.mc;
+
+import com.forgottenmelody.auth.AuthResult;
+import com.forgottenmelody.download.FileDownloader;
+import com.forgottenmelody.download.HttpUtil;
+import com.forgottenmelody.util.Json;
+
+import java.io.BufferedReader;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.io.OutputStream;
+import java.util.ArrayList;
+import java.util.Enumeration;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipFile;
+
+/**
+ * Minecraft 启动编排：版本解析 → 客户端/运行库/原生库/资源下载 → 命令构建 → 进程启动。
+ *
+ * <p>大文件（客户端 jar、运行库 jar、资源索引）走 Rust 分段核心
+ * （{@link FileDownloader}），小文件（资源对象）走 {@link HttpUtil}。
+ */
+public final class MinecraftLauncher {
+
+    public static final String LAUNCHER_NAME = "MClauncher";
+    public static final String LAUNCHER_VERSION = "5.31";
+    public static final String LIBRARIES_BASE = "https://libraries.minecraft.net/";
+    public static final String RESOURCES_BASE = "https://resources.download.minecraft.net/";
+
+    public interface Listener {
+        void onLog(String line);
+
+        void onStatus(String status);
+
+        void onProgress(long downloaded, long total);
+    }
+
+    public static final class Config {
+        public File gameDir;
+        public String javaPath;      // 为空则使用当前 JVM 的 java
+        public String versionId;
+        public String versionType = "release";
+        public int memoryMB = 1024;
+        public int segments = 4;
+        public AuthResult auth;
+    }
+
+    private MinecraftLauncher() {
+    }
+
+    /** 平台探测（还原原版对 natives 分类器的选择逻辑）。 */
+    public static boolean isWindows() {
+        return System.getProperty("os.name", "").toLowerCase().contains("win");
+    }
+
+    public static String osName() {
+        String os = System.getProperty("os.name", "").toLowerCase();
+        if (os.contains("win")) {
+            return "windows";
+        }
+        if (os.contains("mac") || os.contains("darwin")) {
+            return "osx";
+        }
+        return "linux";
+    }
+
+    /** 默认游戏目录：Windows 使用 %APPDATA%\.minecraft，其余平台 ~/.minecraft。 */
+    public static File defaultGameDir() {
+        if (isWindows()) {
+            String appData = System.getenv("APPDATA");
+            if (appData != null && !appData.isEmpty()) {
+                return new File(appData, ".minecraft");
+            }
+        }
+        return new File(System.getProperty("user.home"), ".minecraft");
+    }
+
+    /** 扫描本地已安装版本（含 Forge 安装器生成的版本），用于版本下拉列表。 */
+    public static List<String> scanLocalVersions(File gameDir) {
+        List<String> result = new ArrayList<String>();
+        File versionsDir = new File(gameDir, "versions");
+        if (!versionsDir.isDirectory()) {
+            return result;
+        }
+        File[] dirs = versionsDir.listFiles();
+        if (dirs == null) {
+            return result;
+        }
+        for (File d : dirs) {
+            if (d.isDirectory() && new File(d, d.getName() + ".json").isFile()) {
+                result.add(d.getName());
+            }
+        }
+        return result;
+    }
+
+    public static void launch(Config cfg, Listener listener, HttpUtil.CancelCheck cancel) throws Exception {
+        File gameDir = cfg.gameDir;
+        mkdir(gameDir);
+        mkdir(new File(gameDir, "versions"));
+        mkdir(new File(gameDir, "libraries"));
+        mkdir(new File(gameDir, "assets"));
+
+        // 1. 解析版本
+        listener.onStatus("正在获取版本信息...");
+        VersionInfo vi = resolveVersion(gameDir, cfg.versionId);
+        listener.onLog("版本：" + vi.id + "（" + (vi.inheritsFrom == null ? vi.type : "继承 " + vi.inheritsFrom) + "）");
+
+        // 2. 客户端 jar
+        downloadClientJar(gameDir, vi, listener, cancel);
+
+        // 3. 运行库 + 原生库
+        File nativesDir = new File(new File(gameDir, "versions"), vi.id + File.separator + vi.id + "-natives");
+        List<File> classpath = downloadLibraries(gameDir, vi, nativesDir, listener, cancel);
+
+        // 4. 资源文件
+        File assetsRoot = downloadAssets(gameDir, vi, listener, cancel);
+
+        // 5. 构建命令并启动
+        List<String> cmd = buildCommand(cfg, vi, classpath, nativesDir, assetsRoot);
+        launchProcess(cfg, cmd, listener);
+    }
+
+    // ---- 版本解析 ----
+
+    /**
+     * 解析版本 JSON：优先读取本地 {@code versions/<id>/<id>.json}（Forge 安装器产物），
+     * 否则从 Mojang 版本清单获取。父版本（inheritsFrom）同样本地优先。
+     */
+    private static VersionInfo resolveVersion(File gameDir, String id) throws Exception {
+        File versionsDir = new File(gameDir, "versions");
+        String json = readLocalVersion(versionsDir, id);
+        List<VersionManifest.Entry> entries = null;
+        if (json == null) {
+            entries = VersionManifest.fetch(true);
+            VersionManifest.Entry entry = VersionManifest.find(entries, id);
+            if (entry == null) {
+                throw new Exception("找不到版本：" + id);
+            }
+            json = HttpUtil.getString(entry.url);
+        }
+        VersionInfo vi = VersionInfo.parse(json);
+        if (vi.inheritsFrom != null && !vi.inheritsFrom.isEmpty()) {
+            String parentJson = readLocalVersion(versionsDir, vi.inheritsFrom);
+            if (parentJson == null) {
+                if (entries == null) {
+                    entries = VersionManifest.fetch(true);
+                }
+                VersionManifest.Entry parentEntry = VersionManifest.find(entries, vi.inheritsFrom);
+                if (parentEntry != null) {
+                    parentJson = HttpUtil.getString(parentEntry.url);
+                }
+            }
+            if (parentJson != null) {
+                vi.merge(VersionInfo.parse(parentJson));
+            }
+        }
+        return vi;
+    }
+
+    private static String readLocalVersion(File versionsDir, String id) {
+        File f = new File(versionsDir, id + File.separator + id + ".json");
+        if (f.isFile()) {
+            try {
+                return new String(readFile(f), "UTF-8");
+            } catch (IOException ignored) {
+                return null;
+            }
+        }
+        return null;
+    }
+
+    // ---- 客户端 jar ----
+
+    private static void downloadClientJar(File gameDir, VersionInfo vi, Listener l, HttpUtil.CancelCheck cancel)
+            throws Exception {
+        File jar = new File(new File(gameDir, "versions"), vi.id + File.separator + vi.jarName);
+        if (jar.isFile() && (vi.clientSize <= 0 || jar.length() == vi.clientSize)) {
+            l.onLog("客户端已存在：" + vi.jarName);
+            return;
+        }
+        if (vi.clientUrl == null || vi.clientUrl.isEmpty()) {
+            if (jar.isFile()) {
+                l.onLog("使用本地客户端：" + vi.jarName);
+                return;
+            }
+            throw new Exception("该版本没有可用的客户端下载地址，请手动放置 " + vi.jarName);
+        }
+        l.onStatus("下载客户端 " + vi.jarName);
+        FileDownloader.download(vi.clientUrl, jar, 4, new HttpUtil.ProgressCallback() {
+            @Override
+            public void onProgress(long downloaded, long total) {
+                l.onProgress(downloaded, total);
+            }
+        }, cancel);
+    }
+
+    // ---- 运行库 / 原生库 ----
+
+    private static List<File> downloadLibraries(File gameDir, VersionInfo vi, File nativesDir,
+                                                Listener l, HttpUtil.CancelCheck cancel) throws Exception {
+        File libDir = new File(gameDir, "libraries");
+        List<File> classpath = new ArrayList<File>();
+        String os = osName();
+        for (VersionInfo.Library lib : vi.libraries) {
+            if (!libraryApplies(lib, os)) {
+                continue;
+            }
+            // 新版 natives：classifier 直接位于 name 第 4 段（如 lwjgl:...:3.3.1:natives-linux），
+            // 构件本身即 natives jar（downloads.artifact），需解压而非加入 classpath。
+            String nameClassifier = classifierFromName(lib.name);
+            boolean modernNatives = nameClassifier != null && nameClassifier.startsWith("natives-");
+            if (!lib.natives.isEmpty()) {
+                // 旧版 natives：classifiers 形式（1.6–1.18）。
+                String classifierKey = lib.natives.get(os);
+                if (classifierKey == null) {
+                    continue;
+                }
+                VersionInfo.Download d = lib.classifiers.get(classifierKey);
+                String path = (d != null && d.path != null) ? d.path : mavenPath(lib, classifierKey);
+                String url = (d != null && d.url != null) ? d.url : mavenUrl(lib, classifierKey);
+                long size = d != null ? d.size : 0;
+                File jar = new File(libDir, path);
+                downloadIfNeeded(url, jar, size, l, cancel);
+                extractNatives(jar, nativesDir, l);
+            } else if (modernNatives) {
+                String path = lib.artifactPath != null ? lib.artifactPath : mavenPath(lib, nameClassifier);
+                String url = lib.artifactUrl != null ? lib.artifactUrl : mavenUrl(lib, nameClassifier);
+                File jar = new File(libDir, path);
+                downloadIfNeeded(url, jar, lib.artifactSize, l, cancel);
+                extractNatives(jar, nativesDir, l);
+            } else {
+                String path = lib.artifactPath != null ? lib.artifactPath : mavenPath(lib, null);
+                String url = lib.artifactUrl != null ? lib.artifactUrl : mavenUrl(lib, null);
+                File jar = new File(libDir, path);
+                downloadIfNeeded(url, jar, lib.artifactSize, l, cancel);
+                classpath.add(jar);
+            }
+        }
+        return classpath;
+    }
+
+    private static String classifierFromName(String name) {
+        if (name == null) {
+            return null;
+        }
+        String[] parts = name.split(":");
+        return parts.length >= 4 ? parts[3] : null;
+    }
+
+    private static void downloadIfNeeded(String url, File dest, long size, Listener l,
+                                         HttpUtil.CancelCheck cancel) throws Exception {
+        if (dest.isFile() && (size <= 0 || dest.length() == size)) {
+            return;
+        }
+        l.onStatus("下载 " + dest.getName());
+        FileDownloader.download(url, dest, 4, new HttpUtil.ProgressCallback() {
+            @Override
+            public void onProgress(long downloaded, long total) {
+                l.onProgress(downloaded, total);
+            }
+        }, cancel);
+    }
+
+    private static boolean libraryApplies(VersionInfo.Library lib, String os) {
+        if (lib.rules.isEmpty()) {
+            return true;
+        }
+        // 与官方启动器一致：最后一个匹配的规则决定 allow/disallow；
+        // 例如 {allow} + {disallow osx} 在 osx 上被禁用、其余平台启用。
+        boolean allowed = false;
+        for (VersionInfo.Rule r : lib.rules) {
+            boolean osMatches = r.osName == null || r.osName.equals(os);
+            if (osMatches) {
+                allowed = r.allow;
+            }
+        }
+        return allowed;
+    }
+
+    private static String mavenPath(VersionInfo.Library lib, String classifier) {
+        String[] parts = lib.name.split(":");
+        if (parts.length < 3) {
+            return null;
+        }
+        String group = parts[0].replace('.', '/');
+        String artifact = parts[1];
+        String version = parts[2];
+        StringBuilder sb = new StringBuilder(group).append('/').append(artifact).append('/').append(version)
+                .append('/').append(artifact).append('-').append(version);
+        if (classifier != null) {
+            sb.append('-').append(classifier);
+        }
+        return sb.append(".jar").toString();
+    }
+
+    private static String mavenUrl(VersionInfo.Library lib, String classifier) {
+        String base = lib.customBaseUrl != null ? lib.customBaseUrl : LIBRARIES_BASE;
+        if (!base.endsWith("/")) {
+            base += "/";
+        }
+        return base + mavenPath(lib, classifier);
+    }
+
+    private static void extractNatives(File jar, File nativesDir, Listener l) throws IOException {
+        mkdir(nativesDir);
+        ZipFile zip = new ZipFile(jar);
+        try {
+            Enumeration<? extends ZipEntry> entries = zip.entries();
+            while (entries.hasMoreElements()) {
+                ZipEntry e = entries.nextElement();
+                if (e.isDirectory()) {
+                    continue;
+                }
+                String name = e.getName();
+                if (name.startsWith("META-INF/") || !isNativeFile(name)) {
+                    continue;
+                }
+                File out = new File(nativesDir, new File(name).getName());
+                if (out.isFile() && out.length() == e.getSize()) {
+                    continue;
+                }
+                InputStream in = zip.getInputStream(e);
+                OutputStream os = new FileOutputStream(out);
+                try {
+                    copy(in, os);
+                } finally {
+                    os.close();
+                    in.close();
+                }
+            }
+        } finally {
+            zip.close();
+        }
+        l.onLog("解压原生库：" + jar.getName());
+    }
+
+    private static boolean isNativeFile(String name) {
+        String n = name.toLowerCase();
+        return n.endsWith(".dll") || n.endsWith(".so") || n.endsWith(".dylib") || n.endsWith(".jnilib");
+    }
+
+    // ---- 资源文件 ----
+
+    private static File downloadAssets(File gameDir, VersionInfo vi, Listener l, HttpUtil.CancelCheck cancel)
+            throws Exception {
+        if (vi.assetIndexId == null) {
+            return new File(gameDir, "assets");
+        }
+        File indexesDir = new File(gameDir, "assets" + File.separator + "indexes");
+        File indexFile = new File(indexesDir, vi.assetIndexId + ".json");
+        if (!indexFile.isFile() || indexFile.length() == 0) {
+            if (vi.assetIndexUrl == null || vi.assetIndexUrl.isEmpty()) {
+                throw new Exception("缺少资源索引下载地址");
+            }
+            l.onStatus("下载资源索引 " + vi.assetIndexId);
+            FileDownloader.download(vi.assetIndexUrl, indexFile, 4, new HttpUtil.ProgressCallback() {
+                @Override
+                public void onProgress(long downloaded, long total) {
+                    l.onProgress(downloaded, total);
+                }
+            }, cancel);
+        }
+
+        Object root = Json.parse(new String(readFile(indexFile), "UTF-8"));
+        Map<String, Object> m = Json.obj(root);
+        if (m == null) {
+            throw new Exception("资源索引格式错误");
+        }
+        Map<String, Object> objects = Json.obj(m.get("objects"));
+        boolean legacy = "legacy".equals(vi.assetIndexId) || Json.bool(m.get("virtual"), false);
+
+        File assetsRoot = legacy ? new File(gameDir, "assets" + File.separator + "virtual" + File.separator + "legacy")
+                : new File(gameDir, "assets");
+        File objectsDir = new File(gameDir, "assets" + File.separator + "objects");
+
+        if (objects == null || objects.isEmpty()) {
+            return assetsRoot;
+        }
+        long total = objects.size();
+        long done = 0;
+        for (Map.Entry<String, Object> e : objects.entrySet()) {
+            if (cancel != null && cancel.isCancelled()) {
+                throw new IOException("已取消");
+            }
+            String key = e.getKey();
+            Map<String, Object> o = Json.obj(e.getValue());
+            String hash = o == null ? null : Json.str(o.get("hash"));
+            if (hash == null || hash.length() < 2) {
+                done++;
+                continue;
+            }
+            long size = o == null ? 0 : Json.lng(o.get("size"), 0);
+            String rel = hash.substring(0, 2) + "/" + hash;
+            File objFile = new File(objectsDir, rel);
+            if (!objFile.isFile() || (size > 0 && objFile.length() != size)) {
+                HttpUtil.downloadToFile(RESOURCES_BASE + rel, objFile, null, cancel);
+            }
+            if (legacy) {
+                File virtualFile = new File(assetsRoot, key);
+                if (!virtualFile.isFile()) {
+                    mkdir(virtualFile.getParentFile());
+                    copyFile(objFile, virtualFile);
+                }
+            }
+            done++;
+            l.onProgress(done, total);
+        }
+        return assetsRoot;
+    }
+
+    // ---- 命令构建 ----
+
+    private static List<String> buildCommand(Config cfg, VersionInfo vi, List<File> classpath,
+                                             File nativesDir, File assetsRoot) {
+        List<String> cmd = new ArrayList<String>();
+        cmd.add(javaExecutable(cfg.javaPath));
+        cmd.add("-Xmx" + cfg.memoryMB + "M");
+
+        Map<String, String> tokens = buildTokens(cfg, vi, assetsRoot);
+        Map<String, Boolean> features = defaultFeatures();
+
+        if (vi.jvmArguments != null || vi.gameArguments != null) {
+            // 1.13+ 参数对象：-cp / -Djava.library.path 已内联于 jvm 参数。
+            String cp = joinClasspath(classpath);
+            for (String a : resolveArguments(vi.jvmArguments, tokens, features)) {
+                cmd.add(a.replace("${classpath}", cp)
+                        .replace("${natives_directory}", nativesDir.getAbsolutePath()));
+            }
+            cmd.add(vi.mainClass);
+            for (String a : resolveArguments(vi.gameArguments, tokens, features)) {
+                cmd.add(a);
+            }
+        } else {
+            // 旧版 minecraftArguments 字符串参数。
+            cmd.add("-Djava.library.path=" + nativesDir.getAbsolutePath());
+            cmd.add("-cp");
+            cmd.add(joinClasspath(classpath));
+            cmd.add(vi.mainClass);
+            for (String a : splitArguments(substitute(vi.minecraftArguments, tokens))) {
+                cmd.add(a);
+            }
+        }
+        return cmd;
+    }
+
+    private static Map<String, String> buildTokens(Config cfg, VersionInfo vi, File assetsRoot) {
+        Map<String, String> t = new LinkedHashMap<String, String>();
+        AuthResult a = cfg.auth;
+        t.put("auth_player_name", a == null ? "" : a.playerName);
+        t.put("auth_uuid", a == null ? "" : a.uuid);
+        t.put("auth_access_token", a == null ? "" : a.accessToken);
+        t.put("auth_session", a == null ? "" : a.legacySession());
+        t.put("user_properties", a == null ? "[]" : a.userPropertiesJson());
+        t.put("user_type", a == null ? "mojang" : a.userType);
+        t.put("version_name", vi.id);
+        t.put("version_type", cfg.versionType);
+        t.put("game_directory", cfg.gameDir.getAbsolutePath());
+        t.put("assets_root", assetsRoot.getAbsolutePath());
+        t.put("assets_index_name", vi.assetIndexId == null ? "" : vi.assetIndexId);
+        t.put("launcher_name", LAUNCHER_NAME);
+        t.put("launcher_version", LAUNCHER_VERSION);
+        t.put("classpath_separator", File.pathSeparator);
+        t.put("resolution_width", "854");
+        t.put("resolution_height", "480");
+        return t;
+    }
+
+    private static Map<String, Boolean> defaultFeatures() {
+        Map<String, Boolean> f = new LinkedHashMap<String, Boolean>();
+        f.put("is_demo_user", Boolean.FALSE);
+        f.put("has_custom_resolution", Boolean.FALSE);
+        f.put("is_quick_play_singleplayer", Boolean.FALSE);
+        f.put("is_quick_play_multiplayer", Boolean.FALSE);
+        f.put("is_quick_play_realms", Boolean.FALSE);
+        return f;
+    }
+
+    /** 解析 1.13+ 参数列表：字符串直接代入，条件对象按 rules 判定后取值。 */
+    private static List<String> resolveArguments(List<Object> args, Map<String, String> tokens,
+                                                 Map<String, Boolean> features) {
+        List<String> out = new ArrayList<String>();
+        if (args == null) {
+            return out;
+        }
+        for (Object o : args) {
+            if (o instanceof String) {
+                out.add(substitute((String) o, tokens));
+                continue;
+            }
+            Map<String, Object> m = Json.obj(o);
+            if (m == null) {
+                continue;
+            }
+            List<Object> rules = Json.list(m.get("rules"));
+            if (rules != null && !rulesPass(rules, features)) {
+                continue;
+            }
+            Object value = m.get("value");
+            if (value instanceof String) {
+                out.add(substitute((String) value, tokens));
+            } else {
+                List<Object> values = Json.list(value);
+                if (values != null) {
+                    for (Object v : values) {
+                        if (v instanceof String) {
+                            out.add(substitute((String) v, tokens));
+                        }
+                    }
+                }
+            }
+        }
+        return out;
+    }
+
+    private static boolean rulesPass(List<Object> rules, Map<String, Boolean> features) {
+        if (rules == null || rules.isEmpty()) {
+            return true;
+        }
+        // 最后一个匹配的规则决定 allow/disallow（与官方启动器一致）。
+        boolean allowed = false;
+        for (Object o : rules) {
+            Map<String, Object> rule = Json.obj(o);
+            if (rule == null) {
+                continue;
+            }
+            if (ruleMatches(rule, features)) {
+                allowed = "allow".equals(Json.str(rule.get("action"), "allow"));
+            }
+        }
+        return allowed;
+    }
+
+    private static boolean ruleMatches(Map<String, Object> rule, Map<String, Boolean> features) {
+        Map<String, Object> osC = Json.obj(rule.get("os"));
+        if (osC != null) {
+            String name = Json.str(osC.get("name"));
+            if (name != null && !name.equals(osName())) {
+                return false;
+            }
+        }
+        Map<String, Object> feat = Json.obj(rule.get("features"));
+        if (feat != null) {
+            for (Map.Entry<String, Object> e : feat.entrySet()) {
+                Boolean expected = e.getValue() instanceof Boolean ? (Boolean) e.getValue() : null;
+                Boolean actual = features.get(e.getKey());
+                if (expected == null || actual == null || !expected.equals(actual)) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    private static String substitute(String template, Map<String, String> tokens) {
+        if (template == null) {
+            return "";
+        }
+        StringBuilder sb = new StringBuilder(template.length() + 16);
+        int i = 0;
+        while (i < template.length()) {
+            int idx = template.indexOf("${", i);
+            if (idx < 0) {
+                sb.append(template.substring(i));
+                break;
+            }
+            sb.append(template, i, idx);
+            int end = template.indexOf('}', idx + 2);
+            if (end < 0) {
+                sb.append(template.substring(idx));
+                break;
+            }
+            String key = template.substring(idx + 2, end);
+            String val = tokens.get(key);
+            sb.append(val != null ? val : template.substring(idx, end + 1));
+            i = end + 1;
+        }
+        return sb.toString();
+    }
+
+    private static List<String> splitArguments(String args) {
+        List<String> out = new ArrayList<String>();
+        if (args == null) {
+            return out;
+        }
+        StringBuilder cur = new StringBuilder();
+        boolean inQuote = false;
+        for (int i = 0; i < args.length(); i++) {
+            char c = args.charAt(i);
+            if (c == '"') {
+                inQuote = !inQuote;
+            } else if (c == ' ' && !inQuote) {
+                if (cur.length() > 0) {
+                    out.add(cur.toString());
+                    cur.setLength(0);
+                }
+            } else {
+                cur.append(c);
+            }
+        }
+        if (cur.length() > 0) {
+            out.add(cur.toString());
+        }
+        return out;
+    }
+
+    private static String joinClasspath(List<File> classpath) {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < classpath.size(); i++) {
+            if (i > 0) {
+                sb.append(File.pathSeparatorChar);
+            }
+            sb.append(classpath.get(i).getAbsolutePath());
+        }
+        return sb.toString();
+    }
+
+    private static String javaExecutable(String configured) {
+        if (configured != null && !configured.trim().isEmpty()) {
+            return configured;
+        }
+        String home = System.getProperty("java.home");
+        String name = isWindows() ? "java.exe" : "java";
+        return new File(new File(home, "bin"), name).getAbsolutePath();
+    }
+
+    // ---- 进程启动 ----
+
+    private static void launchProcess(Config cfg, List<String> cmd, Listener l) throws IOException {
+        StringBuilder sb = new StringBuilder();
+        for (String a : cmd) {
+            sb.append(a).append(' ');
+        }
+        l.onLog("启动命令：");
+        l.onLog(sb.toString());
+
+        ProcessBuilder pb = new ProcessBuilder(cmd);
+        pb.directory(cfg.gameDir);
+        pb.redirectErrorStream(true);
+        final Process p = pb.start();
+        Thread reader = new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    BufferedReader br = new BufferedReader(new InputStreamReader(p.getInputStream()));
+                    String line;
+                    while ((line = br.readLine()) != null) {
+                        l.onLog(line);
+                    }
+                } catch (IOException e) {
+                    l.onLog("游戏日志读取结束");
+                }
+            }
+        }, "game-log-reader");
+        reader.setDaemon(true);
+        reader.start();
+        l.onStatus("游戏已启动");
+    }
+
+    // ---- 工具 ----
+
+    private static void mkdir(File dir) {
+        if (dir != null && !dir.isDirectory()) {
+            dir.mkdirs();
+        }
+    }
+
+    private static byte[] readFile(File f) throws IOException {
+        InputStream in = new FileInputStream(f);
+        try {
+            byte[] buf = new byte[8192];
+            java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+            int n;
+            while ((n = in.read(buf)) > 0) {
+                out.write(buf, 0, n);
+            }
+            return out.toByteArray();
+        } finally {
+            in.close();
+        }
+    }
+
+    private static void copy(InputStream in, OutputStream out) throws IOException {
+        byte[] buf = new byte[65536];
+        int n;
+        while ((n = in.read(buf)) > 0) {
+            out.write(buf, 0, n);
+        }
+    }
+
+    private static void copyFile(File from, File to) throws IOException {
+        InputStream in = new FileInputStream(from);
+        OutputStream out = new FileOutputStream(to);
+        try {
+            copy(in, out);
+        } finally {
+            out.close();
+            in.close();
+        }
+    }
+}

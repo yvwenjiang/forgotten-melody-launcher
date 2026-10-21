@@ -13,10 +13,25 @@ import java.util.concurrent.ConcurrentHashMap;
  */
 public final class NativeBridge {
 
+    /** 原生库是否成功加载。缺失时回退到纯 Java HTTP 下载，保证 JAR 可独立运行。 */
+    private static final boolean AVAILABLE;
+
     static {
         // Windows 分发时 mc_download.dll 必须与 EXE/JAR 同目录；
         // Launch4j 的 chdir=. 保证工作目录正确，System.loadLibrary 可按平台查找。
-        System.loadLibrary("mc_download");
+        boolean ok = false;
+        try {
+            System.loadLibrary("mc_download");
+            ok = true;
+        } catch (UnsatisfiedLinkError ignored) {
+            ok = false;
+        }
+        AVAILABLE = ok;
+    }
+
+    /** 原生下载核心是否可用（不可用时调用方应回退 HttpURLConnection）。 */
+    public static boolean isAvailable() {
+        return AVAILABLE;
     }
 
     /** 句柄 → 任务的注册表，供回调反查任务对象。 */

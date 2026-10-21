@@ -1,18 +1,32 @@
 package com.forgottenmelody.ui;
 
+import com.forgottenmelody.auth.AuthResult;
+import com.forgottenmelody.auth.AuthService;
 import com.forgottenmelody.config.ConfigStore;
 import com.forgottenmelody.download.DownloadTask;
+import com.forgottenmelody.download.HttpUtil;
+import com.forgottenmelody.mc.MinecraftLauncher;
+import com.forgottenmelody.mc.VersionManifest;
 
+import javax.imageio.ImageIO;
 import javax.swing.BorderFactory;
 import javax.swing.JButton;
+import javax.swing.JCheckBox;
+import javax.swing.JComboBox;
+import javax.swing.JDialog;
 import javax.swing.JFileChooser;
 import javax.swing.JFrame;
 import javax.swing.JLabel;
+import javax.swing.JMenu;
+import javax.swing.JMenuBar;
+import javax.swing.JMenuItem;
 import javax.swing.JOptionPane;
 import javax.swing.JPanel;
+import javax.swing.JPasswordField;
 import javax.swing.JScrollPane;
 import javax.swing.JSpinner;
 import javax.swing.JTable;
+import javax.swing.JTextArea;
 import javax.swing.JTextField;
 import javax.swing.ListSelectionModel;
 import javax.swing.SpinnerNumberModel;
@@ -20,14 +34,20 @@ import javax.swing.SwingUtilities;
 import javax.swing.WindowConstants;
 import javax.swing.table.AbstractTableModel;
 import java.awt.BorderLayout;
+import java.awt.CardLayout;
+import java.awt.Color;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
+import java.awt.Graphics;
 import java.awt.GridBagConstraints;
 import java.awt.GridBagLayout;
 import java.awt.Insets;
+import java.awt.LayoutManager;
 import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
+import java.awt.image.BufferedImage;
 import java.io.File;
+import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
@@ -35,29 +55,69 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ThreadFactory;
 
 /**
- * 主窗口：下载地址 / 保存目录 / 分段数输入、下载队列表格、进度条。
+ * 主窗口：忠实还原「忘却的旋律启动器」的界面与行为。
  *
- * <p>所有 Swing 组件只在 EDT 上创建和修改；Rust 回调经 NativeBridge 已派发到
- * EDT，这里不再额外去重。
+ * <p>布局与功能对齐原版：菜单栏（启动游戏 / 更新游戏 / 下载中心 / 设置）、
+ * 正版登录、版本/内存选择、启动游戏；同时保留白皮书的分段下载中心。
+ * 所有耗时操作（认证、版本清单、启动下载）在后台线程执行，UI 仅在 EDT 上更新。
  */
 public final class MainFrame extends JFrame {
 
-    private static final String[] COLUMNS = {"文件", "大小", "状态"};
+    private static final String TITLE = "忘却的旋律启动器";
 
     private final ConfigStore config = new ConfigStore();
 
-    private final JTextField urlField = new JTextField(32);
-    private final JTextField saveField = new JTextField(24);
+    // ---- 登录 / 启动状态 ----
+    private volatile AuthResult authResult;
+    private File gameDir;
+
+    // ---- 启动器卡片组件 ----
+    private final JTextField usernameField = new JTextField(14);
+    private final JPasswordField passwordField = new JPasswordField(14);
+    private final JCheckBox rememberBox = new JCheckBox("记住账号");
+    private final JButton loginButton = new JButton("登录");
+    private final JLabel loginStatus = new JLabel("未登录");
+
+    private final JComboBox<String> versionTypeCombo =
+            new JComboBox<String>(new String[]{"游戏版本", "Forge", "Forge+OptiFine"});
+    private final JComboBox<String> versionCombo = new JComboBox<String>();
+    private final JSpinner memorySpinner = new JSpinner(new SpinnerNumberModel(1024, 256, 16384, 256));
+    private final JButton launchButton = new JButton("启动游戏");
+    private final JLabel dirLabel = new JLabel(" ");
+
+    // ---- 下载中心卡片组件 ----
+    private final JTextField urlField = new JTextField(30);
+    private final JTextField saveField = new JTextField(22);
     private final JSpinner segmentSpinner = new JSpinner(new SpinnerNumberModel(4, 1, 32, 1));
     private final JButton startButton = new JButton("开始下载");
     private final JButton cancelButton = new JButton("取消选中");
-    private final ProgressPanel progressPanel = new ProgressPanel();
-
     private final DownloadTableModel model = new DownloadTableModel();
     private final JTable table = new JTable(model);
 
-    /** 后台线程发起 JNI 调用，避免阻塞 EDT。 */
-    private final ExecutorService executor = Executors.newSingleThreadExecutor(new ThreadFactory() {
+    // ---- 共享底部 ----
+    private final ProgressPanel progressPanel = new ProgressPanel();
+    private final JTextArea logArea = new JTextArea(6, 60);
+
+    // ---- 卡片切换 ----
+    private final CardLayout cardLayout = new CardLayout();
+    private final JPanel cardPanel = new JPanel(cardLayout);
+
+    // ---- 背景资源 ----
+    private BufferedImage bgImage;
+    private BufferedImage bannerImage;
+
+    private volatile long lastProgressUi;
+
+    private final ExecutorService workers = Executors.newCachedThreadPool(new ThreadFactory() {
+        @Override
+        public Thread newThread(Runnable r) {
+            Thread t = new Thread(r, "launcher-worker");
+            t.setDaemon(true);
+            return t;
+        }
+    });
+
+    private final ExecutorService downloadStarter = Executors.newSingleThreadExecutor(new ThreadFactory() {
         @Override
         public Thread newThread(Runnable r) {
             Thread t = new Thread(r, "download-starter");
@@ -67,37 +127,293 @@ public final class MainFrame extends JFrame {
     });
 
     public MainFrame() {
-        super("忘却的旋律启动器");
+        super(TITLE);
         setDefaultCloseOperation(WindowConstants.EXIT_ON_CLOSE);
+        loadImages();
         buildUi();
         loadConfig();
-        pack();
+        setSize(new Dimension(860, 560));
+        setMinimumSize(new Dimension(780, 520));
         setLocationRelativeTo(null);
-        setMinimumSize(new Dimension(760, 460));
+        fetchVersionsAsync();
     }
 
-    private void buildUi() {
-        setLayout(new BorderLayout(4, 4));
-        add(buildFormPanel(), BorderLayout.NORTH);
+    // ---- UI 构建 ----
 
-        JScrollPane scrollPane = new JScrollPane(table);
+    private void buildUi() {
+        setJMenuBar(buildMenuBar());
+
+        BackgroundPanel root = new BackgroundPanel(new BorderLayout(6, 6));
+        setContentPane(root);
+
+        cardPanel.setOpaque(false);
+        cardPanel.add(buildLauncherCard(), "launcher");
+        cardPanel.add(buildDownloaderCard(), "downloader");
+        root.add(cardPanel, BorderLayout.CENTER);
+        root.add(buildBottomPanel(), BorderLayout.SOUTH);
+
+        addWindowListener(new WindowAdapter() {
+            @Override
+            public void windowClosing(WindowEvent e) {
+                for (int i = 0; i < model.getRowCount(); i++) {
+                    DownloadTask t = model.getTask(i);
+                    if (t.getState() == DownloadTask.State.RUNNING) {
+                        t.cancel();
+                    }
+                }
+                workers.shutdownNow();
+                downloadStarter.shutdownNow();
+            }
+        });
+    }
+
+    private JMenuBar buildMenuBar() {
+        JMenuBar bar = new JMenuBar();
+
+        JMenu game = new JMenu("启动游戏");
+        JMenuItem launcherItem = new JMenuItem("打开启动器");
+        launcherItem.addActionListener(e -> cardLayout.show(cardPanel, "launcher"));
+        game.add(launcherItem);
+        bar.add(game);
+
+        JMenu update = new JMenu("更新游戏");
+        JMenuItem checkItem = new JMenuItem("检查启动器更新");
+        checkItem.addActionListener(e -> checkLauncherUpdate());
+        update.add(checkItem);
+        bar.add(update);
+
+        JMenu center = new JMenu("下载中心");
+        JMenuItem centerItem = new JMenuItem("打开下载中心");
+        centerItem.addActionListener(e -> cardLayout.show(cardPanel, "downloader"));
+        center.add(centerItem);
+        bar.add(center);
+
+        JMenu settings = new JMenu("设置");
+        JMenuItem optionItem = new JMenuItem("选项...");
+        optionItem.addActionListener(e -> openSettings());
+        settings.add(optionItem);
+        bar.add(settings);
+
+        return bar;
+    }
+
+    private JPanel buildLauncherCard() {
+        JPanel card = new JPanel(new GridBagLayout());
+        card.setOpaque(false);
+        GridBagConstraints c = new GridBagConstraints();
+        c.insets = new Insets(6, 8, 6, 8);
+        c.fill = GridBagConstraints.HORIZONTAL;
+        c.anchor = GridBagConstraints.NORTH;
+
+        if (bannerImage != null) {
+            JLabel banner = new JLabel(new javax.swing.ImageIcon(bannerImage));
+            banner.setBorder(BorderFactory.createLineBorder(new Color(0, 0, 0, 80)));
+            c.gridx = 0;
+            c.gridy = 0;
+            c.gridwidth = 2;
+            c.weightx = 1;
+            card.add(banner, c);
+        }
+
+        c.gridwidth = 1;
+        c.gridx = 0;
+        c.gridy = 1;
+        c.weightx = 0.5;
+        c.weighty = 0;
+        c.anchor = GridBagConstraints.NORTHWEST;
+        card.add(buildLoginBox(), c);
+
+        c.gridx = 1;
+        c.gridy = 1;
+        c.weightx = 0.5;
+        card.add(buildVersionBox(), c);
+
+        c.gridx = 0;
+        c.gridy = 2;
+        c.gridwidth = 2;
+        c.weightx = 1;
+        c.weighty = 1;
+        c.anchor = GridBagConstraints.NORTH;
+        JLabel tip = new JLabel("提示：请先在左侧登录正版账号，再选择版本启动游戏。");
+        tip.setForeground(Color.WHITE);
+        card.add(tip, c);
+        return card;
+    }
+
+    private JPanel buildLoginBox() {
+        JPanel box = new JPanel(new GridBagLayout());
+        box.setOpaque(true);
+        box.setBackground(new Color(0xF5F5F5));
+        box.setBorder(BorderFactory.createTitledBorder(
+                BorderFactory.createEtchedBorder(), "正版登录"));
+
+        GridBagConstraints c = new GridBagConstraints();
+        c.insets = new Insets(4, 6, 4, 6);
+        c.fill = GridBagConstraints.HORIZONTAL;
+        c.anchor = GridBagConstraints.WEST;
+
+        c.gridx = 0;
+        c.gridy = 0;
+        c.weightx = 0;
+        box.add(new JLabel("用户名:"), c);
+        c.gridx = 1;
+        c.weightx = 1;
+        box.add(usernameField, c);
+
+        c.gridx = 0;
+        c.gridy = 1;
+        c.weightx = 0;
+        box.add(new JLabel("密　码:"), c);
+        c.gridx = 1;
+        c.weightx = 1;
+        box.add(passwordField, c);
+
+        c.gridx = 0;
+        c.gridy = 2;
+        c.weightx = 0;
+        box.add(rememberBox, c);
+        c.gridx = 1;
+        c.weightx = 1;
+        c.anchor = GridBagConstraints.EAST;
+        box.add(loginButton, c);
+        loginButton.addActionListener(e -> doLogin());
+
+        c.gridx = 0;
+        c.gridy = 3;
+        c.gridwidth = 2;
+        c.weightx = 1;
+        c.anchor = GridBagConstraints.WEST;
+        loginStatus.setForeground(new Color(0x005500));
+        box.add(loginStatus, c);
+        return box;
+    }
+
+    private JPanel buildVersionBox() {
+        JPanel box = new JPanel(new GridBagLayout());
+        box.setOpaque(true);
+        box.setBackground(new Color(0xF5F5F5));
+        box.setBorder(BorderFactory.createTitledBorder(
+                BorderFactory.createEtchedBorder(), "版本选择"));
+
+        GridBagConstraints c = new GridBagConstraints();
+        c.insets = new Insets(4, 6, 4, 6);
+        c.fill = GridBagConstraints.HORIZONTAL;
+        c.anchor = GridBagConstraints.WEST;
+
+        c.gridx = 0;
+        c.gridy = 0;
+        c.weightx = 0;
+        box.add(new JLabel("游戏类型:"), c);
+        c.gridx = 1;
+        c.weightx = 1;
+        box.add(versionTypeCombo, c);
+
+        c.gridx = 0;
+        c.gridy = 1;
+        c.weightx = 0;
+        box.add(new JLabel("版　　本:"), c);
+        c.gridx = 1;
+        c.weightx = 1;
+        versionCombo.setEditable(true);
+        box.add(versionCombo, c);
+
+        c.gridx = 0;
+        c.gridy = 2;
+        c.weightx = 0;
+        box.add(new JLabel("分配内存:"), c);
+        c.gridx = 1;
+        c.weightx = 1;
+        JPanel memPanel = new JPanel(new BorderLayout(4, 0));
+        memPanel.setOpaque(false);
+        memPanel.add(memorySpinner, BorderLayout.CENTER);
+        memPanel.add(new JLabel("MB"), BorderLayout.EAST);
+        box.add(memPanel, c);
+
+        c.gridx = 0;
+        c.gridy = 3;
+        c.weightx = 0;
+        box.add(new JLabel("游戏目录:"), c);
+        c.gridx = 1;
+        c.weightx = 1;
+        JButton dirButton = new JButton("选择...");
+        dirButton.addActionListener(e -> browseGameDir());
+        box.add(dirButton, c);
+
+        c.gridx = 0;
+        c.gridy = 4;
+        c.gridwidth = 2;
+        c.weightx = 1;
+        dirLabel.setForeground(new Color(0x333333));
+        box.add(dirLabel, c);
+
+        c.gridx = 0;
+        c.gridy = 5;
+        c.gridwidth = 2;
+        c.weightx = 1;
+        c.anchor = GridBagConstraints.EAST;
+        box.add(launchButton, c);
+        launchButton.addActionListener(e -> doLaunch());
+        return box;
+    }
+
+    private JPanel buildDownloaderCard() {
+        JPanel card = new JPanel(new BorderLayout(4, 4));
+        card.setOpaque(false);
+
+        JPanel form = new JPanel(new GridBagLayout());
+        form.setOpaque(false);
+        GridBagConstraints c = new GridBagConstraints();
+        c.insets = new Insets(4, 6, 4, 6);
+        c.fill = GridBagConstraints.HORIZONTAL;
+        c.anchor = GridBagConstraints.WEST;
+
+        c.gridx = 0;
+        c.gridy = 0;
+        c.weightx = 0;
+        form.add(new JLabel("下载地址:"), c);
+        c.gridx = 1;
+        c.weightx = 1;
+        form.add(urlField, c);
+
+        c.gridx = 0;
+        c.gridy = 1;
+        c.weightx = 0;
+        form.add(new JLabel("保存目录:"), c);
+        c.gridx = 1;
+        c.weightx = 1;
+        form.add(saveField, c);
+        c.gridx = 2;
+        c.weightx = 0;
+        JButton browseButton = new JButton("浏览...");
+        browseButton.addActionListener(e -> browseSaveDir());
+        form.add(browseButton, c);
+
+        c.gridx = 0;
+        c.gridy = 2;
+        c.weightx = 0;
+        form.add(new JLabel("分段数:"), c);
+        c.gridx = 1;
+        c.weightx = 1;
+        form.add(segmentSpinner, c);
+        c.gridx = 2;
+        c.weightx = 0;
+        JPanel dlButtons = new JPanel(new FlowLayout(FlowLayout.RIGHT, 4, 0));
+        dlButtons.setOpaque(false);
+        dlButtons.add(startButton);
+        dlButtons.add(cancelButton);
+        form.add(dlButtons, c);
+
+        card.add(form, BorderLayout.NORTH);
+
+        JScrollPane scroll = new JScrollPane(table);
+        scroll.setOpaque(false);
         table.setFillsViewportHeight(true);
         table.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
         table.getColumnModel().getColumn(0).setPreferredWidth(220);
         table.getColumnModel().getColumn(1).setPreferredWidth(180);
         table.getColumnModel().getColumn(2).setPreferredWidth(100);
-        add(scrollPane, BorderLayout.CENTER);
+        card.add(scroll, BorderLayout.CENTER);
 
-        JPanel south = new JPanel(new BorderLayout(4, 4));
-        south.setBorder(BorderFactory.createEmptyBorder(4, 4, 4, 4));
-        south.add(progressPanel, BorderLayout.CENTER);
-        JPanel buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
-        buttons.add(startButton);
-        buttons.add(cancelButton);
-        south.add(buttons, BorderLayout.EAST);
-        add(south, BorderLayout.SOUTH);
-
-        // 选中行同步到总进度条。
         table.getSelectionModel().addListSelectionListener(e -> {
             if (!e.getValueIsAdjusting()) {
                 int row = table.getSelectedRow();
@@ -110,67 +426,260 @@ public final class MainFrame extends JFrame {
 
         startButton.addActionListener(e -> startDownload());
         cancelButton.addActionListener(e -> cancelSelected());
+        return card;
+    }
 
-        // 关闭窗口时尽力取消仍在运行的任务。
-        addWindowListener(new WindowAdapter() {
+    private JPanel buildBottomPanel() {
+        JPanel bottom = new JPanel(new BorderLayout(4, 4));
+        bottom.setOpaque(false);
+        bottom.setBorder(BorderFactory.createEmptyBorder(4, 6, 6, 6));
+
+        bottom.add(progressPanel, BorderLayout.NORTH);
+
+        logArea.setEditable(false);
+        logArea.setLineWrap(false);
+        logArea.setFont(new java.awt.Font("Monospaced", java.awt.Font.PLAIN, 12));
+        logArea.setBackground(new Color(0x1E1E1E));
+        logArea.setForeground(new Color(0xDDDDDD));
+        JScrollPane logScroll = new JScrollPane(logArea);
+        logScroll.setPreferredSize(new Dimension(100, 110));
+        bottom.add(logScroll, BorderLayout.CENTER);
+        return bottom;
+    }
+
+    // ---- 背景绘制 ----
+
+    private final class BackgroundPanel extends JPanel {
+        BackgroundPanel(LayoutManager lm) {
+            super(lm);
+        }
+
+        @Override
+        protected void paintComponent(Graphics g) {
+            super.paintComponent(g);
+            int w = getWidth();
+            int h = getHeight();
+            if (bgImage != null) {
+                g.drawImage(bgImage, 0, 0, w, h, this);
+            } else {
+                g.setColor(new Color(0x2B2B2B));
+                g.fillRect(0, 0, w, h);
+            }
+            g.setColor(new Color(0, 0, 0, 90));
+            g.fillRect(0, 0, w, h);
+        }
+    }
+
+    private void loadImages() {
+        bgImage = loadImage("/bgskin.jpg");
+        bannerImage = loadImage("/banner.jpg");
+        BufferedImage icon = loadImage("/mclauncher.png");
+        if (icon != null) {
+            setIconImage(icon);
+        }
+    }
+
+    private static BufferedImage loadImage(String path) {
+        InputStream in = MainFrame.class.getResourceAsStream(path);
+        if (in == null) {
+            return null;
+        }
+        try {
+            return ImageIO.read(in);
+        } catch (Exception e) {
+            return null;
+        } finally {
+            try {
+                in.close();
+            } catch (Exception ignored) {
+                // 忽略关闭异常。
+            }
+        }
+    }
+
+    // ---- 配置加载 ----
+
+    private void loadConfig() {
+        String dir = config.getGameDir();
+        gameDir = dir == null || dir.isEmpty() ? MinecraftLauncher.defaultGameDir() : new File(dir);
+        dirLabel.setText(gameDir.getAbsolutePath());
+
+        usernameField.setText(config.getUsername());
+        rememberBox.setSelected(config.isRememberLogin());
+        versionTypeCombo.setSelectedItem(config.getVersionType());
+        memorySpinner.setValue(config.getMemoryMb());
+        segmentSpinner.setValue(config.getSegmentCount());
+        saveField.setText(config.getGameDir());
+    }
+
+    // ---- 版本清单 ----
+
+    private void fetchVersionsAsync() {
+        versionCombo.removeAllItems();
+        versionCombo.addItem("加载中...");
+        final File dir = gameDir;
+        workers.submit(new Runnable() {
             @Override
-            public void windowClosing(WindowEvent e) {
-                for (int i = 0; i < model.getRowCount(); i++) {
-                    DownloadTask t = model.getTask(i);
-                    if (t.getState() == DownloadTask.State.RUNNING) {
-                        t.cancel();
+            public void run() {
+                List<String> list = new ArrayList<String>();
+                list.addAll(MinecraftLauncher.scanLocalVersions(dir));
+                try {
+                    List<VersionManifest.Entry> entries = VersionManifest.fetch(false);
+                    for (VersionManifest.Entry e : entries) {
+                        if (!list.contains(e.id)) {
+                            list.add(e.id);
+                        }
                     }
+                } catch (Exception ignored) {
+                    // 离线时仅显示本地版本。
                 }
-                executor.shutdownNow();
+                final List<String> result = list;
+                SwingUtilities.invokeLater(new Runnable() {
+                    @Override
+                    public void run() {
+                        versionCombo.removeAllItems();
+                        for (String id : result) {
+                            versionCombo.addItem(id);
+                        }
+                        String saved = config.getVersion();
+                        if (saved != null && !saved.isEmpty()) {
+                            versionCombo.setSelectedItem(saved);
+                        }
+                    }
+                });
             }
         });
     }
 
-    private JPanel buildFormPanel() {
-        JPanel panel = new JPanel(new GridBagLayout());
-        panel.setBorder(BorderFactory.createEmptyBorder(8, 8, 4, 8));
-        GridBagConstraints c = new GridBagConstraints();
-        c.fill = GridBagConstraints.HORIZONTAL;
-        c.anchor = GridBagConstraints.WEST;
-        c.insets = new Insets(3, 3, 3, 3);
+    // ---- 登录 ----
 
-        c.gridx = 0;
-        c.gridy = 0;
-        c.weightx = 0;
-        panel.add(new JLabel("下载地址:"), c);
-        c.gridx = 1;
-        c.weightx = 1;
-        panel.add(urlField, c);
-
-        c.gridx = 0;
-        c.gridy = 1;
-        c.weightx = 0;
-        panel.add(new JLabel("保存目录:"), c);
-        c.gridx = 1;
-        c.weightx = 1;
-        panel.add(saveField, c);
-        c.gridx = 2;
-        c.weightx = 0;
-        JButton browseButton = new JButton("浏览...");
-        browseButton.addActionListener(e -> browseSaveDir());
-        panel.add(browseButton, c);
-
-        c.gridx = 0;
-        c.gridy = 2;
-        c.weightx = 0;
-        panel.add(new JLabel("分段数:"), c);
-        c.gridx = 1;
-        c.weightx = 1;
-        panel.add(segmentSpinner, c);
-
-        return panel;
+    private void doLogin() {
+        final String username = usernameField.getText().trim();
+        final String password = new String(passwordField.getPassword());
+        if (username.isEmpty()) {
+            JOptionPane.showMessageDialog(this, "请输入用户名", "提示", JOptionPane.WARNING_MESSAGE);
+            return;
+        }
+        if (password.isEmpty()) {
+            JOptionPane.showMessageDialog(this, "请输入密码", "提示", JOptionPane.WARNING_MESSAGE);
+            return;
+        }
+        loginButton.setEnabled(false);
+        loginStatus.setText("正在登录...");
+        workers.submit(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    final AuthResult result = AuthService.authenticate(username, password);
+                    authResult = result;
+                    SwingUtilities.invokeLater(new Runnable() {
+                        @Override
+                        public void run() {
+                            loginStatus.setText("登录成功：" + result.playerName);
+                            loginButton.setEnabled(true);
+                            config.setUsername(username);
+                            config.setRememberLogin(rememberBox.isSelected());
+                            config.save();
+                        }
+                    });
+                } catch (final Exception ex) {
+                    SwingUtilities.invokeLater(new Runnable() {
+                        @Override
+                        public void run() {
+                            loginStatus.setText("登录失败");
+                            loginButton.setEnabled(true);
+                            JOptionPane.showMessageDialog(MainFrame.this, ex.getMessage(),
+                                    "登录失败", JOptionPane.ERROR_MESSAGE);
+                        }
+                    });
+                }
+            }
+        });
     }
 
-    private void loadConfig() {
-        urlField.setText(config.getLastUrl());
-        saveField.setText(config.getLastSaveDir());
-        segmentSpinner.setValue(config.getSegmentCount());
+    // ---- 启动游戏 ----
+
+    private void doLaunch() {
+        String version = (String) versionCombo.getSelectedItem();
+        if (version == null || version.trim().isEmpty() || "加载中...".equals(version)) {
+            JOptionPane.showMessageDialog(this, "请选择游戏版本", "提示", JOptionPane.WARNING_MESSAGE);
+            return;
+        }
+        if (authResult == null) {
+            int r = JOptionPane.showConfirmDialog(this,
+                    "尚未登录正版账号，是否以离线模式继续启动？", "提示",
+                    JOptionPane.YES_NO_OPTION, JOptionPane.QUESTION_MESSAGE);
+            if (r != JOptionPane.YES_OPTION) {
+                return;
+            }
+            String name = usernameField.getText().trim();
+            authResult = AuthResult.empty(name.isEmpty() ? "Player" : name);
+        }
+
+        final MinecraftLauncher.Config cfg = new MinecraftLauncher.Config();
+        cfg.gameDir = gameDir;
+        cfg.javaPath = config.getJavaPath();
+        cfg.versionId = version.trim();
+        cfg.versionType = String.valueOf(versionTypeCombo.getSelectedItem());
+        cfg.memoryMB = ((Number) memorySpinner.getValue()).intValue();
+        cfg.segments = config.getSegmentCount();
+        cfg.auth = authResult;
+
+        config.setVersion(cfg.versionId);
+        config.setVersionType(cfg.versionType);
+        config.setMemoryMb(cfg.memoryMB);
+        config.save();
+
+        launchButton.setEnabled(false);
+        logArea.setText("");
+        setStatus("准备启动 " + cfg.versionId + " ...");
+        workers.submit(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    MinecraftLauncher.launch(cfg, new MinecraftLauncher.Listener() {
+                        @Override
+                        public void onLog(final String line) {
+                            appendLog(line);
+                        }
+
+                        @Override
+                        public void onStatus(final String status) {
+                            setStatus(status);
+                        }
+
+                        @Override
+                        public void onProgress(long downloaded, long total) {
+                            updateProgress(downloaded, total);
+                        }
+                    }, new HttpUtil.CancelCheck() {
+                        @Override
+                        public boolean isCancelled() {
+                            return false;
+                        }
+                    });
+                } catch (final Exception ex) {
+                    SwingUtilities.invokeLater(new Runnable() {
+                        @Override
+                        public void run() {
+                            appendLog("启动失败：" + ex.getMessage());
+                            JOptionPane.showMessageDialog(MainFrame.this,
+                                    ex.getMessage(), "启动失败", JOptionPane.ERROR_MESSAGE);
+                        }
+                    });
+                } finally {
+                    SwingUtilities.invokeLater(new Runnable() {
+                        @Override
+                        public void run() {
+                            launchButton.setEnabled(true);
+                        }
+                    });
+                }
+            }
+        });
     }
+
+    // ---- 下载中心 ----
 
     private void startDownload() {
         final String url = urlField.getText().trim();
@@ -212,8 +721,7 @@ public final class MainFrame extends JFrame {
             }
         });
 
-        // 在后台线程发起 JNI 调用，避免阻塞 EDT。
-        executor.submit(new Runnable() {
+        downloadStarter.submit(new Runnable() {
             @Override
             public void run() {
                 try {
@@ -239,8 +747,6 @@ public final class MainFrame extends JFrame {
             }
         });
 
-        config.setLastUrl(url);
-        config.setLastSaveDir(dirFile.getAbsolutePath());
         config.setSegmentCount(segments);
         config.save();
     }
@@ -259,6 +765,135 @@ public final class MainFrame extends JFrame {
         }
     }
 
+    // ---- 设置 / 更新 / 目录 ----
+
+    private void openSettings() {
+        final JDialog dialog = new JDialog(this, "设置", true);
+        dialog.setLayout(new GridBagLayout());
+        GridBagConstraints c = new GridBagConstraints();
+        c.insets = new Insets(6, 8, 6, 8);
+        c.fill = GridBagConstraints.HORIZONTAL;
+        c.anchor = GridBagConstraints.WEST;
+
+        final JTextField dirField = new JTextField(gameDir.getAbsolutePath(), 28);
+        final JTextField javaField = new JTextField(config.getJavaPath(), 28);
+        final JSpinner segSpinner = new JSpinner(new SpinnerNumberModel(config.getSegmentCount(), 1, 32, 1));
+
+        c.gridx = 0;
+        c.gridy = 0;
+        c.weightx = 0;
+        dialog.add(new JLabel("游戏目录:"), c);
+        c.gridx = 1;
+        c.weightx = 1;
+        dialog.add(dirField, c);
+        c.gridx = 2;
+        c.weightx = 0;
+        JButton browseDir = new JButton("浏览...");
+        browseDir.addActionListener(e -> {
+            JFileChooser chooser = new JFileChooser();
+            chooser.setFileSelectionMode(JFileChooser.DIRECTORIES_ONLY);
+            String cur = dirField.getText().trim();
+            if (!cur.isEmpty()) {
+                chooser.setCurrentDirectory(new File(cur));
+            }
+            if (chooser.showOpenDialog(dialog) == JFileChooser.APPROVE_OPTION
+                    && chooser.getSelectedFile() != null) {
+                dirField.setText(chooser.getSelectedFile().getAbsolutePath());
+            }
+        });
+        dialog.add(browseDir, c);
+
+        c.gridx = 0;
+        c.gridy = 1;
+        c.weightx = 0;
+        dialog.add(new JLabel("Java 路径:"), c);
+        c.gridx = 1;
+        c.weightx = 1;
+        dialog.add(javaField, c);
+        c.gridx = 2;
+        c.weightx = 0;
+        JButton browseJava = new JButton("浏览...");
+        browseJava.addActionListener(e -> {
+            JFileChooser chooser = new JFileChooser();
+            chooser.setFileSelectionMode(JFileChooser.FILES_ONLY);
+            String cur = javaField.getText().trim();
+            if (!cur.isEmpty()) {
+                chooser.setCurrentDirectory(new File(cur));
+            }
+            if (chooser.showOpenDialog(dialog) == JFileChooser.APPROVE_OPTION
+                    && chooser.getSelectedFile() != null) {
+                javaField.setText(chooser.getSelectedFile().getAbsolutePath());
+            }
+        });
+        dialog.add(browseJava, c);
+
+        c.gridx = 0;
+        c.gridy = 2;
+        c.weightx = 0;
+        dialog.add(new JLabel("下载分段数:"), c);
+        c.gridx = 1;
+        c.weightx = 1;
+        dialog.add(segSpinner, c);
+
+        c.gridx = 0;
+        c.gridy = 3;
+        c.gridwidth = 3;
+        c.weightx = 1;
+        c.anchor = GridBagConstraints.EAST;
+        JPanel buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
+        JButton ok = new JButton("确定");
+        JButton cancel = new JButton("取消");
+        buttons.add(ok);
+        buttons.add(cancel);
+        dialog.add(buttons, c);
+
+        ok.addActionListener(e -> {
+            File d = new File(dirField.getText().trim());
+            if (!d.isDirectory()) {
+                JOptionPane.showMessageDialog(dialog, "游戏目录不存在", "提示", JOptionPane.WARNING_MESSAGE);
+                return;
+            }
+            gameDir = d;
+            config.setGameDir(d.getAbsolutePath());
+            config.setJavaPath(javaField.getText().trim());
+            config.setSegmentCount(((Number) segSpinner.getValue()).intValue());
+            config.save();
+            dirLabel.setText(d.getAbsolutePath());
+            saveField.setText(d.getAbsolutePath());
+            dialog.dispose();
+            fetchVersionsAsync();
+        });
+        cancel.addActionListener(e -> dialog.dispose());
+
+        dialog.pack();
+        dialog.setLocationRelativeTo(this);
+        dialog.setVisible(true);
+    }
+
+    private void checkLauncherUpdate() {
+        // 原版更新源 http://updatemc.mcsky.net//launchernew/checkversion 已停用，
+        // 重制版固定当前版本号，仅做本地提示。
+        JOptionPane.showMessageDialog(this,
+                "当前版本：" + MinecraftLauncher.LAUNCHER_VERSION + "\n已是最新版本。",
+                "更新游戏", JOptionPane.INFORMATION_MESSAGE);
+    }
+
+    private void browseGameDir() {
+        JFileChooser chooser = new JFileChooser();
+        chooser.setFileSelectionMode(JFileChooser.DIRECTORIES_ONLY);
+        chooser.setDialogTitle("选择游戏目录");
+        chooser.setCurrentDirectory(gameDir);
+        if (chooser.showOpenDialog(this) == JFileChooser.APPROVE_OPTION
+                && chooser.getSelectedFile() != null) {
+            gameDir = chooser.getSelectedFile();
+            config.setGameDir(gameDir.getAbsolutePath());
+            config.save();
+            dirLabel.setText(gameDir.getAbsolutePath());
+            saveField.setText(gameDir.getAbsolutePath());
+            fetchVersionsAsync();
+        }
+    }
+
     private void browseSaveDir() {
         JFileChooser chooser = new JFileChooser();
         chooser.setFileSelectionMode(JFileChooser.DIRECTORIES_ONLY);
@@ -267,13 +902,60 @@ public final class MainFrame extends JFrame {
         if (!current.isEmpty()) {
             chooser.setCurrentDirectory(new File(current));
         }
-        if (chooser.showOpenDialog(this) == JFileChooser.APPROVE_OPTION) {
-            File selected = chooser.getSelectedFile();
-            if (selected != null) {
-                saveField.setText(selected.getAbsolutePath());
-            }
+        if (chooser.showOpenDialog(this) == JFileChooser.APPROVE_OPTION
+                && chooser.getSelectedFile() != null) {
+            saveField.setText(chooser.getSelectedFile().getAbsolutePath());
         }
     }
+
+    // ---- EDT 辅助 ----
+
+    private void onEdt(Runnable r) {
+        if (SwingUtilities.isEventDispatchThread()) {
+            r.run();
+        } else {
+            SwingUtilities.invokeLater(r);
+        }
+    }
+
+    private void appendLog(final String line) {
+        onEdt(new Runnable() {
+            @Override
+            public void run() {
+                logArea.append(line == null ? "" : line + "\n");
+                if (logArea.getText().length() > 100000) {
+                    String text = logArea.getText();
+                    logArea.setText(text.substring(text.length() - 50000));
+                }
+                logArea.setCaretPosition(logArea.getDocument().getLength());
+            }
+        });
+    }
+
+    private void setStatus(final String status) {
+        onEdt(new Runnable() {
+            @Override
+            public void run() {
+                progressPanel.setStatus(status);
+            }
+        });
+    }
+
+    private void updateProgress(final long downloaded, final long total) {
+        long now = System.currentTimeMillis();
+        if (now - lastProgressUi < 60 && total > 0 && downloaded < total) {
+            return;
+        }
+        lastProgressUi = now;
+        onEdt(new Runnable() {
+            @Override
+            public void run() {
+                progressPanel.setProgress(downloaded, total);
+            }
+        });
+    }
+
+    // ---- 工具 ----
 
     private static String extractFileName(String url) {
         String u = url;
@@ -289,7 +971,6 @@ public final class MainFrame extends JFrame {
         return name;
     }
 
-    /** 同名文件自动追加序号，避免覆盖。 */
     private static File uniqueFile(File f) {
         if (!f.exists()) {
             return f;
@@ -317,6 +998,7 @@ public final class MainFrame extends JFrame {
 
     /** 下载队列表格模型。所有更新都在 EDT 上发生。 */
     private static final class DownloadTableModel extends AbstractTableModel {
+        private static final String[] COLUMNS = {"文件", "大小", "状态"};
         private final List<DownloadTask> tasks = new ArrayList<DownloadTask>();
 
         int addTask(DownloadTask task) {

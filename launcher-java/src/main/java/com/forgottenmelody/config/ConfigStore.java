@@ -1,23 +1,34 @@
 package com.forgottenmelody.config;
 
+import java.io.BufferedReader;
+import java.io.BufferedWriter;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
-import java.io.InputStream;
-import java.io.OutputStream;
-import java.util.Properties;
+import java.io.InputStreamReader;
+import java.io.OutputStreamWriter;
+import java.nio.charset.StandardCharsets;
+import java.util.LinkedHashMap;
+import java.util.Map;
 
 /**
- * 简单配置读写：以 Properties 文件形式保存在用户目录下，不引入第三方依赖。
+ * 配置读写：还原原版 {@code \mclauncher.cfg} 的 Windows INI 格式
+ * （原版通过 GetPrivateProfileStringA/WritePrivateProfileStringA 读写）。
+ *
+ * <p>重制版保存在 {@code ~/.forgotten-melody/mclauncher.cfg}，段落与键名保持
+ * INI 语义，可直接被文本编辑器查看/修改。不存储密码。
  */
 public final class ConfigStore {
 
     private static final String DIR_NAME = ".forgotten-melody";
-    private static final String FILE_NAME = "config.properties";
+    private static final String FILE_NAME = "mclauncher.cfg";
+
+    private static final String SEC_LOGIN = "login";
+    private static final String SEC_LAUNCHER = "launcher";
 
     private final File file;
-    private final Properties props = new Properties();
+    private final Map<String, Map<String, String>> sections = new LinkedHashMap<String, Map<String, String>>();
 
     public ConfigStore() {
         File dir = new File(System.getProperty("user.home"), DIR_NAME);
@@ -26,11 +37,42 @@ public final class ConfigStore {
     }
 
     private void load() {
-        if (file.isFile()) {
-            try (InputStream in = new FileInputStream(file)) {
-                props.load(in);
-            } catch (IOException ignored) {
-                // 配置损坏时回退到默认值。
+        if (!file.isFile()) {
+            return;
+        }
+        BufferedReader reader = null;
+        try {
+            reader = new BufferedReader(new InputStreamReader(new FileInputStream(file), StandardCharsets.UTF_8));
+            String section = "";
+            String line;
+            while ((line = reader.readLine()) != null) {
+                String trimmed = line.trim();
+                if (trimmed.isEmpty() || trimmed.startsWith(";") || trimmed.startsWith("#")) {
+                    continue;
+                }
+                if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
+                    section = trimmed.substring(1, trimmed.length() - 1).trim();
+                    if (!sections.containsKey(section)) {
+                        sections.put(section, new LinkedHashMap<String, String>());
+                    }
+                    continue;
+                }
+                int eq = trimmed.indexOf('=');
+                if (eq > 0 && !section.isEmpty()) {
+                    String key = trimmed.substring(0, eq).trim();
+                    String value = trimmed.substring(eq + 1).trim();
+                    sections.get(section).put(key, value);
+                }
+            }
+        } catch (IOException ignored) {
+            // 配置损坏时回退默认值。
+        } finally {
+            if (reader != null) {
+                try {
+                    reader.close();
+                } catch (IOException ignored) {
+                    // 忽略关闭异常。
+                }
             }
         }
     }
@@ -40,31 +82,117 @@ public final class ConfigStore {
         if (dir != null && !dir.isDirectory() && !dir.mkdirs()) {
             return;
         }
-        try (OutputStream out = new FileOutputStream(file)) {
-            props.store(out, "forgotten-melody launcher config");
+        BufferedWriter writer = null;
+        try {
+            writer = new BufferedWriter(new OutputStreamWriter(new FileOutputStream(file), StandardCharsets.UTF_8));
+            for (Map.Entry<String, Map<String, String>> section : sections.entrySet()) {
+                writer.write("[" + section.getKey() + "]");
+                writer.newLine();
+                for (Map.Entry<String, String> kv : section.getValue().entrySet()) {
+                    writer.write(kv.getKey() + "=" + kv.getValue());
+                    writer.newLine();
+                }
+                writer.newLine();
+            }
+            writer.flush();
         } catch (IOException ignored) {
-            // 写配置失败不影响启动器主流程。
+            // 写配置失败不影响主流程。
+        } finally {
+            if (writer != null) {
+                try {
+                    writer.close();
+                } catch (IOException ignored) {
+                    // 忽略关闭异常。
+                }
+            }
         }
     }
 
-    public String getLastUrl() {
-        return props.getProperty("last.url", "");
+    private String get(String section, String key, String def) {
+        Map<String, String> m = sections.get(section);
+        if (m == null) {
+            return def;
+        }
+        String v = m.get(key);
+        return v == null ? def : v;
     }
 
-    public void setLastUrl(String url) {
-        props.setProperty("last.url", url == null ? "" : url);
+    private void put(String section, String key, String value) {
+        Map<String, String> m = sections.get(section);
+        if (m == null) {
+            m = new LinkedHashMap<String, String>();
+            sections.put(section, m);
+        }
+        m.put(key, value == null ? "" : value);
     }
 
-    public String getLastSaveDir() {
-        return props.getProperty("last.saveDir", System.getProperty("user.home"));
+    // ---- 登录 ----
+
+    public String getUsername() {
+        return get(SEC_LOGIN, "username", "");
     }
 
-    public void setLastSaveDir(String dir) {
-        props.setProperty("last.saveDir", dir == null ? "" : dir);
+    public void setUsername(String username) {
+        put(SEC_LOGIN, "username", username == null ? "" : username.trim());
+    }
+
+    public boolean isRememberLogin() {
+        return "true".equalsIgnoreCase(get(SEC_LOGIN, "remember", "false"));
+    }
+
+    public void setRememberLogin(boolean remember) {
+        put(SEC_LOGIN, "remember", remember ? "true" : "false");
+    }
+
+    // ---- 启动器 ----
+
+    public String getGameDir() {
+        return get(SEC_LAUNCHER, "game_dir", "");
+    }
+
+    public void setGameDir(String dir) {
+        put(SEC_LAUNCHER, "game_dir", dir == null ? "" : dir);
+    }
+
+    public String getJavaPath() {
+        return get(SEC_LAUNCHER, "java_path", "");
+    }
+
+    public void setJavaPath(String path) {
+        put(SEC_LAUNCHER, "java_path", path == null ? "" : path);
+    }
+
+    public int getMemoryMb() {
+        String v = get(SEC_LAUNCHER, "memory_mb", "1024");
+        try {
+            return Math.max(256, Math.min(16384, Integer.parseInt(v)));
+        } catch (NumberFormatException e) {
+            return 1024;
+        }
+    }
+
+    public void setMemoryMb(int mb) {
+        put(SEC_LAUNCHER, "memory_mb", String.valueOf(Math.max(256, Math.min(16384, mb))));
+    }
+
+    public String getVersion() {
+        return get(SEC_LAUNCHER, "version", "");
+    }
+
+    public void setVersion(String version) {
+        put(SEC_LAUNCHER, "version", version == null ? "" : version);
+    }
+
+    public String getVersionType() {
+        return get(SEC_LAUNCHER, "version_type", "游戏版本");
+    }
+
+    public void setVersionType(String type) {
+        put(SEC_LAUNCHER, "version_type", type == null ? "游戏版本" : type);
     }
 
     public int getSegmentCount() {
-        String v = props.getProperty("segments", "4");
+        String v = get(SEC_LAUNCHER, "segments", "4");
         try {
             return Math.max(1, Math.min(32, Integer.parseInt(v)));
         } catch (NumberFormatException e) {
@@ -73,6 +201,6 @@ public final class ConfigStore {
     }
 
     public void setSegmentCount(int n) {
-        props.setProperty("segments", String.valueOf(Math.max(1, Math.min(32, n))));
+        put(SEC_LAUNCHER, "segments", String.valueOf(Math.max(1, Math.min(32, n))));
     }
 }

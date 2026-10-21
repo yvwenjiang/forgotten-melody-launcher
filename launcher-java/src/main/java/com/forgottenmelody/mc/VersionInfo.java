@@ -1,0 +1,224 @@
+package com.forgottenmelody.mc;
+
+import com.forgottenmelody.util.Json;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * 单个 Minecraft 版本 JSON（Mojang / Forge）的解析结果。
+ *
+ * <p>覆盖三种形态：
+ * <ul>
+ *   <li>1.6–1.12 的 {@code minecraftArguments} 字符串参数；</li>
+ *   <li>1.13+ 的 {@code arguments}（game/jvm 条件参数）；</li>
+ *   <li>Forge 的 {@code inheritsFrom}（合并父版本）。</li>
+ * </ul>
+ */
+public final class VersionInfo {
+
+    public String id;
+    public String type;
+    public String mainClass;
+    public String minecraftArguments;        // 旧版字符串参数
+    public List<Object> jvmArguments;        // 新版 arguments.jvm
+    public List<Object> gameArguments;       // 新版 arguments.game
+    public String assetIndexId;
+    public String assetIndexUrl;
+    public String assetIndexSha1;
+    public long assetIndexSize;
+    public String clientUrl;
+    public String clientSha1;
+    public long clientSize;
+    public String jarName;                   // 客户端 jar 文件名
+    public String inheritsFrom;
+    public final List<Library> libraries = new ArrayList<Library>();
+
+    /** 依赖库：规则、构件下载与本地库（natives）信息。 */
+    public static final class Library {
+        public String name;
+        public String customBaseUrl;         // Forge 私有仓库根
+        public String artifactUrl;
+        public String artifactPath;
+        public String artifactSha1;
+        public long artifactSize;
+        public final Map<String, String> natives = new LinkedHashMap<String, String>();   // os -> classifier key
+        public final Map<String, Download> classifiers = new LinkedHashMap<String, Download>();
+        public final List<Rule> rules = new ArrayList<Rule>();
+    }
+
+    /** 构件下载描述（path/url/sha1/size）。 */
+    public static final class Download {
+        public String path;
+        public String url;
+        public String sha1;
+        public long size;
+    }
+
+    /** 平台规则：allow/disallow + os 名（可选）。 */
+    public static final class Rule {
+        public boolean allow;
+        public String osName;
+    }
+
+    public static VersionInfo parse(String json) {
+        Object root = Json.parse(json);
+        Map<String, Object> m = Json.obj(root);
+        if (m == null) {
+            throw new IllegalArgumentException("版本 JSON 格式错误");
+        }
+        return new VersionInfo(m);
+    }
+
+    private VersionInfo(Map<String, Object> m) {
+        id = Json.str(m.get("id"), "");
+        type = Json.str(m.get("type"), "release");
+        mainClass = Json.str(m.get("mainClass"));
+        minecraftArguments = Json.str(m.get("minecraftArguments"));
+        inheritsFrom = Json.str(m.get("inheritsFrom"));
+
+        Map<String, Object> arguments = Json.obj(m.get("arguments"));
+        if (arguments != null) {
+            jvmArguments = Json.list(arguments.get("jvm"));
+            gameArguments = Json.list(arguments.get("game"));
+        }
+
+        Map<String, Object> assetIndex = Json.obj(m.get("assetIndex"));
+        if (assetIndex != null) {
+            assetIndexId = Json.str(assetIndex.get("id"), "legacy");
+            assetIndexUrl = Json.str(assetIndex.get("url"));
+            assetIndexSha1 = Json.str(assetIndex.get("sha1"));
+            assetIndexSize = Json.lng(assetIndex.get("size"), 0);
+        }
+
+        Map<String, Object> downloads = Json.obj(m.get("downloads"));
+        Map<String, Object> client = downloads == null ? null : Json.obj(downloads.get("client"));
+        if (client != null) {
+            clientUrl = Json.str(client.get("url"));
+            clientSha1 = Json.str(client.get("sha1"));
+            clientSize = Json.lng(client.get("size"), 0);
+        }
+        // Forge 用 jar 字段命名客户端 jar；否则以版本 ID 命名。
+        jarName = Json.str(m.get("jar"), id + ".jar");
+
+        List<Object> libList = Json.list(m.get("libraries"));
+        if (libList != null) {
+            for (Object o : libList) {
+                Library lib = parseLibrary(o);
+                if (lib != null) {
+                    libraries.add(lib);
+                }
+            }
+        }
+    }
+
+    private static Library parseLibrary(Object o) {
+        Map<String, Object> m = Json.obj(o);
+        if (m == null) {
+            return null;
+        }
+        Library lib = new Library();
+        lib.name = Json.str(m.get("name"), "");
+        lib.customBaseUrl = Json.str(m.get("url"));
+
+        Map<String, Object> downloads = Json.obj(m.get("downloads"));
+        if (downloads != null) {
+            Map<String, Object> artifact = Json.obj(downloads.get("artifact"));
+            if (artifact != null) {
+                lib.artifactUrl = Json.str(artifact.get("url"));
+                lib.artifactPath = Json.str(artifact.get("path"));
+                lib.artifactSha1 = Json.str(artifact.get("sha1"));
+                lib.artifactSize = Json.lng(artifact.get("size"), 0);
+            }
+            Map<String, Object> classifiers = Json.obj(downloads.get("classifiers"));
+            if (classifiers != null) {
+                for (Map.Entry<String, Object> e : classifiers.entrySet()) {
+                    Map<String, Object> d = Json.obj(e.getValue());
+                    if (d != null) {
+                        Download dl = new Download();
+                        dl.path = Json.str(d.get("path"));
+                        dl.url = Json.str(d.get("url"));
+                        dl.sha1 = Json.str(d.get("sha1"));
+                        dl.size = Json.lng(d.get("size"), 0);
+                        lib.classifiers.put(e.getKey(), dl);
+                    }
+                }
+            }
+        }
+
+        Map<String, Object> natives = Json.obj(m.get("natives"));
+        if (natives != null) {
+            for (Map.Entry<String, Object> e : natives.entrySet()) {
+                lib.natives.put(e.getKey(), Json.str(e.getValue()));
+            }
+        }
+
+        List<Object> rules = Json.list(m.get("rules"));
+        if (rules != null) {
+            for (Object r : rules) {
+                Map<String, Object> rule = Json.obj(r);
+                if (rule == null) {
+                    continue;
+                }
+                Rule parsed = new Rule();
+                parsed.allow = "allow".equals(Json.str(rule.get("action"), "allow"));
+                Map<String, Object> os = Json.obj(rule.get("os"));
+                if (os != null) {
+                    parsed.osName = Json.str(os.get("name"));
+                }
+                lib.rules.add(parsed);
+            }
+        }
+        return lib;
+    }
+
+    /**
+     * 合并父版本（Forge inheritsFrom）：子库在前、父库在后（去重），
+     * 子版本缺失的 mainClass/参数/资源索引/客户端构件从父版本继承。
+     */
+    public void merge(VersionInfo parent) {
+        if (parent == null) {
+            return;
+        }
+        if (mainClass == null) {
+            mainClass = parent.mainClass;
+        }
+        if (minecraftArguments == null && jvmArguments == null && gameArguments == null) {
+            minecraftArguments = parent.minecraftArguments;
+            jvmArguments = parent.jvmArguments;
+            gameArguments = parent.gameArguments;
+        }
+        if (assetIndexId == null) {
+            assetIndexId = parent.assetIndexId;
+            assetIndexUrl = parent.assetIndexUrl;
+            assetIndexSha1 = parent.assetIndexSha1;
+            assetIndexSize = parent.assetIndexSize;
+        }
+        if (clientUrl == null) {
+            clientUrl = parent.clientUrl;
+            clientSha1 = parent.clientSha1;
+            clientSize = parent.clientSize;
+            jarName = id + ".jar";
+        }
+        // 库：子在前（launchwrapper 必须最先），父在后，按 name + 角色去重。
+        // 注意：同名库可能一为普通构件、一为 natives（如 lwjgl），二者都必须保留。
+        List<Library> merged = new ArrayList<Library>(libraries);
+        for (Library pl : parent.libraries) {
+            boolean dup = false;
+            for (Library existing : merged) {
+                if (existing.name.equals(pl.name)
+                        && (existing.natives.isEmpty() == pl.natives.isEmpty())) {
+                    dup = true;
+                    break;
+                }
+            }
+            if (!dup) {
+                merged.add(pl);
+            }
+        }
+        libraries.clear();
+        libraries.addAll(merged);
+    }
+}

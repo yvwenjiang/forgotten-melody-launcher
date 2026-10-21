@@ -10,6 +10,10 @@
 /dist/*.so
 /dist/*.dylib
 
+# 原始逆向参考二进制（保留在磁盘，不入库；资源已提取至 assets/original/）
+mclauncher.exe
+*.exe
+
 # Java
 *.class
 

@@ -11,11 +11,14 @@ forgotten-melody/
 ├── launcher-java/             # Java 8 Swing UI
 │   ├── pom.xml                # shade + ProGuard + femtojar 流水线
 │   ├── proguard.pro           # ProGuard 保留规则（JNI 回调、入口、native 方法）
+│   ├── src/main/resources/    # mclauncher.png / bgskin.jpg / banner.jpg（原版资源）
 │   └── src/main/java/com/forgottenmelody/
 │       ├── Main.java          # 入口：Windows Classic L&F + EDT
-│       ├── config/ConfigStore.java      # 配置读写（~/.forgotten-melody/）
-│       ├── download/NativeBridge.java   # JNI 唯一入口 + 回调派发到 EDT
-│       ├── download/DownloadTask.java   # 下载生命周期状态机
+│       ├── auth/              # AuthResult / AuthService（Mojang Yggdrasil 登录）
+│       ├── config/ConfigStore.java      # 原版 INI 配置 mclauncher.cfg
+│       ├── download/          # NativeBridge（JNI）/ DownloadTask / FileDownloader / HttpUtil
+│       ├── mc/                # VersionManifest / VersionInfo / MinecraftLauncher
+│       ├── util/Json.java     # 零依赖 JSON 解析器
 │       └── ui/                # MainFrame / ProgressPanel
 ├── native-rust/               # Rust JNI 下载核心（cdylib → mc_download.dll）
 │   ├── Cargo.toml             # nyquest 0.4 + jni 0.21；release 体积优化
@@ -27,8 +30,26 @@ forgotten-melody/
 │   ├── launch4j.xml           # dontWrapJar=true, chdir=. , minVersion 1.8.0
 │   ├── build.sh               # Linux/macOS 联调构建
 │   └── build.ps1              # Windows 正式构建（MSVC）
+├── assets/original/           # 从原版 EXE 提取的图标/皮肤/横幅
+├── docs/逆向分析报告.md        # 原版启动器逆向分析与还原策略
 └── dist/                      # 最终分发物：exe + jar + dll 同目录
 ```
+
+## 忠实还原说明
+
+在实现白皮书技术栈之外，本仓库同时完成了对原始「忘却的旋律启动器」
+（`mclauncher.exe`，易语言/EPL 编写，UPX 3.91 压缩）的逆向与行为级还原：
+
+- 逆向产物详见 `docs/逆向分析报告.md`（语言判定、资源清单、UI 文案偏移、功能流程）。
+- 提取的原版资源位于 `assets/original/`（图标、皮肤 `bgskin.jpg`、横幅 `banner.jpg`），
+  并已转换为 Java 资源内嵌于 `launcher.jar`。
+- 还原要点：原版 INI 配置 `mclauncher.cfg`、固定 client token
+  `88888888-8888-8888-8888-888888888888`、正版登录（Mojang authserver）、
+  版本列表/资源/运行库下载、Forge 整合包、分段下载与自更新检查。
+- 原版 `mcsky.net` / `googlecode` / `s3.amazonaws.com` 等端点已失效，
+  改用 Mojang 现行官方端点（`piston-meta.mojang.com`、`launcher.mojang.com`、
+  `libraries.minecraft.net`、`launchermeta.mojang.com`）。
+- `NativeBridge` 在 DLL 缺失时自动回退到 `HttpURLConnection` 下载，JAR 可独立运行。
 
 ## 构建
 
@@ -91,6 +112,12 @@ Rust release profile 已启用 `opt-level="z"`、`lto=true`、`codegen-units=1`�
 - [x] 本地 HTTP 服务器 5 MB 分段下载，字节级一致
 - [x] 取消下载：状态流转 CANCELLED、临时文件清理、可重新下载
 - [x] Rust `cargo test` 2 项通过、`cargo build --release` 无警告
+- [x] 忠实还原单元测试 19 项通过（JSON / 旧版 1.8.9 / 新版 1.20.1 / Forge 合并 / 会话序列化）
+- [x] `FileDownloader` 原生分段下载 + HTTP 回退（5 MB 字节级一致）
+- [x] Mojang 版本清单拉取（103 个 release，1.8.9/1.20.1 可定位）
+- [x] 旧式/新版 natives 库分类与解压（lwjgl 2.9.4-nightly / lwjgl-glfw 3.3.1）
+- [x] 库规则与参数规则「最后匹配生效」（与官方启动器一致）
+- [x] 旧版/新版启动命令构建与令牌替换
 
 待 Windows 真机完成：
 
