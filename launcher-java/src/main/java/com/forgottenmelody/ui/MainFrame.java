@@ -10,6 +10,7 @@ import com.forgottenmelody.download.HttpUtil;
 import com.forgottenmelody.mc.DownloadSource;
 import com.forgottenmelody.mc.DownloadSources;
 import com.forgottenmelody.mc.MinecraftLauncher;
+import com.forgottenmelody.mc.ModLoaders;
 import com.forgottenmelody.mc.VersionManifest;
 
 import javax.imageio.ImageIO;
@@ -58,6 +59,7 @@ import java.io.InputStream;
 import java.net.URI;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ThreadFactory;
@@ -91,12 +93,16 @@ public final class MainFrame extends JFrame {
     private final JComboBox<String> versionTypeCombo =
             new JComboBox<String>(new String[]{"游戏版本", "Forge", "Forge+OptiFine"});
     private final JComboBox<String> versionCombo = new JComboBox<String>();
+    /** 未经「游戏类型」过滤的全部版本（本地 + 在线）。 */
+    private final List<String> allVersions = new ArrayList<String>();
     private final JComboBox<DownloadSource> mainSourceCombo =
             new JComboBox<DownloadSource>(DownloadSources.all());
     /** 配置回填时抑制 combo 的 action，避免启动阶段重复拉取版本清单。 */
     private boolean syncingSource;
     private final JSpinner memorySpinner = new JSpinner(new SpinnerNumberModel(1024, 256, 16384, 256));
     private final JButton launchButton = new JButton("启动游戏");
+    private final JButton downloadVersionButton = new JButton("下载所选版本");
+    private final JButton modLoaderButton = new JButton("安装模组加载器...");
     private final JLabel dirLabel = new JLabel(" ");
 
     // ---- 下载中心卡片组件 ----
@@ -353,6 +359,7 @@ public final class MainFrame extends JFrame {
         c.gridx = 1;
         c.weightx = 1;
         box.add(versionTypeCombo, c);
+        versionTypeCombo.addActionListener(e -> applyVersionFilter());
 
         c.gridx = 0;
         c.gridy = 1;
@@ -403,6 +410,18 @@ public final class MainFrame extends JFrame {
 
         c.gridx = 0;
         c.gridy = 6;
+        c.gridwidth = 2;
+        c.weightx = 1;
+        JPanel tools = new JPanel(new FlowLayout(FlowLayout.CENTER, 6, 0));
+        tools.setOpaque(false);
+        tools.add(downloadVersionButton);
+        tools.add(modLoaderButton);
+        box.add(tools, c);
+        downloadVersionButton.addActionListener(e -> doDownloadVersion());
+        modLoaderButton.addActionListener(e -> doInstallModLoader());
+
+        c.gridx = 0;
+        c.gridy = 7;
         c.gridwidth = 2;
         c.weightx = 1;
         c.anchor = GridBagConstraints.EAST;
@@ -609,6 +628,58 @@ public final class MainFrame extends JFrame {
 
     // ---- 版本清单 ----
 
+    /** 按「游戏类型」过滤版本下拉框（游戏版本 / Forge / Forge+OptiFine）。 */
+    private void applyVersionFilter() {
+        applyVersionFilter(null);
+    }
+
+    private void applyVersionFilter(String prefer) {
+        Object current = prefer != null ? prefer : versionCombo.getSelectedItem();
+        String type = String.valueOf(versionTypeCombo.getSelectedItem());
+        List<String> filtered = new ArrayList<String>();
+        for (String id : allVersions) {
+            if (matchesVersionType(id, type)) {
+                filtered.add(id);
+            }
+        }
+        // 过滤后为空时不做限制，避免“选了 Forge 就一个版本都看不到”，
+        // 并在状态栏提示可以用「安装模组加载器...」。
+        boolean noMatch = filtered.isEmpty() && !allVersions.isEmpty();
+        if (noMatch) {
+            filtered.addAll(allVersions);
+        }
+        versionCombo.removeAllItems();
+        for (String id : filtered) {
+            versionCombo.addItem(id);
+        }
+        if (current != null) {
+            versionCombo.setSelectedItem(current);
+        }
+        if (prefer != null && versionCombo.getSelectedItem() == null && versionCombo.getItemCount() > 0) {
+            versionCombo.setSelectedIndex(0);
+        }
+        if (noMatch) {
+            setStatus("还没有安装「" + type + "」版本，可点击「安装模组加载器...」进行安装");
+        }
+    }
+
+    /** 版本 ID 是否属于所选游戏类型。 */
+    private static boolean matchesVersionType(String id, String type) {
+        if (id == null || type == null) {
+            return true;
+        }
+        String lower = id.toLowerCase(Locale.ROOT);
+        boolean modded = lower.contains("forge") || lower.contains("fabric")
+                || lower.contains("quilt") || lower.contains("optifine");
+        if (type.startsWith("Forge+OptiFine")) {
+            return lower.contains("forge") && lower.contains("optifine");
+        }
+        if (type.startsWith("Forge")) {
+            return lower.contains("forge");
+        }
+        return !modded;
+    }
+
     private void fetchVersionsAsync() {
         versionCombo.removeAllItems();
         versionCombo.addItem("加载中...");
@@ -653,14 +724,10 @@ public final class MainFrame extends JFrame {
                 SwingUtilities.invokeLater(new Runnable() {
                     @Override
                     public void run() {
-                        versionCombo.removeAllItems();
-                        for (String id : list) {
-                            versionCombo.addItem(id);
-                        }
+                        allVersions.clear();
+                        allVersions.addAll(list);
                         String saved = config.getVersion();
-                        if (saved != null && !saved.isEmpty()) {
-                            versionCombo.setSelectedItem(saved);
-                        }
+                        applyVersionFilter(saved);
                         if (ok) {
                             setStatus("版本清单已加载：" + remoteCount + " 个在线版本，"
                                     + localCount + " 个本地版本（源：" + usedSource.name + "）");
@@ -1033,6 +1100,293 @@ public final class MainFrame extends JFrame {
                 }
             }
         });
+    }
+
+    // ---- 下载版本 / 安装模组加载器 ----
+
+    /** 把界面上的选择组装成启动配置（下载与启动共用）。 */
+    private MinecraftLauncher.Config buildConfig(String versionId) {
+        MinecraftLauncher.Config cfg = new MinecraftLauncher.Config();
+        cfg.gameDir = gameDir;
+        cfg.javaPath = config.getJavaPath();
+        cfg.versionId = versionId;
+        cfg.versionType = String.valueOf(versionTypeCombo.getSelectedItem());
+        cfg.memoryMB = ((Number) memorySpinner.getValue()).intValue();
+        cfg.segments = config.getSegmentCount();
+        cfg.auth = current == null ? null : current.toAuthResult();
+        cfg.source = DownloadSources.byId(config.getDownloadSource());
+        return cfg;
+    }
+
+    /** 「下载所选版本」：只下载客户端/运行库/资源，不启动游戏。 */
+    private void doDownloadVersion() {
+        final String version = selectedVersion();
+        if (version == null) {
+            return;
+        }
+        final MinecraftLauncher.Config cfg = buildConfig(version);
+        config.setVersion(version);
+        config.save();
+
+        downloadVersionButton.setEnabled(false);
+        launchButton.setEnabled(false);
+        logArea.setText("");
+        setStatus("开始下载 " + version + " ...");
+        workers.submit(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    MinecraftLauncher.prepare(cfg, launcherListener(), new HttpUtil.CancelCheck() {
+                        @Override
+                        public boolean isCancelled() {
+                            return false;
+                        }
+                    });
+                    SwingUtilities.invokeLater(new Runnable() {
+                        @Override
+                        public void run() {
+                            setStatus("版本 " + version + " 下载完成，可以点击「启动游戏」");
+                            appendLog("版本 " + version + " 下载完成。");
+                        }
+                    });
+                } catch (final Exception ex) {
+                    SwingUtilities.invokeLater(new Runnable() {
+                        @Override
+                        public void run() {
+                            appendLog("下载失败：" + ex.getMessage());
+                            showError("下载失败", ex.getMessage());
+                        }
+                    });
+                } finally {
+                    SwingUtilities.invokeLater(new Runnable() {
+                        @Override
+                        public void run() {
+                            downloadVersionButton.setEnabled(true);
+                            launchButton.setEnabled(true);
+                        }
+                    });
+                }
+            }
+        });
+    }
+
+    /** 「安装模组加载器」：Fabric / Quilt / Forge / NeoForge。 */
+    private void doInstallModLoader() {
+        final JComboBox<ModLoaders.Type> typeCombo = new JComboBox<ModLoaders.Type>(ModLoaders.Type.values());
+        typeCombo.setSelectedItem(ModLoaders.Type.FABRIC);
+
+        final JComboBox<String> mcCombo = new JComboBox<String>();
+        mcCombo.setEditable(true);
+        for (int i = 0; i < versionCombo.getItemCount(); i++) {
+            String v = versionCombo.getItemAt(i);
+            if (v != null && !v.isEmpty() && !"加载中...".equals(v)) {
+                mcCombo.addItem(v);
+            }
+        }
+        String sel = selectedVersion();
+        if (sel != null) {
+            mcCombo.setSelectedItem(sel);
+        }
+
+        final JComboBox<String> loaderCombo = new JComboBox<String>();
+        loaderCombo.setEditable(true);
+        loaderCombo.addItem("（自动选择最新）");
+        loaderCombo.setSelectedIndex(0);
+
+        JPanel panel = new JPanel(new GridBagLayout());
+        GridBagConstraints c = new GridBagConstraints();
+        c.insets = new Insets(5, 6, 5, 6);
+        c.fill = GridBagConstraints.HORIZONTAL;
+        c.anchor = GridBagConstraints.WEST;
+
+        c.gridx = 0;
+        c.gridy = 0;
+        c.weightx = 0;
+        panel.add(new JLabel("加载器:"), c);
+        c.gridx = 1;
+        c.weightx = 1;
+        panel.add(typeCombo, c);
+
+        c.gridx = 0;
+        c.gridy = 1;
+        c.weightx = 0;
+        panel.add(new JLabel("游戏版本:"), c);
+        c.gridx = 1;
+        c.weightx = 1;
+        panel.add(mcCombo, c);
+
+        c.gridx = 0;
+        c.gridy = 2;
+        c.weightx = 0;
+        panel.add(new JLabel("加载器版本:"), c);
+        c.gridx = 1;
+        c.weightx = 1;
+        panel.add(loaderCombo, c);
+
+        c.gridx = 1;
+        c.gridy = 3;
+        JButton query = new JButton("查询可用版本");
+        panel.add(query, c);
+
+        c.gridx = 1;
+        c.gridy = 4;
+        JLabel hint = new JLabel("<html>Fabric/Quilt 直接写入官方 profile；<br>Forge/NeoForge 会下载并运行官方安装器。</html>");
+        hint.setForeground(new Color(0x555555));
+        panel.add(hint, c);
+
+        query.addActionListener(e -> {
+            final ModLoaders.Type type = (ModLoaders.Type) typeCombo.getSelectedItem();
+            final String mc = String.valueOf(mcCombo.getSelectedItem()).trim();
+            if (mc.isEmpty()) {
+                JOptionPane.showMessageDialog(this, "请先填写游戏版本", "提示", JOptionPane.WARNING_MESSAGE);
+                return;
+            }
+            query.setEnabled(false);
+            query.setText("查询中...");
+            workers.submit(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        final List<String> versions = ModLoaders.loaderVersions(type, mc,
+                                DownloadSources.byId(config.getDownloadSource()));
+                        SwingUtilities.invokeLater(new Runnable() {
+                            @Override
+                            public void run() {
+                                loaderCombo.removeAllItems();
+                                loaderCombo.addItem("（自动选择最新）");
+                                for (String v : versions) {
+                                    loaderCombo.addItem(v);
+                                }
+                                query.setText("查询可用版本");
+                                query.setEnabled(true);
+                                if (versions.isEmpty()) {
+                                    JOptionPane.showMessageDialog(MainFrame.this,
+                                            type.displayName + " 没有找到适配 " + mc + " 的版本。",
+                                            "提示", JOptionPane.INFORMATION_MESSAGE);
+                                }
+                            }
+                        });
+                    } catch (final Exception ex) {
+                        SwingUtilities.invokeLater(new Runnable() {
+                            @Override
+                            public void run() {
+                                query.setText("查询可用版本");
+                                query.setEnabled(true);
+                                showError("查询失败", ex.getMessage());
+                            }
+                        });
+                    }
+                }
+            });
+        });
+
+        int r = JOptionPane.showConfirmDialog(this, panel, "安装模组加载器",
+                JOptionPane.OK_CANCEL_OPTION, JOptionPane.PLAIN_MESSAGE);
+        if (r != JOptionPane.OK_OPTION) {
+            return;
+        }
+
+        final ModLoaders.Type type = (ModLoaders.Type) typeCombo.getSelectedItem();
+        final String mc = String.valueOf(mcCombo.getSelectedItem()).trim();
+        if (mc.isEmpty()) {
+            JOptionPane.showMessageDialog(this, "请填写游戏版本", "提示", JOptionPane.WARNING_MESSAGE);
+            return;
+        }
+        String loader = String.valueOf(loaderCombo.getSelectedItem()).trim();
+        if (loader.startsWith("（")) {
+            loader = "";
+        }
+        final String loaderVersion = loader;
+        final String mcVersion = mc;
+
+        modLoaderButton.setEnabled(false);
+        logArea.setText("");
+        setStatus("正在安装 " + type.displayName + " ...");
+        workers.submit(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    final ModLoaders.Result result = ModLoaders.install(type, mcVersion, loaderVersion,
+                            gameDir, config.getJavaPath(), config.getSegmentCount(),
+                            new ModLoaders.Listener() {
+                                @Override
+                                public void onLog(String line) {
+                                    appendLog(line);
+                                }
+
+                                @Override
+                                public void onStatus(String status) {
+                                    setStatus(status);
+                                }
+
+                                @Override
+                                public void onProgress(long downloaded, long total) {
+                                    updateProgress(downloaded, total);
+                                }
+                            }, new HttpUtil.CancelCheck() {
+                                @Override
+                                public boolean isCancelled() {
+                                    return false;
+                                }
+                            }, DownloadSources.byId(config.getDownloadSource()));
+                    SwingUtilities.invokeLater(new Runnable() {
+                        @Override
+                        public void run() {
+                            setStatus("已安装 " + type.displayName + " " + result.loaderVersion
+                                    + "，版本：" + result.versionId);
+                            appendLog("安装完成：" + result.versionId);
+                            fetchVersionsAsync();
+                            versionCombo.setSelectedItem(result.versionId);
+                        }
+                    });
+                } catch (final Exception ex) {
+                    SwingUtilities.invokeLater(new Runnable() {
+                        @Override
+                        public void run() {
+                            appendLog("安装失败：" + ex.getMessage());
+                            showError("安装失败", ex.getMessage());
+                        }
+                    });
+                } finally {
+                    SwingUtilities.invokeLater(new Runnable() {
+                        @Override
+                        public void run() {
+                            modLoaderButton.setEnabled(true);
+                        }
+                    });
+                }
+            }
+        });
+    }
+
+    /** 取版本下拉框的当前值；无效时提示并返回 null。 */
+    private String selectedVersion() {
+        String version = versionCombo.getSelectedItem() == null
+                ? null : String.valueOf(versionCombo.getSelectedItem()).trim();
+        if (version == null || version.isEmpty() || "加载中...".equals(version)) {
+            JOptionPane.showMessageDialog(this, "请选择游戏版本", "提示", JOptionPane.WARNING_MESSAGE);
+            return null;
+        }
+        return version;
+    }
+
+    private MinecraftLauncher.Listener launcherListener() {
+        return new MinecraftLauncher.Listener() {
+            @Override
+            public void onLog(String line) {
+                appendLog(line);
+            }
+
+            @Override
+            public void onStatus(String status) {
+                setStatus(status);
+            }
+
+            @Override
+            public void onProgress(long downloaded, long total) {
+                updateProgress(downloaded, total);
+            }
+        };
     }
 
     // ---- 下载中心 ----

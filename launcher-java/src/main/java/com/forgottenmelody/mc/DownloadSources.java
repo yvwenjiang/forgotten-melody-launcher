@@ -32,7 +32,9 @@ public final class DownloadSources {
             "https://bmclapi2.bangbang93.com/assets",
             "https://bmclapi2.bangbang93.com",
             "https://bmclapi2.bangbang93.com/maven",
-            "https://bmclapi2.bangbang93.com/version/{id}/json");
+            "https://bmclapi2.bangbang93.com/version/{id}/json",
+            "https://bmclapi2.bangbang93.com/fabric-meta",
+            "https://bmclapi2.bangbang93.com/maven");
 
     private static final DownloadSource[] ALL = {OFFICIAL, BMCLAPI};
 

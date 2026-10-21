@@ -102,7 +102,33 @@ public final class MinecraftLauncher {
         return result;
     }
 
+    /** 下载/安装结果：已就绪的版本信息与可直接执行的启动命令。 */
+    public static final class Prepared {
+        public final VersionInfo version;
+        public final List<String> command;
+        public final File nativesDir;
+        public final File assetsRoot;
+
+        Prepared(VersionInfo version, List<String> command, File nativesDir, File assetsRoot) {
+            this.version = version;
+            this.command = command;
+            this.nativesDir = nativesDir;
+            this.assetsRoot = assetsRoot;
+        }
+    }
+
     public static void launch(Config cfg, Listener listener, HttpUtil.CancelCheck cancel) throws Exception {
+        Prepared p = prepare(cfg, listener, cancel);
+        launchProcess(cfg, p.command, listener);
+    }
+
+    /**
+     * 只下载/安装所选版本（客户端、运行库、原生库、资源），不启动游戏。
+     *
+     * <p>「下载游戏版本」功能即调用此方法；与 {@link #launch} 共用同一条下载链路，
+     * 下载完成后可直接启动。
+     */
+    public static Prepared prepare(Config cfg, Listener listener, HttpUtil.CancelCheck cancel) throws Exception {
         File gameDir = cfg.gameDir;
         mkdir(gameDir);
         mkdir(new File(gameDir, "versions"));
@@ -124,9 +150,10 @@ public final class MinecraftLauncher {
         // 4. 资源文件
         File assetsRoot = downloadAssets(gameDir, vi, listener, cancel, cfg.source, cfg.segments);
 
-        // 5. 构建命令并启动
+        // 5. 构建命令
         List<String> cmd = buildCommand(cfg, vi, classpath, nativesDir, assetsRoot);
-        launchProcess(cfg, cmd, listener);
+        listener.onLog("版本已就绪：" + vi.id);
+        return new Prepared(vi, cmd, nativesDir, assetsRoot);
     }
 
     // ---- 版本解析 ----
@@ -197,13 +224,7 @@ public final class MinecraftLauncher {
             }
             throw new Exception("该版本没有可用的客户端下载地址，请手动放置 " + vi.jarName);
         }
-        l.onStatus("下载客户端 " + vi.jarName);
-        FileDownloader.download(source.rewrite(vi.clientUrl), jar, segments, new HttpUtil.ProgressCallback() {
-            @Override
-            public void onProgress(long downloaded, long total) {
-                l.onProgress(downloaded, total);
-            }
-        }, cancel);
+        downloadIfNeeded(source.rewrite(vi.clientUrl), vi.clientUrl, jar, vi.clientSize, segments, l, cancel);
     }
 
     // ---- 运行库 / 原生库 ----
@@ -231,26 +252,55 @@ public final class MinecraftLauncher {
                 }
                 VersionInfo.Download d = lib.classifiers.get(classifierKey);
                 String path = (d != null && d.path != null) ? d.path : mavenPath(lib, classifierKey);
+                String official = (d != null && d.url != null) ? d.url : mavenUrl(lib, classifierKey, DownloadSources.OFFICIAL);
                 String url = (d != null && d.url != null) ? source.rewrite(d.url) : mavenUrl(lib, classifierKey, source);
                 long size = d != null ? d.size : 0;
                 File jar = new File(libDir, path);
-                downloadIfNeeded(url, jar, size, segments, l, cancel);
+                downloadIfNeeded(url, official, jar, size, segments, l, cancel);
                 extractNatives(jar, nativesDir, l);
             } else if (modernNatives) {
                 String path = lib.artifactPath != null ? lib.artifactPath : mavenPath(lib, nameClassifier);
+                String official = lib.artifactUrl != null ? lib.artifactUrl : mavenUrl(lib, nameClassifier, DownloadSources.OFFICIAL);
                 String url = lib.artifactUrl != null ? source.rewrite(lib.artifactUrl) : mavenUrl(lib, nameClassifier, source);
                 File jar = new File(libDir, path);
-                downloadIfNeeded(url, jar, lib.artifactSize, segments, l, cancel);
+                downloadIfNeeded(url, official, jar, lib.artifactSize, segments, l, cancel);
                 extractNatives(jar, nativesDir, l);
             } else {
                 String path = lib.artifactPath != null ? lib.artifactPath : mavenPath(lib, null);
+                String official = lib.artifactUrl != null ? lib.artifactUrl : mavenUrl(lib, null, DownloadSources.OFFICIAL);
                 String url = lib.artifactUrl != null ? source.rewrite(lib.artifactUrl) : mavenUrl(lib, null, source);
                 File jar = new File(libDir, path);
-                downloadIfNeeded(url, jar, lib.artifactSize, segments, l, cancel);
+                downloadIfNeeded(url, official, jar, lib.artifactSize, segments, l, cancel);
                 classpath.add(jar);
             }
         }
         return classpath;
+    }
+
+    /** 资源对象下载：镜像失败时退回官方资源站并重试一次。 */
+    private static void downloadAssetObject(String rel, File dest, long size, DownloadSource source,
+                                            HttpUtil.CancelCheck cancel) throws IOException {
+        String officialUrl = RESOURCES_BASE + rel;
+        String[] candidates = {source.rewrite(officialUrl), officialUrl};
+        IOException last = null;
+        for (String url : candidates) {
+            try {
+                if (dest.isFile()) {
+                    dest.delete();
+                }
+                HttpUtil.downloadToFile(url, dest, null, cancel);
+                if (size > 0 && dest.length() != size) {
+                    throw new IOException("资源大小不符：" + rel);
+                }
+                return;
+            } catch (IOException e) {
+                if (cancel != null && cancel.isCancelled()) {
+                    throw e;
+                }
+                last = e;
+            }
+        }
+        throw last;
     }
 
     private static String classifierFromName(String name) {
@@ -261,19 +311,54 @@ public final class MinecraftLauncher {
         return parts.length >= 4 ? parts[3] : null;
     }
 
-    private static void downloadIfNeeded(String url, File dest, long size, int segments, Listener l,
-                                         HttpUtil.CancelCheck cancel) throws Exception {
+    /**
+     * 下载单个文件：镜像/官方双地址 + 失败重试。
+     *
+     * @param url         首选地址（当前下载源）
+     * @param fallbackUrl 备用地址（官方源）；为 null 或与首选相同时只重试同一地址
+     * @param size        期望大小（>0 时校验，避免镜像返回截断文件）
+     */
+    private static void downloadIfNeeded(String url, String fallbackUrl, File dest, long size, int segments,
+                                         Listener l, HttpUtil.CancelCheck cancel) throws Exception {
         if (dest.isFile() && (size <= 0 || dest.length() == size)) {
             return;
         }
+        if (dest.isFile()) {
+            dest.delete();
+        }
         l.onStatus("下载 " + dest.getName());
-        FileDownloader.download(url, dest, segments, new HttpUtil.ProgressCallback() {
+        final Listener fl = l;
+        HttpUtil.ProgressCallback pc = new HttpUtil.ProgressCallback() {
             @Override
             public void onProgress(long downloaded, long total) {
-                l.onProgress(downloaded, total);
+                fl.onProgress(downloaded, total);
             }
-        }, cancel);
+        };
+        boolean hasFallback = fallbackUrl != null && !fallbackUrl.isEmpty() && !fallbackUrl.equals(url);
+        String[] candidates = hasFallback ? new String[]{url, fallbackUrl} : new String[]{url, url};
+        IOException last = null;
+        for (int i = 0; i < candidates.length; i++) {
+            try {
+                FileDownloader.download(candidates[i], dest, segments, pc, cancel);
+                if (size > 0 && dest.length() != size) {
+                    throw new IOException("文件大小不符（" + dest.length() + " ≠ " + size + "）");
+                }
+                return;
+            } catch (IOException e) {
+                if (cancel != null && cancel.isCancelled()) {
+                    throw e;
+                }
+                last = e;
+                dest.delete();
+                if (i + 1 < candidates.length) {
+                    l.onLog("下载失败：" + dest.getName() + "（" + e.getMessage() + "）"
+                            + (hasFallback && i == 0 ? "，改用官方地址重试" : "，正在重试"));
+                }
+            }
+        }
+        throw last;
     }
+
 
     private static boolean libraryApplies(VersionInfo.Library lib, String os) {
         if (lib.rules.isEmpty()) {
@@ -367,13 +452,8 @@ public final class MinecraftLauncher {
             if (vi.assetIndexUrl == null || vi.assetIndexUrl.isEmpty()) {
                 throw new Exception("缺少资源索引下载地址");
             }
-            l.onStatus("下载资源索引 " + vi.assetIndexId);
-            FileDownloader.download(source.rewrite(vi.assetIndexUrl), indexFile, segments, new HttpUtil.ProgressCallback() {
-                @Override
-                public void onProgress(long downloaded, long total) {
-                    l.onProgress(downloaded, total);
-                }
-            }, cancel);
+            downloadIfNeeded(source.rewrite(vi.assetIndexUrl), vi.assetIndexUrl, indexFile,
+                    vi.assetIndexSize, segments, l, cancel);
         }
 
         Object root = Json.parse(new String(readFile(indexFile), "UTF-8"));
@@ -408,7 +488,7 @@ public final class MinecraftLauncher {
             String rel = hash.substring(0, 2) + "/" + hash;
             File objFile = new File(objectsDir, rel);
             if (!objFile.isFile() || (size > 0 && objFile.length() != size)) {
-                HttpUtil.downloadToFile(source.rewrite(RESOURCES_BASE + rel), objFile, null, cancel);
+                downloadAssetObject(rel, objFile, size, source, cancel);
             }
             if (legacy) {
                 File virtualFile = new File(assetsRoot, key);
@@ -475,6 +555,8 @@ public final class MinecraftLauncher {
         t.put("launcher_name", LAUNCHER_NAME);
         t.put("launcher_version", LAUNCHER_VERSION);
         t.put("classpath_separator", File.pathSeparator);
+        // Forge/NeoForge 1.17+ 的 jvm 参数使用 ${library_directory}
+        t.put("library_directory", new File(cfg.gameDir, "libraries").getAbsolutePath());
         t.put("resolution_width", "854");
         t.put("resolution_height", "480");
         return t;

@@ -114,6 +114,59 @@ public final class VersionInfo {
         }
     }
 
+    /**
+     * 合并启动参数：子在前、父在后；jvm 参数里 {@code -cp}/{@code ${classpath}}/
+     * {@code -Djava.library.path} 若子版本已给出则不再重复。
+     */
+    private static List<Object> mergeArguments(List<Object> child, List<Object> parent, boolean jvm) {
+        List<Object> out = new ArrayList<Object>();
+        if (child != null) {
+            out.addAll(child);
+        }
+        if (parent == null) {
+            return out.size() == 0 ? null : out;
+        }
+        boolean hasClasspath = containsArgument(child, "-cp") || containsArgument(child, "${classpath}");
+        boolean hasLibraryPath = containsPrefix(child, "-Djava.library.path");
+        for (Object o : parent) {
+            if (jvm && o instanceof String) {
+                String a = (String) o;
+                if (("-cp".equals(a) || "${classpath}".equals(a)) && hasClasspath) {
+                    continue;
+                }
+                if (a.startsWith("-Djava.library.path") && hasLibraryPath) {
+                    continue;
+                }
+            }
+            out.add(o);
+        }
+        return out;
+    }
+
+    private static boolean containsArgument(List<Object> args, String value) {
+        if (args == null) {
+            return false;
+        }
+        for (Object o : args) {
+            if (value.equals(o)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean containsPrefix(List<Object> args, String prefix) {
+        if (args == null) {
+            return false;
+        }
+        for (Object o : args) {
+            if (o instanceof String && ((String) o).startsWith(prefix)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private static Library parseLibrary(Object o) {
         Map<String, Object> m = Json.obj(o);
         if (m == null) {
@@ -189,6 +242,35 @@ public final class VersionInfo {
             minecraftArguments = parent.minecraftArguments;
             jvmArguments = parent.jvmArguments;
             gameArguments = parent.gameArguments;
+        } else if (jvmArguments != null || gameArguments != null) {
+            // 新式参数：官方继承规则是「子参数在前，父参数补齐」。
+            // 只带 jvm 参数的版本（Fabric/Quilt/Forge 1.17+）必须补齐父版本的
+            // -cp / -Djava.library.path，否则类路径为空无法启动。
+            String parentLegacy = parent.minecraftArguments;
+            List<Object> parentGame = parent.gameArguments;
+            if (parentGame == null && parentLegacy != null) {
+                parentGame = new ArrayList<Object>();
+                for (String a : parentLegacy.trim().split("\\s+")) {
+                    if (!a.isEmpty()) {
+                        parentGame.add(a);
+                    }
+                }
+                if (minecraftArguments != null) {
+                    minecraftArguments = null;   // 子版本的旧式参数已并入 game
+                    List<Object> own = new ArrayList<Object>();
+                    for (String a : parentLegacy.trim().split("\\s+")) {
+                        if (!a.isEmpty()) {
+                            own.add(a);
+                        }
+                    }
+                    gameArguments = mergeArguments(gameArguments, own, false);
+                }
+            }
+            jvmArguments = mergeArguments(jvmArguments, parent.jvmArguments, true);
+            gameArguments = mergeArguments(gameArguments, parentGame, false);
+            if (minecraftArguments != null) {
+                minecraftArguments = parentLegacy;
+            }
         }
         if (assetIndexId == null) {
             assetIndexId = parent.assetIndexId;

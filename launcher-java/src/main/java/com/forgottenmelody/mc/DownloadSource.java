@@ -20,6 +20,8 @@ public final class DownloadSource {
     private final String resourcesBase;    // 资源对象（resources.download.minecraft.net）
     private final String forgeHostBase;    // files.minecraftforge.net（仅主机，路径保留 /maven）
     private final String forgeMavenBase;   // maven.minecraftforge.net（含 /maven）
+    private final String fabricMetaBase;   // Fabric Meta（官方 meta.fabricmc.net）
+    private final String neoForgeMavenBase;// NeoForge Maven（官方 maven.neoforged.net/releases）
     private final String versionJsonTemplate; // null=用清单 url；否则用 {id} 占位（镜像自建路由）
 
     public DownloadSource(String id, String name,
@@ -28,6 +30,18 @@ public final class DownloadSource {
                           String librariesBase, String resourcesBase,
                           String forgeHostBase, String forgeMavenBase,
                           String versionJsonTemplate) {
+        this(id, name, pistonMetaBase, pistonDataBase, launcherMetaBase, launcherBase,
+                librariesBase, resourcesBase, forgeHostBase, forgeMavenBase, versionJsonTemplate,
+                "https://meta.fabricmc.net", "https://maven.neoforged.net/releases");
+    }
+
+    public DownloadSource(String id, String name,
+                          String pistonMetaBase, String pistonDataBase,
+                          String launcherMetaBase, String launcherBase,
+                          String librariesBase, String resourcesBase,
+                          String forgeHostBase, String forgeMavenBase,
+                          String versionJsonTemplate,
+                          String fabricMetaBase, String neoForgeMavenBase) {
         this.id = id;
         this.name = name;
         this.pistonMetaBase = pistonMetaBase;
@@ -38,12 +52,35 @@ public final class DownloadSource {
         this.resourcesBase = resourcesBase;
         this.forgeHostBase = forgeHostBase;
         this.forgeMavenBase = forgeMavenBase;
+        this.fabricMetaBase = fabricMetaBase;
+        this.neoForgeMavenBase = neoForgeMavenBase;
         this.versionJsonTemplate = versionJsonTemplate;
     }
 
     @Override
     public String toString() {
         return name;
+    }
+
+    /** 模组加载器相关地址：Fabric Meta、NeoForge Maven、Forge Maven、Forge 版本列表。 */
+    public String fabricMetaBase() {
+        return fabricMetaBase;
+    }
+
+    public String quiltMetaBase() {
+        return "https://meta.quiltmc.org";   // Quilt Meta 无国内镜像
+    }
+
+    public String neoForgeMavenBase() {
+        return neoForgeMavenBase;
+    }
+
+    public String forgeMavenBase() {
+        return forgeMavenBase;
+    }
+
+    public String forgePromotionsUrl() {
+        return "https://files.minecraftforge.net/net/minecraftforge/forge/promotions_slim.json";
     }
 
     /** 版本清单地址（versions manifest v2）。 */

@@ -126,6 +126,21 @@ Linux/macOS（开发联调）：
   `rt.jar`/`jce.jar` 作 libraryjars。在 JDK 9+ 上运行 ProGuard 需将 `launcher-java/pom.xml`
   中 `proguard` profile 的 `<libs>` 切换为 jmods（如
   `${java.home}/jmods/java.base.jmod`、`java.desktop.jmod`），或直接使用 JDK 8。
+- **下载版本（不启动）**：`MinecraftLauncher.prepare(...)` 与 `launch(...)` 复用同一条下载链路
+  （客户端 jar → 运行库/原生库 → 资源 → 启动命令），主界面「下载所选版本」只调用
+  `prepare`，下载完成后可直接「启动游戏」。
+- **模组加载器安装**：`mc.ModLoaders` 支持 Fabric / Quilt / Forge / NeoForge：
+  - Fabric/Quilt 读取官方 Meta 的 profile JSON，写入 `versions/<id>/<id>.json`
+    （与官方安装器产物等价），随下载源自动走 BMCLAPI `fabric-meta` 镜像；
+  - Forge/NeoForge 下载官方 installer 并执行 `--installClient <游戏目录>`，
+    运行前自动补最小 `launcher_profiles.json`（否则安装器报 “run the launcher first”），
+    安装器因个别库下载超时失败时自动重试一次；
+  - 镜像优先、官方兜底：`getWithFallback` 与 installer 二次下载都会回退官方地址。
+- **版本继承参数合并**（`VersionInfo.merge`）：按官方规则子参数在前、父参数补齐，
+  只带 jvm 参数的版本（Fabric/Quilt/Forge 1.17+）也会拿到父版本的 `-cp`、
+  `${classpath}`、`-Djava.library.path`；同时补齐 `${library_directory}` 令牌。
+- **下载失败重试**：`downloadIfNeeded` 对每个文件做「当前源 → 官方源」重试，并按
+  `size` 校验落盘大小（防镜像返回截断文件）；资源对象同样镜像/官方各试一次。
 - **femtojar**（白皮书风险 #7）：为 PoC，仅做 re-encode。若产物启动失败，
   回退到 `-NoFemtojar` 的仅 ProGuard 版本，体积通常仍在 1 MB 以内。
 
@@ -169,6 +184,17 @@ Rust release profile 已启用 `opt-level="z"`、`lto=true`、`codegen-units=1`�
 - [x] 微软登录模块编译与常量验证（设备码流程，实机授权需真实账号）
 - [x] 移除已下线的 Mojang 正版登录（`AuthService`），登录框统一为微软账号登录
 - [x] 错误弹窗超长消息截断 + 可滚动显示（登录/启动失败）
+- [x] 「下载所选版本」端到端：1.8.9 完整下载（客户端/64 个运行库/原生库/资源，135 MB）
+  并生成可执行启动命令
+- [x] Fabric 安装端到端：BMCLAPI `fabric-meta` 拉取 profile → 写入 `versions/`
+  → 解析出 `KnotClient` + `inheritsFrom 1.20.1`
+- [x] Forge 安装端到端：镜像下载 installer → 运行 `--installClient` → 生成
+  `1.20.1-forge-47.4.10`（29 个库，`BootstrapLauncher`），合并后命令含
+  `-cp` / `-DlibraryDirectory` / `--launchTarget forgeclient`，无未解析占位符
+- [x] 加载器版本列表：Fabric 532 个游戏版本、Quilt 441、Forge 77、NeoForge 11
+  （20.2–20.6 / 21.0–21.20，`21.1.264` → `1.21.1`）；不支持的组合给出中文提示
+- [x] 「游戏类型」过滤版本下拉框（游戏版本 / Forge / Forge+OptiFine），无匹配时
+  回退显示全部并在状态栏提示安装加载器
 
 登录诊断窗口（开发用，不随发行包分发）：
 
@@ -180,6 +206,29 @@ Rust release profile 已启用 `opt-level="z"`、`lto=true`、`codegen-units=1`�
 窗口会逐步输出 `device-code / msa-token / xbl / xsts / mc-login / profile` 每一步的
 结果，失败时停在出错的那一步；成功后把会话写入
 `~/.forgotten-melody/login-test.json`（权限 600），便于用真实账号验证启动流程。
+
+## 开源协议建议
+
+本项目的 Java 代码与 Rust 代码均为独立实现，只调用 Minecraft 官方公开接口、
+Fabric/Quilt 的公开 Meta JSON、Forge/NeoForge 的官方安装器，**没有复制任何第三方
+启动器源码**，因此不必继承 HMCL（GPLv3）等项目的传染性许可。
+
+推荐组合：
+
+| 部分 | 建议协议 | 原因 |
+| --- | --- | --- |
+| 源码（Java + Rust） | **Apache-2.0**（或 MIT） | 含专利授权、对商业整合友好；MIT 更短更宽松 |
+| 原启动器素材（`assets/original/*`、`bgskin.jpg`、`banner.jpg`、图标） | **不随代码授权 / All rights reserved** | 素材版权属于原作者，重制版只是复用，不能替原作者再授权 |
+| 文档（`docs/`、README） | CC BY 4.0 | 便于转载与修改 |
+
+注意：
+
+- 若确实“抄”了 HMCL/PCL2 等 GPLv3 代码，则整体必须改为 **GPLv3**；本项目当前实现
+  无需如此，建议保持宽松协议以便二次分发。
+- Minecraft 客户端与资源不随本项目分发，使用者须遵守 Minecraft EULA；
+  发行包内只有启动器本体，不含游戏文件。
+- 若要发布到 GitHub，建议 `LICENSE` 用 Apache-2.0 全文，并在 README 顶部标注
+  素材归属与「非官方、与 Mojang/Microsoft 无关」声明。
 
 待 Windows 真机完成：
 
