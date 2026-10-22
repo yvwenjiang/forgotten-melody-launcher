@@ -27,10 +27,17 @@ public final class Compatibility {
     public static final class Issue {
         public final boolean error;
         public final String text;
+        /** 允许用户确认后继续启动（如 Java 版本偏差、内存超出 32 位 Java 限制）。 */
+        public final boolean override;
 
         Issue(boolean error, String text) {
+            this(error, text, false);
+        }
+
+        Issue(boolean error, String text, boolean override) {
             this.error = error;
             this.text = text;
+            this.override = override;
         }
 
         @Override
@@ -77,6 +84,20 @@ public final class Compatibility {
                 return hasWarning() ? "兼容性检查通过（有 " + warnings() + " 条提示）" : "兼容性检查通过";
             }
             return "兼容性检查未通过：" + errors() + " 个错误";
+        }
+
+        /** 所有错误都允许用户确认后继续。 */
+        public boolean overrideable() {
+            boolean any = false;
+            for (Issue i : issues) {
+                if (i.error) {
+                    any = true;
+                    if (!i.override) {
+                        return false;
+                    }
+                }
+            }
+            return any;
         }
 
         public int errors() {
@@ -140,12 +161,12 @@ public final class Compatibility {
         } else {
             if (java.major > 0 && required > 0 && java.major < required) {
                 r.issues.add(new Issue(true, "该版本需要 Java " + required + " 或更高，当前选择的是 Java "
-                        + java.major + "（" + java.path + "）。"));
+                        + java.major + "（" + java.path + "）。", true));
             }
             if (!java.x64) {
                 if (memoryMB > 1024) {
                     r.issues.add(new Issue(true, "32 位 Java 无法使用超过 1024 MB 内存（当前分配 "
-                            + memoryMB + " MB）。请换成 64 位 Java，或把内存降到 1024 MB。"));
+                            + memoryMB + " MB）。请换成 64 位 Java，或把内存降到 1024 MB。", true));
                 } else {
                     r.issues.add(new Issue(false, "当前是 32 位 Java，无法安装光影/大型整合包，"
                             + "建议换成 64 位 Java。"));
@@ -155,7 +176,7 @@ public final class Compatibility {
             if (strict == 8 && java.major > 8) {
                 // 1.16.5 及更早的 Forge/LaunchWrapper 在 Java 9+ 上通常会直接崩溃。
                 r.issues.add(new Issue(true, "该版本需要 Java 8 运行，当前选择的是 Java " + java.major
-                        + "。请安装 Java 8，或在「版本管理 → 实例设置」中为该版本指定 Java 8。"));
+                        + "。请安装 Java 8，或在「版本管理 → 实例设置」中为该版本指定 Java 8。", true));
             } else if (strict > 0 && java.major > strict) {
                 r.issues.add(new Issue(false, "该版本通常使用 Java " + strict + " 运行，当前为 Java "
                         + java.major + "；若启动崩溃可在「版本管理 → 实例设置」中单独指定 Java。"));

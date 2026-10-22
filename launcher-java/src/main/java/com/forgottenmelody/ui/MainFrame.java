@@ -616,11 +616,23 @@ public final class MainFrame extends JFrame {
             log(issue.toString());
         }
         if (report.hasError()) {
-            setStatus(report.summary(), Theme.STATUS_ERROR);
-            new MessageDialog(this, "兼容性检查未通过", report.text()
-                    + "\n\n可在「切换版本 → 实例设置」中为该版本单独指定 Java。", true)
-                    .setVisible(true);
-            return;
+            String hint = "\n\n可在「切换版本 → 实例设置」中为该版本单独指定 Java。";
+            if (report.overrideable()) {
+                // Java 版本偏差一类问题允许用户自行承担风险继续，客户端缺失等硬错误不允许。
+                boolean go = ConfirmDialog.ask(this, "兼容性检查未通过",
+                        report.text() + hint + "\n\n仍然尝试启动吗？", "仍然启动");
+                if (!go) {
+                    setStatus(report.summary(), Theme.STATUS_ERROR);
+                    log("已取消启动：" + report.summary());
+                    return;
+                }
+                log("用户选择忽略兼容性错误继续启动");
+            } else {
+                setStatus(report.summary(), Theme.STATUS_ERROR);
+                new MessageDialog(this, "兼容性检查未通过", report.text() + hint, true)
+                        .setVisible(true);
+                return;
+            }
         }
         if (report.hasWarning()) {
             setStatus(report.summary(), Theme.STATUS_BUSY);
