@@ -30,8 +30,6 @@ final class RetroComboPopup extends BasicComboPopup {
     private final RetroFrame frame;
     private final GlassRenderer renderer = new GlassRenderer();
     private float appear = 1f;
-    private int baseX;
-    private int baseY;
 
     RetroComboPopup(javax.swing.JComboBox<?> combo) {
         super(combo);
@@ -84,15 +82,14 @@ final class RetroComboPopup extends BasicComboPopup {
     @Override
     public void show() {
         super.show();
-        baseX = getX();
-        baseY = getY();
+        // 只做淡入，不移动窗口：移动会覆盖 BasicComboPopup 算好的弹出位置，
+        // 之前“跑到屏幕左上角”就是 setLocation(0,0) 造成的。
         appear = 0f;
         final long start = System.currentTimeMillis();
         final Timer timer = new Timer(16, null);
         timer.addActionListener(e -> {
             float t = Math.min(1f, (System.currentTimeMillis() - start) / 150f);
             appear = t;
-            setLocation(baseX, baseY + Math.round(8 * (1 - t)));
             repaint();
             if (t >= 1f) {
                 ((Timer) e.getSource()).stop();
@@ -129,7 +126,7 @@ final class RetroComboPopup extends BasicComboPopup {
                 }
             }
         }
-        g2.setColor(new Color(250, 252, 253, 110));
+        g2.setColor(new Color(250, 252, 253, 70));
         g2.fillRect(0, 0, w, h);
         g2.setColor(new Color(255, 255, 255, 200));
         g2.drawRect(0, 0, w - 1, h - 1);
@@ -178,10 +175,10 @@ final class RetroComboPopup extends BasicComboPopup {
             g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
             boolean selected = Boolean.TRUE.equals(getClientProperty("selected"));
             boolean hovered = Boolean.TRUE.equals(getClientProperty("hover"));
-            int alpha = selected ? 200 : hovered ? 165 : 100;
+            int alpha = selected ? 125 : hovered ? 95 : 55;
             g2.setColor(new Color(255, 255, 255, alpha));
             g2.fillRect(2, 2, getWidth() - 4, getHeight() - 5);
-            g2.setColor(new Color(255, 255, 255, selected ? 235 : 150));
+            g2.setColor(new Color(255, 255, 255, selected ? 210 : 120));
             g2.drawRect(2, 2, getWidth() - 4, getHeight() - 5);
             // 行间细分隔线，让每块玻璃更清楚
             g2.setColor(new Color(0, 0, 0, 30));
