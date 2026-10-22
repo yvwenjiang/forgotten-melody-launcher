@@ -370,13 +370,19 @@ public final class RetroFrame extends JFrame {
         g.fillRect(0, 0, w, h);
     }
 
+    /**
+     * 加载并只对 2014 界面的背景做对比度增强（新版界面不受影响）。
+     *
+     * <p>做法是在加载时把像素按 {@code (v-128)*factor+128} 重算一次并缓存，
+     * 这样背景细节更清楚，同时不额外增加每帧开销。
+     */
     private static BufferedImage loadBackground() {
         String[] candidates = {"/retro-background.jpg", "/bgskin.jpg"};
         for (String name : candidates) {
             InputStream in = RetroFrame.class.getResourceAsStream(name);
             if (in != null) {
                 try {
-                    return ImageIO.read(in);
+                    return boostContrast(ImageIO.read(in), 1.22f);
                 } catch (Exception ignored) {
                     // 继续尝试下一个。
                 } finally {
@@ -389,6 +395,31 @@ public final class RetroFrame extends JFrame {
             }
         }
         return null;
+    }
+
+    /** 提高对比度（只用于 2014 界面背景）。 */
+    static BufferedImage boostContrast(BufferedImage src, float factor) {
+        if (src == null) {
+            return null;
+        }
+        int w = src.getWidth();
+        int h = src.getHeight();
+        BufferedImage out = new BufferedImage(w, h, BufferedImage.TYPE_INT_RGB);
+        int[] pixels = src.getRGB(0, 0, w, h, null, 0, w);
+        int[] table = new int[256];
+        for (int i = 0; i < 256; i++) {
+            int v = Math.round((i - 128) * factor) + 128;
+            table[i] = v < 0 ? 0 : Math.min(255, v);
+        }
+        for (int i = 0; i < pixels.length; i++) {
+            int rgb = pixels[i];
+            int r = table[(rgb >> 16) & 0xFF];
+            int g = table[(rgb >> 8) & 0xFF];
+            int b = table[rgb & 0xFF];
+            pixels[i] = (r << 16) | (g << 8) | b;
+        }
+        out.setRGB(0, 0, w, h, pixels, 0, w);
+        return out;
     }
 
     /**

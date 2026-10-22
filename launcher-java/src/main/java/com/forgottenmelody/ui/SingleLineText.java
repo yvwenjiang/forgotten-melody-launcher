@@ -78,7 +78,8 @@ final class SingleLineText extends JComponent {
         float x0 = getWidth() - totalW - 1;
         float y0 = (getHeight() - size) / 2f;
         float scale = size / 100f;
-        float strokeW = Math.max(1.1f, size / 22f);
+        // 笔画略加粗，保证单线在小字号下也清晰
+        float strokeW = Math.max(1.7f, size / 13f);
 
         Path2D.Float path = new Path2D.Float();
         for (int i = 0; i < text.length(); i++) {
@@ -96,14 +97,20 @@ final class SingleLineText extends JComponent {
         }
 
         BasicStroke stroke = new BasicStroke(strokeW, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND);
-        // 投影
+        // 1) 深色描边（halo）：让白色线条在亮背景上也有边界
+        g2.setStroke(new BasicStroke(strokeW + 2.2f, BasicStroke.CAP_ROUND,
+                BasicStroke.JOIN_ROUND));
+        g2.setColor(new Color(10, 14, 20, 200));
+        g2.draw(path);
+        // 2) 右下投影，增加立体感
         Graphics2D shadow = (Graphics2D) g2.create();
-        shadow.translate(1.4, 1.4);
-        shadow.setStroke(stroke);
-        shadow.setColor(new Color(0, 0, 0, 170));
+        shadow.translate(1.8, 1.8);
+        shadow.setStroke(new BasicStroke(strokeW + 0.6f, BasicStroke.CAP_ROUND,
+                BasicStroke.JOIN_ROUND));
+        shadow.setColor(new Color(0, 0, 0, 190));
         shadow.draw(path);
         shadow.dispose();
-        // 白色单线
+        // 3) 纯白主线条
         g2.setStroke(stroke);
         g2.setColor(Color.WHITE);
         g2.draw(path);
