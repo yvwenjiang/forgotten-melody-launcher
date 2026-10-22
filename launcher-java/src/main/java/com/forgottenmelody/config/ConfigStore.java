@@ -199,6 +199,16 @@ public final class ConfigStore {
         put(SEC_LAUNCHER, "download_source", id == null ? "official" : id);
     }
 
+    /** 版本隔离模式：full（默认）/ version / off。 */
+    public String getIsolation() {
+        String value = get(SEC_LAUNCHER, "isolation", "full");
+        return value == null || value.trim().isEmpty() ? "full" : value.trim();
+    }
+
+    public void setIsolation(String mode) {
+        put(SEC_LAUNCHER, "isolation", mode == null || mode.trim().isEmpty() ? "full" : mode.trim());
+    }
+
     /** 界面缩放：空/auto 表示自动探测，或 1 / 1.25 / 1.5 / 2。 */
     public String getUiScale() {
         return get(SEC_LAUNCHER, "ui_scale", "");

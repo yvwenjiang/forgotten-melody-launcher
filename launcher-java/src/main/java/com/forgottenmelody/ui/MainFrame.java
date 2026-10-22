@@ -7,6 +7,7 @@ import com.forgottenmelody.config.ConfigStore;
 import com.forgottenmelody.download.HttpUtil;
 import com.forgottenmelody.mc.Compatibility;
 import com.forgottenmelody.mc.DownloadSources;
+import com.forgottenmelody.mc.Isolation;
 import com.forgottenmelody.mc.JavaRuntime;
 import com.forgottenmelody.mc.LogAnalyzer;
 import com.forgottenmelody.mc.MinecraftLauncher;
@@ -670,6 +671,12 @@ public final class MainFrame extends JFrame {
         if (java != null) {
             log("使用 Java " + java.major + "：" + java.path);
         }
+        if (cfg.instanceDir != null && !cfg.instanceDir.equals(gameDir)) {
+            log("版本隔离（" + Isolation.label(config.getIsolation()) + "）："
+                    + cfg.instanceDir.getAbsolutePath());
+            log("提示：该版本的 mods / config / saves 位于上面这个目录；"
+                    + "如需全部共享，可在「启动设置 → 版本隔离」切换。");
+        }
         startBusy("准备启动 " + version + " …");
         stoppingGame = false;
         workers.submit(new Runnable() {
@@ -835,14 +842,15 @@ public final class MainFrame extends JFrame {
         }
     }
 
-    /** 整合包实例目录；普通版本返回 null（直接使用游戏目录）。 */
+    /**
+     * 该版本实际使用的游戏目录：整合包实例优先，其次是版本隔离目录。
+     *
+     * <p>默认「完全隔离」下每个版本使用 {@code versions/<id>/}，
+     * 关卡隔离/关闭隔离可在设置里切换。
+     */
     private File instanceDirOf(String version) {
-        String instance = config.getInstanceDir(version);
-        if (instance == null || instance.trim().isEmpty()) {
-            return null;
-        }
-        File dir = new File(instance.trim());
-        return dir.isAbsolute() ? dir : new File(gameDir, instance.trim());
+        return Isolation.resolve(gameDir, version, config.getInstanceDir(version),
+                config.getIsolation());
     }
 
     private static final HttpUtil.CancelCheck CANCEL_NEVER = new HttpUtil.CancelCheck() {

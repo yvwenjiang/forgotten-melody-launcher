@@ -3,6 +3,7 @@ package com.forgottenmelody.ui;
 import com.forgottenmelody.config.ConfigStore;
 import com.forgottenmelody.mc.DownloadSource;
 import com.forgottenmelody.mc.DownloadSources;
+import com.forgottenmelody.mc.Isolation;
 import com.forgottenmelody.mc.JavaRuntime;
 import com.forgottenmelody.mc.MinecraftLauncher;
 
@@ -34,6 +35,9 @@ public final class SettingsDialog extends JDialog {
     private final ConfigStore config;
     private final javax.swing.JTextField dirField;
     private final JComboBox<JavaRuntime> javaCombo = new JComboBox<JavaRuntime>();
+    private final JComboBox<String> isolationCombo = new JComboBox<String>(new String[]{
+            Isolation.label(Isolation.FULL), Isolation.label(Isolation.VERSION),
+            Isolation.label(Isolation.OFF)});
     private final JLabel statusLabel = Theme.label(" ", 10.5f, Skin.MUTED);
     private final JComboBox<String> scaleCombo = new JComboBox<String>(
             new String[]{"自动", "100%", "125%", "150%", "175%", "200%"});
@@ -221,6 +225,23 @@ public final class SettingsDialog extends JDialog {
         c.gridx = 0;
         c.gridy = ++row;
         c.weightx = 0;
+        form.add(Skin.strong("版本隔离", 12f), c);
+        c.gridx = 1;
+        c.weightx = 1;
+        c.gridwidth = 2;
+        Skin.styleCombo(isolationCombo);
+        isolationCombo.setSelectedItem(Isolation.label(config.getIsolation()));
+        JPanel isolationRow = new JPanel(new BorderLayout(8, 0));
+        isolationRow.setOpaque(false);
+        isolationRow.add(isolationCombo, BorderLayout.WEST);
+        isolationRow.add(Skin.muted("完全隔离：每个版本的存档/配置/模组互相独立（默认）", 10.5f),
+                BorderLayout.CENTER);
+        form.add(isolationRow, c);
+        c.gridwidth = 1;
+
+        c.gridx = 0;
+        c.gridy = ++row;
+        c.weightx = 0;
         form.add(Skin.strong("界面缩放", 12f), c);
         c.gridx = 1;
         c.weightx = 1;
@@ -277,12 +298,15 @@ public final class SettingsDialog extends JDialog {
                 + "游戏目录修改后会重新扫描本地版本。</html>", 10.5f);
         form.add(note, c);
 
-        root.add(form, BorderLayout.CENTER);
-
-        JPanel bottom = new JPanel(new BorderLayout(0, 6));
-        bottom.setOpaque(false);
+        c.gridx = 0;
+        c.gridy = ++row;
+        c.gridwidth = 3;
+        c.weightx = 1;
         statusLabel.setText(" ");
-        bottom.add(statusLabel, BorderLayout.NORTH);
+        form.add(statusLabel, c);
+        c.gridwidth = 1;
+
+        root.add(form, BorderLayout.CENTER);
 
         JPanel buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
         buttons.setOpaque(false);
@@ -314,6 +338,10 @@ public final class SettingsDialog extends JDialog {
         config.setDownloadSource(source == null ? "official" : source.id);
         config.setSegmentCount(((Number) segmentSpinner.getValue()).intValue());
         config.setUiScale(scaleValue(String.valueOf(scaleCombo.getSelectedItem())));
+        String isolationLabel = String.valueOf(isolationCombo.getSelectedItem());
+        config.setIsolation(Isolation.FULL.equals(modeOf(isolationLabel)) ? Isolation.FULL
+                : Isolation.VERSION.equals(modeOf(isolationLabel)) ? Isolation.VERSION
+                : Isolation.OFF);
         config.save();
         gameDir = dir;
         saved = true;
@@ -326,6 +354,20 @@ public final class SettingsDialog extends JDialog {
 
     public File getGameDir() {
         return gameDir;
+    }
+
+    /** 隔离选项标签 → 模式值。 */
+    private static String modeOf(String label) {
+        if (label == null) {
+            return Isolation.FULL;
+        }
+        if (label.startsWith("关闭")) {
+            return Isolation.OFF;
+        }
+        if (label.startsWith("模组隔离")) {
+            return Isolation.VERSION;
+        }
+        return Isolation.FULL;
     }
 
     /** 缩放选项 → 配置值（空字符串表示自动）。 */

@@ -5,6 +5,7 @@ import com.forgottenmelody.download.HttpUtil;
 import com.forgottenmelody.mc.BulkDownload;
 import com.forgottenmelody.mc.CurseForge;
 import com.forgottenmelody.mc.DownloadSources;
+import com.forgottenmelody.mc.Isolation;
 import com.forgottenmelody.mc.Modpack;
 import com.forgottenmelody.mc.Modrinth;
 import com.forgottenmelody.mc.Mods;
@@ -397,8 +398,9 @@ public final class ModsDialog extends JDialog {
     // ---------------------------------------------------------------- 已安装模组
 
     private File modsDir() {
-        String instance = config.getInstanceDir(versionId);
-        return Mods.resolveModsDir(gameDir, versionId, instance, true);
+        File instance = Isolation.resolve(gameDir, versionId, config.getInstanceDir(versionId),
+                config.getIsolation());
+        return Mods.modsDir(instance, true);
     }
 
     private void reloadMods() {
@@ -419,6 +421,24 @@ public final class ModsDialog extends JDialog {
             }
         }
         modsCount.setText(all.size() + " 个模组（启用 " + enabled + "）");
+        // 版本隔离提示：新装/升级后玩家可能奇怪「原来的模组不见了」。
+        if (Isolation.isolates(config.getIsolation()) && all.isEmpty()
+                && !modsDir().equals(new File(gameDir, "mods"))) {
+            File shared = new File(new File(gameDir, "mods"), "");
+            File[] sharedJars = shared.getParentFile() == null ? null : shared.getParentFile().listFiles();
+            int count = 0;
+            if (sharedJars != null) {
+                for (File f : sharedJars) {
+                    if (f.getName().toLowerCase().endsWith(".jar")) {
+                        count++;
+                    }
+                }
+            }
+            if (count > 0) {
+                statusLabel.setText("当前版本启用了版本隔离；.minecraft/mods 里的 " + count
+                        + " 个模组不会加载（可在「启动设置 → 版本隔离」关闭或把模组移到本目录）");
+            }
+        }
         if (keep != null) {
             for (int i = 0; i < modModel.size(); i++) {
                 if (modModel.get(i).file.equals(keep.file)) {

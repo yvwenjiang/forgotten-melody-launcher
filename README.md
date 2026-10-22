@@ -180,6 +180,19 @@ OptiFabric）→ 生成继承加载器版本的版本 JSON，启动时 `--gameDi
   验证并缓存，缺少中文字体的机器会给出控制台提示而不是静默显示方框；日志窗口改用
   带中文字形的等宽字体。
 
+**版本隔离（默认开启「完全隔离」）**：`mc.Isolation` 决定每个版本用哪个目录作为
+`--gameDir`，设置页可切换：
+
+| 模式 | 目录 | 说明 |
+|---|---|---|
+| 完全隔离（默认） | `versions/<id>/` | 存档、配置、模组、资源包、截图全部独立 |
+| 模组隔离 | `versions/<id>/` | 同上，但 `saves`/`screenshots` 通过目录联接（Windows `mklink /J` / 其他平台符号链接）指回游戏根目录，存档共享 |
+| 关闭隔离 | 游戏根目录 | 与原版启动器一致，所有版本共享 |
+
+整合包 / 加载器+OptiFine 组合版本有显式实例目录，优先级高于隔离模式。启动时会在
+运行日志里打印实际使用的游戏目录，并提示该版本的 mods/config/saves 位置；
+「模组和整合包」里如果检测到 `.minecraft/mods` 有模组但当前隔离目录为空，也会提示如何切换。
+
 **不修改 `.minecraft` 结构 / 重复安装不覆盖**：
 - 非标准内容全部移到启动器数据目录 `~/.forgotten-melody/`：
   整合包与组合版本实例 `instances/`、安装器缓存 `cache/installers/`、
@@ -325,9 +338,9 @@ Linux/macOS（开发联调）：
   `panic = "abort"` 下 `catch_unwind` 实际不生效（进程直接终止）。本实现的真正防护是
   「库代码内零 panic」——全程 `match` / `?` 显式错误处理，`unwrap`/`expect` 禁用；
   `catch_unwind` 仅作为 dev 构建（默认 unwind）下的额外兜底保留，并已在 `lib.rs` 注释中说明。
-- **体积（实测）**：Windows `launcher.jar` 294289 B + `mc_download.dll` 315392 B + `run.bat`
-  70 B = **609751 B（595 KB）**；Linux `launcher.jar` 294289 B + `libmc_download.so`
-  416032 B + `run.sh` 233 B = **710554 B（694 KB）**。手段：
+- **体积（实测）**：Windows `launcher.jar` 296331 B + `mc_download.dll` 315392 B + `run.bat`
+  70 B = **611793 B（598 KB）**；Linux `launcher.jar` 296331 B + `libmc_download.so`
+  416032 B + `run.sh` 233 B = **712596 B（696 KB）**。手段：
   - `scripts/packjar.py`：除 `Boot` 与 `OptiFineHeadless` 外的全部 class 拼成一条
     Deflate 流（`classes.bin`），避免每个 class 独立压缩常量池；`Boot` 在启动时解包并
     用自定义类加载器加载（约 330 KB → 240 KB）。
@@ -469,6 +482,9 @@ Rust release profile 已启用 `opt-level="z"`、`lto=true`、`codegen-units=1`�
 - [x] 重复安装加载器：同一 Forge 版本连装 3 次 → 原版、`…-2`、`…-3`（每次约 2–4 s，
   不覆盖原版本），副本 `prepare()` 生成 26 项命令且 `--version` 为新 ID
 - [x] 重复安装 OptiFine：第二次起复制为 `1.12.2-OptiFine_HD_U_G5-2` / `-3`
+- [x] 版本隔离：默认 `full` → `versions/1.8.9/`；切到 `version` 后 `saves` 为指向
+  `.minecraft/saves` 的符号链接（Windows 用 `mklink /J`）；`off` → 游戏根目录
+- [x] 设置页隔离下拉 3 项，保存后写入 `isolation`，模组中心/启动均按新模式解析目录
 - [x] 副本 ID 解析：`fabric-loader-0.15.11-1.20.1-2`、`…-forge…-1.8.9-2` 的
   `baseVersion` / `strictJava` 仍正确（1.20.1 → 17、1.8.9 → 8）
 - [x] 旧版下载加速（Java 链路、无原生库）：1.6.4（legacy 虚拟索引 1120 文件）38.6 s、
