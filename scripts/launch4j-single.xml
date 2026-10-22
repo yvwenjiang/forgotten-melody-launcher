@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  忘却的旋律启动器 · 单 EXE 配置（Launch4j 3.50）
+
+  注意：Launch4j 在 Linux 上用自带的 windres 编译资源时对非 ASCII 支持不稳定，
+  因此 EXE 的资源字符串用英文；启动后的窗口标题仍是中文（由 Swing 设置）。
+
+  与 launch4j.xml（三文件版）的区别：
+    - <dontWrapJar>false</dontWrapJar>：JAR 直接嵌进 EXE，只分发一个文件；
+    - 原生下载核心 mc_download.dll 放在 launcher.jar 的 native/ 目录里，
+      首次运行时由 NativeCore 释放到 %USERPROFILE%\.forgotten-melody\cache\native\ 再加载。
+
+  构建（Linux/macOS/Windows 均可，需要 Launch4j 的 workdir：head/ bin/ w32api/）：
+    java -cp launch4j-3.50.jar:launch4j-core.jar net.sf.launch4j.Main scripts/launch4j-single.xml
+-->
+<launch4jConfig>
+    <dontWrapJar>false</dontWrapJar>
+    <headerType>gui</headerType>
+    <jar>launcher.exe.jar</jar>
+    <outfile>忘却的旋律.exe</outfile>
+    <errTitle>Forgotten Melody Launcher</errTitle>
+    <cmdLine></cmdLine>
+    <chdir>.</chdir>
+    <priority>normal</priority>
+    <downloadUrl>https://www.java.com/zh-CN/download/</downloadUrl>
+    <supportUrl></supportUrl>
+    <stayAlive>false</stayAlive>
+    <restartOnCrash>false</restartOnCrash>
+    <manifest></manifest>
+    <icon>assets/original/mclauncher.ico</icon>
+    <jre>
+        <path></path>
+        <bundledJre64Bit>false</bundledJre64Bit>
+        <bundledJreAsFallback>false</bundledJreAsFallback>
+        <minVersion>1.8.0</minVersion>
+        <maxVersion></maxVersion>
+        <jdkPreference>preferJre</jdkPreference>
+        <runtimeBits>64/32</runtimeBits>
+    </jre>
+    <versionInfo>
+        <fileVersion>3.0.0.0</fileVersion>
+        <txtFileVersion>3.0.0</txtFileVersion>
+        <fileDescription>Forgotten Melody Launcher</fileDescription>
+        <copyright>Apache-2.0</copyright>
+        <productVersion>3.0.0.0</productVersion>
+        <txtProductVersion>3.0.0</txtProductVersion>
+        <productName>Forgotten Melody Launcher</productName>
+        <companyName></companyName>
+        <internalName>forgotten-melody</internalName>
+        <originalFilename>ForgottenMelody.exe</originalFilename>
+        <trademarks></trademarks>
+        <language>SIMPLIFIED_CHINESE</language>
+    </versionInfo>
+</launch4jConfig>

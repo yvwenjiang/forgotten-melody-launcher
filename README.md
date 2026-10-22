@@ -36,9 +36,12 @@ forgotten-melody/
 │       └── callback.rs        # JavaVM 线程附着 + 节流进度回调
 ├── scripts/
 │   ├── packjar.py             # 无 Maven 时的单 JAR 打包（classes.bin 共享压缩流）
-│   ├── launch4j.xml           # dontWrapJar=true, chdir=. , minVersion 1.8.0
-│   ├── build.sh               # Linux/macOS 联调构建
+│   ├── launch4j.xml           # 三文件版（EXE + JAR + DLL 同目录）
+│   ├── launch4j-single.xml    # 单文件 EXE（JAR + DLL 全部内嵌）
+│   ├── get-launch4j.sh        # 从 Maven Central 拉取 Launch4j（无需安装）
+│   ├── build.sh               # Linux/macOS 构建（含单文件 EXE）
 │   ├── build.ps1              # Windows 正式构建（MSVC）
+│   ├── selftest.sh            # 发布前自测（Java/Rust 测试 + 渲染 + 打包校验）
 │   └── login-test.sh          # 微软账号登录诊断窗口
 ├── tools/                     # 开发期验证工具（不随 dist 分发）
 │   ├── LoginTestWindow.java   # 微软登录诊断窗口
@@ -300,25 +303,45 @@ OptiFabric）→ 生成继承加载器版本的版本 JSON，启动时 `--gameDi
  让人觉得“点了没反应”。
 - `NativeBridge` 在 DLL 缺失时自动回退到 `HttpURLConnection` 下载，JAR 可独立运行。
 
-## 构建
+## 构建与打包
 
-前置：JDK 8+、Maven、Rust（Windows 需 `x86_64-pc-windows-msvc` 工具链）、Launch4j。
+前置：JDK 8+、Rust（Windows 需 `x86_64-pc-windows-msvc` 工具链）。Maven 可选；
+Launch4j 不用安装 —— `scripts/get-launch4j.sh` 会从 Maven Central 下载到 `build/launch4j/`
+（含 Linux/macOS/Windows 各自的 `head/`、`bin/windres`、`w32api/`，因此可以在 Linux 上
+交叉生成 Windows EXE）。
 
-Windows（正式分发）：
-
-```powershell
-.\scripts\build.ps1                # 完整流水线
-.\scripts\build.ps1 -NoProguard    # ProGuard 在 JDK 9+ 下需要 jmods 配置，见下
-```
-
-Linux/macOS（开发联调）：
+**单文件 EXE（推荐，默认产物）**
 
 ```bash
-./scripts/build.sh
+./scripts/build.sh          # Rust 核心 → JAR → 单文件 EXE
+./scripts/build.sh --no-exe # 只出 JAR 与原生库
 ```
 
-产物位于 `dist/`：`忘却的旋律.exe`、`launcher.jar`、`mc_download.dll`（Linux 为 `libmc_download.so`）。
-三者必须同目录分发，`chdir=.` 保证 `System.loadLibrary("mc_download")` 能找到 DLL。
+产物：
+
+| 文件 | 说明 |
+|---|---|
+| `dist/windows/忘却的旋律.exe` | **单文件**：JAR（`classes.bin` + 资源）+ `mc_download.dll` + 图标全部内嵌；约 548 KB |
+| `dist/linux/launcher.jar` | Linux/macOS 用 JAR |
+| `dist/linux/libmc_download.so` | Linux 原生库 |
+
+单 EXE 的运行方式：Launch4j 把内嵌 JAR 释放到临时目录后启动，
+`NativeCore` 再从 JAR 的 `native/mc_download.dll` 释放 DLL 到
+`%USERPROFILE%\.forgotten-melody\cache\native\` 并 `System.load`，
+因此分发时只需要一个 exe，不需要 JAR/DLL 同目录。
+
+Windows 上的 PowerShell 构建：
+
+```powershell
+.\scripts\build.ps1                # 完整流水线（含单文件 EXE）
+.\scripts\build.ps1 -NoExe         # 只出 JAR
+```
+
+**发布前自测**
+
+```bash
+./scripts/selftest.sh     # 编译、Java 19 项 + Rust 14 项测试、打包 JAR 校验、离屏渲染
+```
 
 ## 关键实现说明
 
@@ -341,9 +364,9 @@ Linux/macOS（开发联调）：
   `panic = "abort"` 下 `catch_unwind` 实际不生效（进程直接终止）。本实现的真正防护是
   「库代码内零 panic」——全程 `match` / `?` 显式错误处理，`unwrap`/`expect` 禁用；
   `catch_unwind` 仅作为 dev 构建（默认 unwind）下的额外兜底保留，并已在 `lib.rs` 注释中说明。
-- **体积（实测）**：Windows `launcher.jar` 296964 B + `mc_download.dll` 315392 B + `run.bat`
-  70 B = **612426 B（598 KB）**；Linux `launcher.jar` 296964 B + `libmc_download.so`
-  419192 B + `run.sh` 233 B = **716389 B（699 KB）**。手段：
+- **体积（实测）**：单文件 `dist/windows/忘却的旋律.exe` **560752 B（548 KB）**
+  （内含 `launcher.exe.jar` 463984 B + Launch4j 头/图标）；Linux `launcher.jar` 297658 B +
+  `libmc_download.so` 419192 B + `run.sh` 233 B = **717083 B（700 KB）**。手段：
   - `scripts/packjar.py`：除 `Boot` 与 `OptiFineHeadless` 外的全部 class 拼成一条
     Deflate 流（`classes.bin`），避免每个 class 独立压缩常量池；`Boot` 在启动时解包并
     用自定义类加载器加载（约 330 KB → 240 KB）。

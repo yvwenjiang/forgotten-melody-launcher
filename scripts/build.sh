@@ -1,136 +1,134 @@
 #!/usr/bin/env bash
-# 忘却的旋律启动器 · Linux/macOS 构建脚本（用于开发联调与体积校验）
-# 串联：Rust (cargo) → Maven (shade/ProGuard/femtojar) → Launch4j（若可用）
+# 忘却的旋律启动器 · Linux/macOS 构建脚本
 #
-# 用法：
-#   ./scripts/build.sh                 # 完整流水线（proguard + femtojar）
-#   ./scripts/build.sh --no-proguard   # 跳过 ProGuard
-#   ./scripts/build.sh --no-femtojar   # 跳过 femtojar
-#   ./scripts/build.sh --skip-launch4j # 不生成 EXE
+#   ./scripts/build.sh                 # Rust 核心 + Java JAR + 单文件 Windows EXE
+#   ./scripts/build.sh --no-exe        # 不生成 EXE（只出 JAR 与原生库）
 #
-# 说明：最终 Windows EXE 请用 Windows 上的 build.ps1（需要 MSVC 工具链）。
+# 产物：
+#   dist/linux/launcher.jar  dist/linux/libmc_download.so  dist/linux/run.sh
+#   dist/windows/忘却的旋律.exe           （单文件：JAR + DLL + 图标全部内嵌）
+#
+# 说明：单文件 EXE 由 Launch4j 3.50 生成（首次会自动从 Maven Central 下载到 build/launch4j）。
 set -euo pipefail
+
+# 优先使用 rustup 管理的工具链（系统 cargo 可能没有 nightly/build-std）
+if [[ -x "$HOME/.cargo/bin/rustup" ]]; then
+    export PATH="$HOME/.cargo/bin:$PATH"
+    export RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}"
+    export CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}"
+fi
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 DIST="$ROOT/dist"
-mkdir -p "$DIST"
+BUILD="$ROOT/build"
+mkdir -p "$DIST/linux" "$DIST/windows" "$BUILD"
 
-USE_PROGUARD=1
-USE_FEMTOJAR=1
-DO_LAUNCH4J=1
+DO_EXE=1
 for a in "$@"; do
     case "$a" in
-        --no-proguard)   USE_PROGUARD=0 ;;
-        --no-femtojar)   USE_FEMTOJAR=0 ;;
-        --skip-launch4j) DO_LAUNCH4J=0 ;;
+        --no-exe|--skip-launch4j) DO_EXE=0 ;;
     esac
 done
 
-echo "== [1/4] 构建 Rust 下载核心 =="
-# build-std：用 nightly 重新编译 std（opt-level=z + panic=abort），
-# Windows DLL 由 366 KB 降到约 307 KB。没有 nightly/rust-src 时退回稳定版构建。
+case "$OSTYPE" in
+    msys*|cygwin*) LIB="mc_download.dll" ;;
+    darwin*)       LIB="libmc_download.dylib" ;;
+    *)             LIB="libmc_download.so" ;;
+esac
+
+echo "== [1/5] 构建 Rust 下载核心 =="
 RUST_ARGS=(build --release)
 CARGO_CMD=(cargo)
 if rustup toolchain list 2>/dev/null | grep -q nightly \
-        && rustup component list --toolchain nightly 2>/dev/null | grep -q "rust-src (installed)"; then
+        && rustup component list --toolchain nightly 2>/dev/null | grep -qE "rust-src.*\(installed\)"; then
     CARGO_CMD=(rustup run nightly cargo)
     RUST_ARGS=(build --release -Z build-std=std,panic_abort)
     echo "     使用 nightly build-std 以缩小体积"
 else
     echo "     !!! 未安装 nightly + rust-src，使用稳定版构建（体积略大）"
 fi
-# 非 Windows 目标可以去掉 .eh_frame 展开表（约省 16% 体积）；MSVC 目标不允许关闭。
 case "$OSTYPE" in
     msys*|cygwin*) : ;;
     *) export RUSTFLAGS="${RUSTFLAGS:-} -C force-unwind-tables=no" ;;
 esac
 (cd "$ROOT/native-rust" && "${CARGO_CMD[@]}" "${RUST_ARGS[@]}")
+cp "$ROOT/native-rust/target/release/$LIB" "$DIST/linux/$LIB"
+echo "     -> dist/linux/$LIB"
 
-# 平台相关库名：Windows=.dll / macOS=.dylib / Linux=.so
-case "$OSTYPE" in
-    msys*|cygwin*) LIB="mc_download.dll" ;;
-    darwin*)       LIB="libmc_download.dylib" ;;
-    *)             LIB="libmc_download.so" ;;
-esac
-cp "$ROOT/native-rust/target/release/$LIB" "$DIST/$LIB"
-echo "     -> $DIST/$LIB"
+echo "== [2/5] 编译 Java（--release 8 -g:none） =="
+CLASSES="$BUILD/classes"
+rm -rf "$CLASSES"
+mkdir -p "$CLASSES"
+(cd "$ROOT/launcher-java/src/main/java" \
+    && javac --release 8 -g:none -encoding UTF-8 -d "$CLASSES" $(find . -name '*.java'))
+echo "     OK"
 
-echo "== [2/4] 构建 Java (无 Maven 时的本地路径) =="
-if ! command -v mvn >/dev/null 2>&1; then
-    echo "     未找到 Maven，使用 javac + scripts/packjar.py 本地打包"
-    CLASSES="$ROOT/build/classes"
-    rm -rf "$CLASSES"
-    mkdir -p "$CLASSES"
-    (cd "$ROOT/launcher-java/src/main/java" \
-        && javac --release 8 -g:none -encoding UTF-8 -d "$CLASSES" $(find . -name '*.java'))
-    python3 "$ROOT/scripts/packjar.py" "$CLASSES" \
-        "$ROOT/launcher-java/src/main/resources" "$DIST/launcher.jar"
-    echo "     -> $DIST/launcher.jar"
-    if [[ "$DO_LAUNCH4J" -eq 1 ]]; then
-        if command -v launch4j >/dev/null 2>&1; then
-            (cd "$DIST" && launch4j "$ROOT/scripts/launch4j.xml")
-            echo "     -> $DIST/忘却的旋律.exe"
-        else
-            echo "     !!! 未找到 launch4j，跳过 EXE 生成（可在 dist/ 下手动运行）"
-        fi
-    fi
-    echo "== [3/4] 体积校验 =="
-    TOTAL=0
-    for f in "忘却的旋律.exe" "launcher.jar" "$LIB"; do
-        if [[ -f "$DIST/$f" ]]; then
-            SZ=$(stat -c%s "$DIST/$f" 2>/dev/null || stat -f%z "$DIST/$f")
-            TOTAL=$((TOTAL + SZ))
-            printf "%-24s %10s B\n" "$f" "$SZ"
-        fi
-    done
-    printf "%-24s %10s B\n" "合计" "$TOTAL"
-    if [[ "$TOTAL" -gt 1048576 ]]; then
-        echo "!!! 超过 1 MB 预算，请按白皮书 6.1 回退"
-    else
-        echo "体积在 1 MB 预算内 ✓"
-    fi
-    exit 0
+echo "== [3/5] 打包 JAR（classes.bin + 资源） =="
+python3 "$ROOT/scripts/packjar.py" "$CLASSES" \
+    "$ROOT/launcher-java/src/main/resources" "$DIST/linux/launcher.jar"
+WIN_NATIVE="$BUILD/native-windows"
+mkdir -p "$WIN_NATIVE"
+if [[ -f "$DIST/windows/mc_download.dll" ]]; then
+    mv -f "$DIST/windows/mc_download.dll" "$WIN_NATIVE/mc_download.dll"
 fi
+# 单文件 EXE 不再需要散落的 jar / bat
+rm -f "$DIST/windows/launcher.jar" "$DIST/windows/run.bat"
 
-echo "== [2/4] 构建 Java (Maven) =="
-PROFILES=()
-[[ "$USE_PROGUARD" -eq 1 ]] && PROFILES+=(proguard)
-[[ "$USE_FEMTOJAR" -eq 1 ]] && PROFILES+=(femtojar)
-if [[ "${#PROFILES[@]}" -gt 0 ]]; then
-    MVN_PROFILES="-P$(IFS=,; echo "${PROFILES[*]}")"
-    if [[ "$USE_PROGUARD" -eq 1 ]] && java -version 2>&1 | grep -qE '"9\.|"1[0-9]\.|"2[0-9]\.'; then
-        echo "     !!! 警告：ProGuard 需要 JDK 8 的 rt.jar；当前 JDK 9+ 下会失败。"
-        echo "     !!! 请改用 --no-proguard，或在 JDK 8 下执行，或将 proguard.pro 的 libs 切换为 jmods。"
+echo "== [4/5] 打包单文件 EXE（JAR + DLL 全部内嵌） =="
+if [[ "$DO_EXE" -eq 1 ]]; then
+    if [[ ! -f "$WIN_NATIVE/mc_download.dll" ]]; then
+        # 没有 Windows 原生库时，尝试用 cargo-xwin 现场交叉编译
+        if command -v cargo-xwin >/dev/null 2>&1; then
+            echo "     交叉编译 Windows DLL（cargo-xwin）"
+            (cd "$ROOT/native-rust" && cargo xwin build --release --target x86_64-pc-windows-msvc)
+            cp "$ROOT/native-rust/target/x86_64-pc-windows-msvc/release/mc_download.dll" \
+                "$WIN_NATIVE/mc_download.dll"
+        fi
+    fi
+    if [[ -f "$WIN_NATIVE/mc_download.dll" ]]; then
+        python3 "$ROOT/scripts/packjar.py" "$CLASSES" \
+            "$ROOT/launcher-java/src/main/resources" "$BUILD/launcher.exe.jar" \
+            --native="$WIN_NATIVE/mc_download.dll"
+        "$ROOT/scripts/get-launch4j.sh"
+        L4J="$BUILD/launch4j"
+        sed -e "s|<jar>launcher.exe.jar</jar>|<jar>$BUILD/launcher.exe.jar</jar>|" \
+            -e "s|<outfile>忘却的旋律.exe</outfile>|<outfile>$DIST/windows/忘却的旋律.exe</outfile>|" \
+            -e "s|<icon>assets/original/mclauncher.ico</icon>|<icon>$ROOT/assets/original/mclauncher.ico</icon>|" \
+            "$ROOT/scripts/launch4j-single.xml" > "$BUILD/launch4j-single.xml"
+        java -cp "$L4J/launch4j.jar:$L4J/launch4j-core.jar:$L4J/lib/xstream.jar:$L4J/lib/xmlpull.jar:$L4J/lib/kxml2.jar" \
+            net.sf.launch4j.Main "$BUILD/launch4j-single.xml" 2>&1 \
+            | grep -E "Successfully created|BuilderException|ExecException|Error" || true
+        if [[ -f "$DIST/windows/忘却的旋律.exe" ]]; then
+            echo "     -> dist/windows/忘却的旋律.exe"
+        else
+            echo "     !!! EXE 生成失败（见上面的 Launch4j 输出）"
+        fi
+    else
+        echo "     !!! 缺少 Windows 原生库，跳过单 EXE"
     fi
 else
-    MVN_PROFILES=""
-fi
-(cd "$ROOT/launcher-java" && mvn -q clean package $MVN_PROFILES)
-cp "$ROOT/launcher-java/target/launcher.jar" "$DIST/launcher.jar"
-echo "     -> $DIST/launcher.jar"
-
-echo "== [3/4] Launch4j 生成 EXE =="
-if [[ "$DO_LAUNCH4J" -eq 1 ]]; then
-    if command -v launch4j >/dev/null 2>&1; then
-        (cd "$DIST" && launch4j "$ROOT/scripts/launch4j.xml")
-        echo "     -> $DIST/忘却的旋律.exe"
-    else
-        echo "     !!! 未找到 launch4j，跳过 EXE 生成（可在 dist/ 下手动运行）"
-    fi
+    echo "     已跳过（--no-exe）"
 fi
 
-echo "== [4/4] 体积校验 =="
-TOTAL=0
-for f in "忘却的旋律.exe" "launcher.jar" "$LIB"; do
-    if [[ -f "$DIST/$f" ]]; then
-        SZ=$(stat -c%s "$DIST/$f" 2>/dev/null || stat -f%z "$DIST/$f")
-        TOTAL=$((TOTAL + SZ))
-        printf "%-24s %10s B\n" "$f" "$SZ"
+echo "== [5/5] 体积校验 =="
+size_of() { stat -c%s "$1" 2>/dev/null || stat -f%z "$1"; }
+WIN_TOTAL=0
+LINUX_TOTAL=0
+if [[ -f "$DIST/windows/忘却的旋律.exe" ]]; then
+    SZ=$(size_of "$DIST/windows/忘却的旋律.exe")
+    WIN_TOTAL=$((WIN_TOTAL + SZ))
+    printf "%-34s %10s B\n" "dist/windows/忘却的旋律.exe" "$SZ"
+fi
+for f in "launcher.jar" "$LIB" "run.sh"; do
+    if [[ -f "$DIST/linux/$f" ]]; then
+        SZ=$(size_of "$DIST/linux/$f")
+        LINUX_TOTAL=$((LINUX_TOTAL + SZ))
+        printf "%-34s %10s B\n" "dist/linux/$f" "$SZ"
     fi
 done
-printf "%-24s %10s B\n" "合计" "$TOTAL"
-if [[ "$TOTAL" -gt 1048576 ]]; then
-    echo "!!! 超过 1 MB 预算，请按白皮书 6.1 回退"
-else
-    echo "体积在 1 MB 预算内 ✓"
-fi
+printf "%-34s %10s B\n" "Windows 单文件合计" "$WIN_TOTAL"
+printf "%-34s %10s B\n" "Linux 合计" "$LINUX_TOTAL"
+STATUS=0
+[[ "$WIN_TOTAL" -gt 1048576 ]] && { echo "!!! Windows EXE 超过 1 MB 预算"; STATUS=1; }
+[[ "$LINUX_TOTAL" -gt 1048576 ]] && { echo "!!! Linux 发行物超过 1 MB 预算"; STATUS=1; }
+[[ "$STATUS" -eq 0 ]] && echo "体积均在 1 MB 预算内 ✓"

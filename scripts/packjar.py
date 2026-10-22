@@ -2,7 +2,7 @@
 """把编译好的 class 目录 + 资源目录打包成单 JAR（跨文件共享压缩流）。
 
 用法：
-    python3 scripts/packjar.py <classes-dir> <resources-dir> <output.jar>
+    python3 scripts/packjar.py <classes-dir> <resources-dir> <output.jar> [--native=<dll|so>]
 
 与 `jar cf` 的区别：除 Boot / OptiFineHeadless 等需要以普通 class 形式存在的类之外，
 其余 class 会拼成一条数据流用 Deflater(9) 整体压缩为 `classes.bin`，
@@ -80,11 +80,28 @@ def collect_resources(resources_dir):
     return result
 
 
+def collect_native(native_path):
+    """把 mc_download.dll / .so 放进 JAR 的 native/ 目录（单 EXE 版用）。"""
+    if not native_path:
+        return None
+    path = os.path.abspath(native_path)
+    if not os.path.isfile(path):
+        print(f"! native library not found: {path}")
+        return None
+    with open(path, "rb") as handle:
+        return (os.path.basename(path), handle.read())
+
+
 def main():
-    if len(sys.argv) < 4:
+    args = [a for a in sys.argv[1:] if not a.startswith("--")]
+    native = None
+    for a in sys.argv[1:]:
+        if a.startswith("--native="):
+            native = a.split("=", 1)[1]
+    if len(args) < 3:
         print(__doc__)
         return 2
-    classes_dir, resources_dir, out_jar = sys.argv[1], sys.argv[2], sys.argv[3]
+    classes_dir, resources_dir, out_jar = args[0], args[1], args[2]
     loose, packed = collect_classes(classes_dir)
     blob = build_blob(packed)
     resources = collect_resources(resources_dir)
@@ -102,6 +119,11 @@ def main():
         for path, data in loose:
             jar.writestr(path, data)
         jar.writestr("classes.bin", blob)
+        embedded = collect_native(native)
+        if embedded is not None:
+            name, data = embedded
+            jar.writestr(f"native/{name}", data, compress_type=zipfile.ZIP_DEFLATED)
+            print(f"native: {name} ({len(data)} B -> compressed)")
         for path, data in resources:
             jar.writestr(path, data)
 

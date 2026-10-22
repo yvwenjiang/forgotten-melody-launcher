@@ -30,6 +30,9 @@ public final class NativeCore {
         } catch (Throwable ignored) {
             loaded = loadBesideJar();
         }
+        if (!loaded) {
+            loaded = loadFromJar();
+        }
         AVAILABLE = loaded;
     }
 
@@ -59,6 +62,56 @@ public final class NativeCore {
             return false;
         } catch (Throwable ignored) {
             return false;
+        }
+    }
+
+    /**
+     * 单 EXE 版本：原生库被打进 JAR 的 {@code native/} 目录，
+     * 首次运行时释放到启动器缓存目录再 {@code System.load}。
+     */
+    private static boolean loadFromJar() {
+        String mapped = System.mapLibraryName("mc_download");
+        java.io.InputStream in = null;
+        try {
+            in = NativeCore.class.getResourceAsStream("/native/" + mapped);
+            if (in == null) {
+                return false;
+            }
+            File dir = new File(com.forgottenmelody.mc.Paths.cache(),
+                    "native" + File.separator + mapped.replace('.', '_'));
+            if (!dir.isDirectory() && !dir.mkdirs() && !dir.isDirectory()) {
+                return false;
+            }
+            File target = new File(dir, mapped);
+            if (!target.isFile() || target.length() == 0) {
+                File tmp = new File(dir, mapped + ".tmp");
+                java.io.OutputStream out = new java.io.FileOutputStream(tmp);
+                try {
+                    byte[] buf = new byte[65536];
+                    int n;
+                    while ((n = in.read(buf)) > 0) {
+                        out.write(buf, 0, n);
+                    }
+                } finally {
+                    out.close();
+                }
+                if (!tmp.renameTo(target)) {
+                    tmp.delete();
+                    return false;
+                }
+            }
+            System.load(target.getAbsolutePath());
+            return true;
+        } catch (Throwable ignored) {
+            return false;
+        } finally {
+            if (in != null) {
+                try {
+                    in.close();
+                } catch (Exception ignored) {
+                    // 忽略。
+                }
+            }
         }
     }
 
