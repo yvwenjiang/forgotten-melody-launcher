@@ -306,20 +306,35 @@ public final class RetroFrame extends JFrame {
         return img;
     }
 
+    /**
+     * 与新版主界面完全一致的背景绘制（同一张图 + 同一套渐变）。
+     *
+     * <p>切换动画只覆盖右下角，背景必须“看起来没动”，所以这里的缩放与压暗
+     * 参数与 {@link MainFrame} 的 BackgroundPanel 保持一致。
+     */
     private void paintBackground(Graphics2D g) {
         int w = getWidth();
         int h = getHeight();
         g.setRenderingHint(RenderingHints.KEY_INTERPOLATION,
                 RenderingHints.VALUE_INTERPOLATION_BILINEAR);
-        if (background == null) {
-            g.setColor(new Color(0x2C, 0x3E, 0x50));
+        if (background != null) {
+            double scale = Math.max((double) w / background.getWidth(),
+                    (double) h / background.getHeight());
+            int dw = (int) Math.round(background.getWidth() * scale);
+            int dh = (int) Math.round(background.getHeight() * scale);
+            g.drawImage(background, (w - dw) / 2, (h - dh) / 2, dw, dh, null);
+        } else {
+            g.setColor(new Color(0x22, 0x1E, 0x20));
             g.fillRect(0, 0, w, h);
-            return;
         }
-        double scale = Math.max(w / (double) background.getWidth(), h / (double) background.getHeight());
-        int dw = (int) Math.ceil(background.getWidth() * scale);
-        int dh = (int) Math.ceil(background.getHeight() * scale);
-        g.drawImage(background, (w - dw) / 2, (h - dh) / 2, dw, dh, null);
+        g.setPaint(new java.awt.GradientPaint(0, 0, new Color(8, 6, 8, 150),
+                0, h * 0.30f, new Color(8, 6, 8, 0)));
+        g.fillRect(0, 0, w, h);
+        g.setPaint(new java.awt.GradientPaint(0, h * 0.35f, new Color(8, 6, 8, 0),
+                0, h, new Color(8, 6, 8, 215)));
+        g.fillRect(0, 0, w, h);
+        g.setColor(new Color(0, 0, 0, 40));
+        g.fillRect(0, 0, w, h);
     }
 
     private static BufferedImage loadBackground() {
@@ -343,19 +358,21 @@ public final class RetroFrame extends JFrame {
         return null;
     }
 
-    /** 2014 界面首次进入时的提示：是否以后都用这个界面。 */
+    /**
+     * 动画结束后询问：是否以后每次启动都留在 2014。
+     *
+     * <p>「是」→ 写入 {@code ui_mode=retro}（下次启动直接进经典界面）；
+     * 「否」→ 本次继续使用 2014 界面，但不写配置（下次仍是新版）。
+     */
     void askStayInRetro() {
-        RetroPrompt.ask(this, "是否留在 2014？",
-                "选择「是」后，启动器以后会直接打开这个经典界面；\n"
-                        + "随时可以在「设置 → 换新启动器」回到新版界面。")
-                .ifPresent(stay -> {
-                    if (stay) {
-                        modern.configStore().setUiMode("retro");
-                        modern.configStore().save();
-                    } else {
-                        RetroTransition.switchToModern(this);
-                    }
-                });
+        java.util.Optional<Boolean> answer = RetroPrompt.ask(this,
+                "是否以后每次启动都留在 2014？",
+                "选择「是」会记住这个选择；选择「否」只在本次使用 2014 界面。\n"
+                        + "之后可以在「设置 → 换新启动器」回到新版。");
+        if (answer.isPresent() && Boolean.TRUE.equals(answer.get())) {
+            modern.configStore().setUiMode("retro");
+            modern.configStore().save();
+        }
     }
 
     MainFrame modernController() {

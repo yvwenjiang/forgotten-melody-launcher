@@ -194,8 +194,12 @@ OptiFabric）→ 生成继承加载器版本的版本 JSON，启动时 `--gameDi
   + 账号管理（列表、添加/微软登录、设为当前、删除）+「换新启动器」按钮；
 - 「更新及下载」打开同样的毛玻璃卡片：版本管理与下载、模组和整合包、下载工具、打开游戏目录；
 - 「启动游戏」与版本选择保留在首页，逻辑委托给现代主界面（兼容性检查、结束进程、日志一致）；
-- 切界面时有「岁月流转」动画：全屏覆盖 2014 老照片质感（暖褐渐变 + 竖向光带扫过 +
-  年份 `2026 → 2014` 淡入淡出 + 底部进度线），动画过半时交换窗口。
+- 切界面时**只对右下角操作区**做过渡动画（覆盖区约 372×214，仅占窗口 8.6%）：
+  旧按钮淡出右移、新按钮淡入左滑，中间叠 `rgba(255,255,255,0.35)` 亚克力面板；
+  背景图完全不动（两套界面使用同一张图 + 同一套压暗渐变）。
+- 弹窗时机：动画回调（`ControlTransition` 的完成回调，等价 JavaFX
+  `transition.setOnFinished(...)`）触发后才询问「是否以后每次启动都留在 2014？」，
+  选「是」写入 `ui_mode=retro`，选「否」仅本次生效、不写配置。
 
 **版本隔离（默认开启「完全隔离」）**：`mc.Isolation` 决定每个版本用哪个目录作为
 `--gameDir`，设置页可切换：
@@ -378,9 +382,9 @@ Windows 上的 PowerShell 构建：
   `panic = "abort"` 下 `catch_unwind` 实际不生效（进程直接终止）。本实现的真正防护是
   「库代码内零 panic」——全程 `match` / `?` 显式错误处理，`unwrap`/`expect` 禁用；
   `catch_unwind` 仅作为 dev 构建（默认 unwind）下的额外兜底保留，并已在 `lib.rs` 注释中说明。
-- **体积（实测）**：单文件 `dist/windows/忘却的旋律.exe` **579787 B（566 KB）**
-  （内含 `launcher.exe.jar` 483019 B + Launch4j 头/图标）；Linux `launcher.jar` 316693 B +
-  `libmc_download.so` 419192 B + `run.sh` 233 B = **736118 B（719 KB）**。手段：
+- **体积（实测）**：单文件 `dist/windows/忘却的旋律.exe` **580333 B（567 KB）**
+  （内含 `launcher.exe.jar` 483565 B + Launch4j 头/图标）；Linux `launcher.jar` 317239 B +
+  `libmc_download.so` 419192 B + `run.sh` 233 B = **736664 B（719 KB）**。手段：
   - `scripts/packjar.py`：除 `Boot` 与 `OptiFineHeadless` 外的全部 class 拼成一条
     Deflate 流（`classes.bin`），避免每个 class 独立压缩常量池；`Boot` 在启动时解包并
     用自定义类加载器加载（约 330 KB → 240 KB）。
