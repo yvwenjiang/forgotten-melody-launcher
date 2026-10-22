@@ -201,12 +201,15 @@ OptiFabric）→ 生成继承加载器版本的版本 JSON，启动时 `--gameDi
 - Forge/NeoForge/OptiFine 安装器需要 `launcher_profiles.json`：只在原本不存在时创建，
   安装结束（含失败）立即删除，不在游戏目录留下启动器生成的文件。
 - 安装器进程的工作目录改为缓存目录，`<installer>.jar.log` 不再落到 `.minecraft` 根目录。
-- **可以重复安装同一个版本**，一律自动改名、绝不覆盖：
+- **可以重复安装同一个版本**（含原版），一律自动改名、绝不覆盖：
   - 整合包 / 组合版本：`test-pack-1-0` → `test-pack-1-0-2` → `test-pack-1-0-3`
     （版本目录与实例目录一起检查）；
   - 加载器（Fabric/Quilt/Forge/NeoForge）：复制已有版本目录 + JSON 生成
     `<id>-2`、`<id>-3`（jar 在共享 `libraries/` 里，无需重新下载，约 2 秒）；
-  - OptiFine：同样复制为 `<mc>-OptiFine_<ver>-2`。
+  - OptiFine：同样复制为 `<mc>-OptiFine_<ver>-2`；
+  - **原版**：写一个继承原版的别名版本（`1.8.9` → `1.8.9-2` → `1.8.9-3`），
+    只占几行 JSON，客户端 jar 复用父版本（Java/Rust 两条链路都不会重复下载 10–40 MB），
+    每个别名有独立的存档/配置/模组目录。
   解析逻辑（`baseVersion` / `plainVersion`）已能识别 `-2` 这类副本后缀。
 
 **旧版本（1.6–1.12）安装加速**：Java 回退链路的「运行库下载」与「legacy 资源对象」改为
@@ -338,9 +341,9 @@ Linux/macOS（开发联调）：
   `panic = "abort"` 下 `catch_unwind` 实际不生效（进程直接终止）。本实现的真正防护是
   「库代码内零 panic」——全程 `match` / `?` 显式错误处理，`unwrap`/`expect` 禁用；
   `catch_unwind` 仅作为 dev 构建（默认 unwind）下的额外兜底保留，并已在 `lib.rs` 注释中说明。
-- **体积（实测）**：Windows `launcher.jar` 296331 B + `mc_download.dll` 315392 B + `run.bat`
-  70 B = **611793 B（598 KB）**；Linux `launcher.jar` 296331 B + `libmc_download.so`
-  416032 B + `run.sh` 233 B = **712596 B（696 KB）**。手段：
+- **体积（实测）**：Windows `launcher.jar` 296964 B + `mc_download.dll` 315392 B + `run.bat`
+  70 B = **612426 B（598 KB）**；Linux `launcher.jar` 296964 B + `libmc_download.so`
+  419192 B + `run.sh` 233 B = **716389 B（699 KB）**。手段：
   - `scripts/packjar.py`：除 `Boot` 与 `OptiFineHeadless` 外的全部 class 拼成一条
     Deflate 流（`classes.bin`），避免每个 class 独立压缩常量池；`Boot` 在启动时解包并
     用自定义类加载器加载（约 330 KB → 240 KB）。
@@ -481,6 +484,9 @@ Rust release profile 已启用 `opt-level="z"`、`lto=true`、`codegen-units=1`�
 - [x] 重复安装自动改名：同一 `.mrpack` 连续安装 → `test-pack-1-0-2`、`test-pack-1-0-3`
 - [x] 重复安装加载器：同一 Forge 版本连装 3 次 → 原版、`…-2`、`…-3`（每次约 2–4 s，
   不覆盖原版本），副本 `prepare()` 生成 26 项命令且 `--version` 为新 ID
+- [x] **重复安装原版**：1.8.9 连装两次 → `1.8.9-2`、`1.8.9-3`（只写 98 B 别名 JSON），
+  两条链路都复用父版本客户端：`cp0=…/versions/1.8.9/1.8.9.jar`，
+  别名目录内只有 `<id>.json` 与 natives，不再重复下载 8.4 MB
 - [x] 重复安装 OptiFine：第二次起复制为 `1.12.2-OptiFine_HD_U_G5-2` / `-3`
 - [x] 版本隔离：默认 `full` → `versions/1.8.9/`；切到 `version` 后 `saves` 为指向
   `.minecraft/saves` 的符号链接（Windows 用 `mklink /J`）；`off` → 游戏根目录

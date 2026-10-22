@@ -9,6 +9,7 @@ import com.forgottenmelody.mc.DownloadSources;
 import com.forgottenmelody.mc.Compatibility;
 import com.forgottenmelody.mc.JavaRuntime;
 import com.forgottenmelody.mc.MinecraftLauncher;
+import com.forgottenmelody.mc.Paths;
 import com.forgottenmelody.mc.ModLoaders;
 import com.forgottenmelody.mc.OptiFine;
 import com.forgottenmelody.mc.VersionManifest;
@@ -808,6 +809,18 @@ public final class VersionsDialog extends JDialog {
             @Override
             public void run() {
                 try {
+                    // 原版重复安装：已存在同名版本时创建一个继承它的别名版本
+                    // （只写几行 JSON，不复制客户端 jar），从而实现多份独立实例。
+                    String prepareId = mc;
+                    if (type == null && !optifine) {
+                        File baseJson = new File(new File(new File(gameDir, "versions"), mc),
+                                mc + ".json");
+                        if (baseJson.isFile()) {
+                            prepareId = Paths.createAlias(gameDir, mc);
+                            log("原版 " + mc + " 已存在，已创建独立副本：" + prepareId);
+                        }
+                    }
+                    cfg.versionId = prepareId;
                     MinecraftLauncher.prepare(cfg, new MinecraftLauncher.Listener() {
                         @Override
                         public void onLog(String line) {
@@ -825,7 +838,7 @@ public final class VersionsDialog extends JDialog {
                         }
                     }, cancelCheck);
 
-                    String finalId = mc;
+                    String finalId = prepareId;
                     OptiFine.Listener optiListener = new OptiFine.Listener() {
                         @Override
                         public void onLog(String line) {

@@ -98,6 +98,34 @@ public final class Paths {
         return newId;
     }
 
+    /**
+     * 为一个已安装的原版版本创建「别名版本」：{@code 1.8.9} → {@code 1.8.9-2}。
+     *
+     * <p>只写一个继承父版本的 JSON（几行），不复制 10 MB 客户端 jar：
+     * 启动时父版本提供 classpath/参数，游戏目录则是别名自己的，从而实现
+     * 「同一个原版版本装多份、各自独立存档/模组」。
+     *
+     * @return 新版本 ID
+     */
+    public static String createAlias(File gameDir, String parentId) throws java.io.IOException {
+        File versionsDir = new File(gameDir, "versions");
+        String baseId = stripCloneSuffix(parentId);
+        String newId = uniqueId(versionsDir, null, baseId);
+        File dir = new File(versionsDir, newId);
+        if (!dir.isDirectory() && !dir.mkdirs()) {
+            throw new java.io.IOException("无法创建版本目录：" + dir);
+        }
+        java.util.Map<String, Object> json = new java.util.LinkedHashMap<String, Object>();
+        json.put("id", newId);
+        json.put("inheritsFrom", parentId);
+        json.put("type", "release");
+        json.put("releaseTime", new java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssXXX")
+                .format(new java.util.Date()));
+        com.forgottenmelody.util.Text.write(new File(dir, newId + ".json"),
+                com.forgottenmelody.util.Json.stringify(json));
+        return newId;
+    }
+
     /** 去掉重复安装产生的 {@code -2}/{@code -3}… 后缀。 */
     public static String stripCloneSuffix(String id) {
         String value = id;

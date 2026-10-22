@@ -257,6 +257,8 @@ pub struct Version {
     pub asset_index: Option<Download>,
     pub asset_index_id: Option<String>,
     pub client: Option<Download>,
+    /// 该版本 JSON 自身是否声明了 downloads.client（继承来的不算）。
+    pub own_client: bool,
     pub jar_name: Option<String>,
     pub inherits_from: Option<String>,
     pub libraries: Vec<Library>,
@@ -321,6 +323,7 @@ impl Version {
                 .cloned(),
             asset_index,
             asset_index_id,
+            own_client: client.is_some(),
             client,
             jar_name: Some(jar_name),
             inherits_from: v

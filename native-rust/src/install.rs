@@ -108,18 +108,32 @@ pub fn install(opts: &InstallOptions, rep: &dyn Reporter) -> Result<InstallResul
     let mut native_jars: Vec<PathBuf> = Vec::new();
     let mut client_jar: Option<PathBuf> = None;
 
-    if let Some(client) = &merged.client {
-        let name = merged
-            .jar_name
-            .clone()
-            .unwrap_or_else(|| format!("{}.jar", merged.id));
-        let dest = versions_dir.join(&name);
-        client_jar = Some(dest.clone());
-        push_task(&mut tasks, opts, "客户端", dest, client);
-    } else if let Some(jar_name) = &merged.jar_name {
-        let local = versions_dir.join(jar_name);
-        if local.is_file() {
-            client_jar = Some(local);
+    let versions_root = game_dir.join("versions");
+    if merged.own_client {
+        if let Some(client) = &merged.client {
+            let name = merged
+                .jar_name
+                .clone()
+                .unwrap_or_else(|| format!("{}.jar", merged.id));
+            let dest = versions_dir.join(&name);
+            client_jar = Some(dest.clone());
+            push_task(&mut tasks, opts, "客户端", dest, client);
+        }
+    } else {
+        // 别名版本 / 整合包 / 组合版本：复用父版本已下载的客户端 jar，
+        // 不再重复下载 10–40 MB。
+        let ancestors: Vec<String> = chain.iter().skip(1).map(|v| v.id.clone()).collect();
+        client_jar = find_inherited_client(&versions_root, &versions_dir, &ancestors);
+        if client_jar.is_none() {
+            if let Some(client) = &merged.client {
+                let name = merged
+                    .jar_name
+                    .clone()
+                    .unwrap_or_else(|| format!("{}.jar", merged.id));
+                let dest = versions_dir.join(&name);
+                client_jar = Some(dest.clone());
+                push_task(&mut tasks, opts, "客户端", dest, client);
+            }
         }
     }
     // 官方启动器把客户端 jar 放在类路径首位；缺失会导致 ClassNotFoundException。
@@ -388,6 +402,38 @@ fn parse_manifest(text: &str) -> Result<Vec<ManifestEntry>, String> {
         }
     }
     Ok(out)
+}
+
+/// 在自己目录或祖先版本目录（继承链）里找可用的客户端 jar。
+fn find_inherited_client(versions_root: &Path, own_dir: &Path, ancestors: &[String]) -> Option<PathBuf> {
+    let jar_in = |dir: &Path| -> Option<PathBuf> {
+        let entries = fs::read_dir(dir).ok()?;
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+            let lower = name.to_ascii_lowercase();
+            if path.is_file() && lower.ends_with(".jar") && !lower.contains("natives") {
+                return Some(path);
+            }
+        }
+        None
+    };
+    // 1) 自己目录里已有 jar（复制来的副本可能自带）
+    if let Some(found) = jar_in(own_dir) {
+        return Some(found);
+    }
+    // 2) 沿继承链向上找祖先版本目录
+    for id in ancestors {
+        let dir = versions_root.join(id);
+        let candidate = dir.join(format!("{id}.jar"));
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+        if let Some(found) = jar_in(&dir) {
+            return Some(found);
+        }
+    }
+    None
 }
 
 /// 读取资源索引，返回 (legacy 虚拟目录 / None, [(key, hash, size)])。

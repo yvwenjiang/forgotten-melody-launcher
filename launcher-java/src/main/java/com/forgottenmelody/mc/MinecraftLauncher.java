@@ -433,8 +433,18 @@ public final class MinecraftLauncher {
             l.onLog("客户端已存在：" + vi.jarName);
             return;
         }
+        // 本版本自己的 JSON 未声明 downloads.client（别名版本/整合包/组合版本）时，
+        // 直接复用父版本已经下载好的客户端 jar，避免重复下载 10–40 MB。
+        if (!declaresOwnClient(versionsDir, vi.id)) {
+            File inherited = vi.inheritsFrom == null || vi.inheritsFrom.isEmpty()
+                    ? null : findClientJar(versionsDir, vi.inheritsFrom, 0);
+            if (inherited != null && inherited.isFile()) {
+                l.onLog("使用继承的客户端：" + inherited.getParentFile().getName()
+                        + "/" + inherited.getName());
+                return;
+            }
+        }
         if (vi.clientUrl == null || vi.clientUrl.isEmpty()) {
-            // 整合包/组合版本（如 Forge + OptiFine）沿用父版本的客户端 jar。
             File inherited = findClientJar(versionsDir, vi.id, 0);
             if (inherited != null && inherited.isFile()) {
                 l.onLog("使用继承的客户端：" + inherited.getParentFile().getName()
@@ -445,6 +455,23 @@ public final class MinecraftLauncher {
         }
         downloadIfNeeded(source.rewrite(vi.clientUrl), vi.clientUrl, ownJar, vi.clientSize,
                 segments, l, cancel);
+    }
+
+    /** 该版本的 JSON 是否自己声明了 {@code downloads.client}。 */
+    static boolean declaresOwnClient(File versionsDir, String id) {
+        File json = new File(new File(versionsDir, id), id + ".json");
+        if (!json.isFile()) {
+            return false;
+        }
+        try {
+            Map<String, Object> m = Json.obj(Json.parse(
+                    new String(readFile(json), "UTF-8")));
+            Map<String, Object> downloads = m == null ? null : Json.obj(m.get("downloads"));
+            Map<String, Object> client = downloads == null ? null : Json.obj(downloads.get("client"));
+            return client != null && Json.str(client.get("url")) != null;
+        } catch (Exception e) {
+            return false;
+        }
     }
 
     /**
