@@ -3,10 +3,10 @@ package com.forgottenmelody.ui;
 import javax.swing.BorderFactory;
 import javax.swing.JLabel;
 import javax.swing.JList;
+import javax.swing.JComponent;
 import javax.swing.JPanel;
 import javax.swing.ListCellRenderer;
 import javax.swing.SwingUtilities;
-import javax.swing.Timer;
 import javax.swing.plaf.basic.BasicComboPopup;
 import java.awt.Color;
 import java.awt.Component;
@@ -27,17 +27,21 @@ import java.awt.image.BufferedImage;
  */
 final class RetroComboPopup extends BasicComboPopup {
 
-    private final RetroFrame frame;
+    private static final Color GLASS = new Color(0xE3, 0xE9, 0xED);
+
+    /** 创建时 combo 可能还没加进窗口，因此帧引用改为绘制时惰性获取。 */
+    private RetroFrame frame;
     private final GlassRenderer renderer = new GlassRenderer();
-    private float appear = 1f;
 
     RetroComboPopup(javax.swing.JComboBox<?> combo) {
         super(combo);
-        Window window = SwingUtilities.getWindowAncestor(combo);
-        frame = window instanceof RetroFrame ? (RetroFrame) window : null;
+        frame = frameOf(combo);
 
         setBorder(BorderFactory.createLineBorder(new Color(255, 255, 255, 210), 1));
-        setOpaque(false);
+        // 自身不透明并填玻璃色：外层 PopupFactory 的 JPanel 默认 #EEEEEE，
+        // 一旦有空隙就会露出“白块”。
+        setOpaque(true);
+        setBackground(GLASS);
 
         JList<?> list = getList();
         list.setOpaque(false);
@@ -69,33 +73,74 @@ final class RetroComboPopup extends BasicComboPopup {
         return (ListCellRenderer) renderer;
     }
 
+    private static RetroFrame frameOf(javax.swing.JComboBox<?> combo) {
+        Window window = SwingUtilities.getWindowAncestor(combo);
+        return window instanceof RetroFrame ? (RetroFrame) window : null;
+    }
+
     @Override
     protected javax.swing.JScrollPane createScroller() {
         javax.swing.JScrollPane sp = super.createScroller();
         sp.setOpaque(false);
         sp.setBorder(null);
+        sp.setViewportBorder(null);
         sp.getViewport().setOpaque(false);
         sp.getViewport().setScrollMode(javax.swing.JViewport.SIMPLE_SCROLL_MODE);
+        javax.swing.JScrollBar bar = sp.getVerticalScrollBar();
+        bar.setOpaque(false);
+        bar.setPreferredSize(new java.awt.Dimension(10, 10));
+        bar.setUnitIncrement(26);
+        bar.setUI(new GlassScrollBarUI());
         return sp;
     }
 
     @Override
-    public void show() {
-        super.show();
-        // 只做淡入，不移动窗口：移动会覆盖 BasicComboPopup 算好的弹出位置，
-        // 之前“跑到屏幕左上角”就是 setLocation(0,0) 造成的。
-        appear = 0f;
-        final long start = System.currentTimeMillis();
-        final Timer timer = new Timer(16, null);
-        timer.addActionListener(e -> {
-            float t = Math.min(1f, (System.currentTimeMillis() - start) / 150f);
-            appear = t;
-            repaint();
-            if (t >= 1f) {
-                ((Timer) e.getSource()).stop();
-            }
-        });
-        timer.start();
+    public int getPopupHeightForRowCount(int maxRowCount) {
+        // 按实际条目数给高度：3 个版本就只占 3 行，避免出现滚动条（白条）
+        int rows = Math.max(1, Math.min(maxRowCount, comboBox.getItemCount()));
+        return rows * 28 + 8;
+    }
+
+    /** 极简玻璃滚动条：无箭头按钮、透明轨道、半透明白色滑块。 */
+    private static final class GlassScrollBarUI extends javax.swing.plaf.basic.BasicScrollBarUI {
+        @Override
+        protected void configureScrollBarColors() {
+            thumbColor = new Color(255, 255, 255, 150);
+            trackColor = new Color(255, 255, 255, 40);
+        }
+
+        @Override
+        protected javax.swing.JButton createDecreaseButton(int orientation) {
+            return zeroButton();
+        }
+
+        @Override
+        protected javax.swing.JButton createIncreaseButton(int orientation) {
+            return zeroButton();
+        }
+
+        private javax.swing.JButton zeroButton() {
+            javax.swing.JButton b = new javax.swing.JButton();
+            b.setPreferredSize(new java.awt.Dimension(0, 0));
+            b.setMinimumSize(new java.awt.Dimension(0, 0));
+            b.setMaximumSize(new java.awt.Dimension(0, 0));
+            b.setBorder(null);
+            return b;
+        }
+
+        @Override
+        protected void paintTrack(Graphics g, JComponent c, Rectangle trackBounds) {
+            // 透明轨道
+        }
+
+        @Override
+        protected void paintThumb(Graphics g, JComponent c, Rectangle thumbBounds) {
+            Graphics2D g2 = (Graphics2D) g.create();
+            g2.setColor(new Color(255, 255, 255, 140));
+            g2.fillRoundRect(thumbBounds.x + 2, thumbBounds.y + 2,
+                    Math.max(1, thumbBounds.width - 4), Math.max(1, thumbBounds.height - 4), 6, 6);
+            g2.dispose();
+        }
     }
 
     @Override
@@ -104,6 +149,10 @@ final class RetroComboPopup extends BasicComboPopup {
         g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
         int w = getWidth();
         int h = getHeight();
+        if (frame == null) {
+            frame = frameOf(comboBox);
+        }
+        boolean frosted = false;
         // 真毛玻璃：把主窗口背景的模糊版本裁到弹出层位置
         if (frame != null) {
             BufferedImage bg = frame.blurredBackground();
@@ -119,22 +168,28 @@ final class RetroComboPopup extends BasicComboPopup {
                     int x2 = Math.min(bg.getWidth(), x1 + w);
                     int y2 = Math.min(bg.getHeight(), y1 + h);
                     if (x2 > x1 && y2 > y1) {
-                        g2.drawImage(bg, 0, 0, x2 - x1, y2 - y1, x1, y1, x2, y2, null);
+                        // 弹窗可能超出窗口下边界：把裁剪区域拉伸铺满整个弹窗，
+                        // 这样每一行都有模糊背景，不会出现“上暗下白”。
+                        g2.drawImage(bg, 0, 0, w, h, x1, y1, x2, y2, null);
+                        frosted = true;
                     }
                 } catch (Exception ignored) {
                     // 窗口尚未显示等：退化为纯色
                 }
             }
         }
-        g2.setColor(new Color(250, 252, 253, 70));
-        g2.fillRect(0, 0, w, h);
-        g2.setColor(new Color(255, 255, 255, 200));
-        g2.drawRect(0, 0, w - 1, h - 1);
-        // 展开过渡：从白色薄纱淡入
-        if (appear < 1f) {
-            g2.setColor(new Color(255, 255, 255, (int) (235 * (1 - appear))));
+        if (!frosted) {
+            // 拿不到背景模糊时用统一的玻璃底色兜底，绝不露出 #EEEEEE
+            g2.setColor(GLASS);
             g2.fillRect(0, 0, w, h);
         }
+        if (frosted) {
+            // 提亮到与闭合下拉一致的浅色玻璃，保证深色文字可读
+            g2.setColor(new Color(250, 252, 253, 152));
+            g2.fillRect(0, 0, w, h);
+        }
+        g2.setColor(new Color(255, 255, 255, 200));
+        g2.drawRect(0, 0, w - 1, h - 1);
         g2.dispose();
         // 不调用 super.paintComponent：JPopupMenu 默认不透明背景会盖掉毛玻璃
     }
@@ -175,7 +230,7 @@ final class RetroComboPopup extends BasicComboPopup {
             g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
             boolean selected = Boolean.TRUE.equals(getClientProperty("selected"));
             boolean hovered = Boolean.TRUE.equals(getClientProperty("hover"));
-            int alpha = selected ? 125 : hovered ? 95 : 55;
+            int alpha = selected ? 130 : hovered ? 95 : 45;
             g2.setColor(new Color(255, 255, 255, alpha));
             g2.fillRect(2, 2, getWidth() - 4, getHeight() - 5);
             g2.setColor(new Color(255, 255, 255, selected ? 210 : 120));

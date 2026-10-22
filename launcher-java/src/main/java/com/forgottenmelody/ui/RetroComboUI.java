@@ -68,8 +68,9 @@ final class RetroComboUI extends BasicComboBoxUI {
                 int x2 = Math.min(bg.getWidth(), x1 + bounds.width);
                 int y2 = Math.min(bg.getHeight(), y1 + bounds.height);
                 if (x2 > x1 && y2 > y1) {
-                    g2.drawImage(bg, bounds.x, bounds.y, bounds.x + (x2 - x1),
-                            bounds.y + (y2 - y1), x1, y1, x2, y2, null);
+                    g2.drawImage(bg, bounds.x, bounds.y,
+                            bounds.x + bounds.width, bounds.y + bounds.height,
+                            x1, y1, x2, y2, null);
                 }
             }
         }
