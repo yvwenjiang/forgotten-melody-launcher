@@ -324,12 +324,28 @@ public final class ModLoaders {
         final String loaderVer = loader;
         l.onLog("准备安装 " + type.displayName + " " + loaderVer + "（Minecraft " + mc + "）");
         switch (type) {
-            case FABRIC:
+            case FABRIC: {
+                String existing = "fabric-loader-" + loaderVer + "-" + mc;
+                if (installed(existing, gameDir)) {
+                    l.onLog("Fabric " + loaderVer + " 已安装（" + existing + "），跳过以免覆盖");
+                    return new Result(existing, loaderVer,
+                            new File(new File(new File(gameDir, "versions"), existing),
+                                    existing + ".json"));
+                }
                 return installFabricLike(source.fabricMetaBase() + V2,
                         "https://meta.fabricmc.net/v2", "fabric", mc, loaderVer, gameDir, l);
-            case QUILT:
+            }
+            case QUILT: {
+                String existing = "quilt-loader-" + loaderVer + "-" + mc;
+                if (installed(existing, gameDir)) {
+                    l.onLog("Quilt " + loaderVer + " 已安装（" + existing + "），跳过以免覆盖");
+                    return new Result(existing, loaderVer,
+                            new File(new File(new File(gameDir, "versions"), existing),
+                                    existing + ".json"));
+                }
                 return installFabricLike(source.quiltMetaBase() + V3,
                         "https://meta.quiltmc.org/v3", "quilt", mc, loaderVer, gameDir, l);
+            }
             case FORGE:
                 return installForgeLike(source.forgeMavenBase()
                                 + "/net/minecraftforge/forge/" + mc + "-" + loaderVer + "/forge-"
@@ -353,10 +369,10 @@ public final class ModLoaders {
      * Forge/NeoForge 安装器要求目标目录里已有 {@code launcher_profiles.json}，
      * 否则直接报 “you need to run the launcher first”。这里补一个最小可用文件。
      */
-    static void ensureLauncherProfiles(File gameDir) throws IOException {
+    static boolean ensureLauncherProfiles(File gameDir) throws IOException {
         File f = new File(gameDir, "launcher_profiles.json");
         if (f.isFile() && f.length() > 0) {
-            return;
+            return false;
         }
         Writer w = new OutputStreamWriter(new FileOutputStream(f), StandardCharsets.UTF_8);
         try {
@@ -364,6 +380,7 @@ public final class ModLoaders {
         } finally {
             w.close();
         }
+        return true;
     }
 
     /** 提前给出「加载器不支持该 MC 版本」的友好提示，而不是把 HTTP 400 抛给用户。 */
@@ -465,14 +482,25 @@ public final class ModLoaders {
         return null;
     }
 
+    private static boolean installed(String versionId, File gameDir) {
+        File json = new File(new File(new File(gameDir, "versions"), versionId),
+                versionId + ".json");
+        return json.isFile() && json.length() > 128;
+    }
+
     private static Result installForgeLike(String url, String officialUrl, String kind, String mcVersion,
                                            String loader, File gameDir, String javaPath, int segments,
                                            Listener l, HttpUtil.CancelCheck cancel) throws Exception {
         String fileName = url.substring(url.lastIndexOf('/') + 1);
+        // 已安装过同一加载器版本时直接复用，避免覆盖用户已有的版本 JSON。
+        String existing = detectInstalledVersion(gameDir, kind, mcVersion, loader);
+        if (existing != null && installed(existing, gameDir)) {
+            l.onLog(kind + " " + loader + " 已安装（" + existing + "），跳过以免覆盖");
+            return new Result(existing, loader,
+                    new File(new File(new File(gameDir, "versions"), existing), existing + ".json"));
+        }
 
-        ensureLauncherProfiles(gameDir);
-
-        File installerDir = new File(gameDir, "installers");
+        File installerDir = Paths.installers();
         if (!installerDir.isDirectory() && !installerDir.mkdirs()) {
             throw new IOException("无法创建目录：" + installerDir);
         }
@@ -530,15 +558,24 @@ public final class ModLoaders {
             return installFromProfile(profile, installer, gameDir, kind, mcVersion, loader, l);
         }
 
+        // 官方安装器要求 launcher_profiles.json 存在；若原本没有，安装结束后删掉，
+        // 保持 .minecraft 目录结构与原来一致（不留下启动器生成的文件）。
+        boolean createdProfiles = ensureLauncherProfiles(gameDir);
         int code = 1;
-        for (int attempt = 1; attempt <= 2; attempt++) {
-            l.onStatus("正在运行 " + kind + " 安装器（第 " + attempt + " 次，会联网下载依赖，请耐心等待）...");
-            code = runInstaller(installer, gameDir, javaPath, kind, l, cancel);
-            if (code == 0) {
-                break;
+        try {
+            for (int attempt = 1; attempt <= 2; attempt++) {
+                l.onStatus("正在运行 " + kind + " 安装器（第 " + attempt + " 次，会联网下载依赖，请耐心等待）...");
+                code = runInstaller(installer, gameDir, javaPath, kind, l, cancel);
+                if (code == 0) {
+                    break;
+                }
+                if (attempt == 1) {
+                    l.onLog(kind + " 安装器第 1 次运行未完成（常见原因：个别库下载超时），自动重试一次");
+                }
             }
-            if (attempt == 1) {
-                l.onLog(kind + " 安装器第 1 次运行未完成（常见原因：个别库下载超时），自动重试一次");
+        } finally {
+            if (createdProfiles) {
+                new File(gameDir, "launcher_profiles.json").delete();
             }
         }
         if (code != 0) {
@@ -564,7 +601,10 @@ public final class ModLoaders {
         cmd.add(gameDir.getAbsolutePath());
 
         ProcessBuilder pb = new ProcessBuilder(cmd);
-        pb.directory(gameDir);
+        // 安装器会把 <installer>.log 写到当前工作目录；用安装器缓存目录作为 cwd，
+        // 避免在 .minecraft 根目录留下日志文件。目标目录仍由 --installClient 指定。
+        File workDir = installer.getParentFile();
+        pb.directory(workDir != null && workDir.isDirectory() ? workDir : gameDir);
         pb.redirectErrorStream(true);
         final Process p = pb.start();
         try {

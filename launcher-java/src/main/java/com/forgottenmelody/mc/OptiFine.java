@@ -219,12 +219,17 @@ public final class OptiFine {
         String tag = loader == null ? "optifine" : loader.id + "-optifine";
         String versionId = (mc + "-" + tag + "-" + rel.type + "_" + rel.patch)
                 .replaceAll("[^A-Za-z0-9._-]", "-");
-        File instanceDir = new File(new File(gameDir, "instances"), versionId);
+        String uniqueId = Paths.uniqueId(new File(gameDir, "versions"), Paths.instances(), versionId);
+        if (!uniqueId.equals(versionId)) {
+            l.onLog("已存在同名的组合版本，自动改名为：" + uniqueId);
+            versionId = uniqueId;
+        }
+        File instanceDir = new File(Paths.instances(), versionId);
         File modsDir = new File(instanceDir, "mods");
         if (!modsDir.isDirectory() && !modsDir.mkdirs()) {
             throw new IOException("无法创建实例目录：" + modsDir);
         }
-        File installerDir = new File(gameDir, "installers");
+        File installerDir = Paths.installers();
         if (!installerDir.isDirectory() && !installerDir.mkdirs()) {
             throw new IOException("无法创建目录：" + installerDir);
         }
@@ -324,7 +329,7 @@ public final class OptiFine {
         l.onLog("OptiFine：Minecraft " + mc + " / " + rel.label()
                 + (rel.forge.isEmpty() ? "" : "（官方建议 " + rel.forge + "）"));
 
-        File installerDir = new File(gameDir, "installers");
+        File installerDir = Paths.installers();
         if (!installerDir.isDirectory() && !installerDir.mkdirs()) {
             throw new IOException("无法创建目录：" + installerDir);
         }
@@ -335,7 +340,14 @@ public final class OptiFine {
             l.onLog("安装器已存在：" + jar.getName());
         }
 
-        ModLoaders.ensureLauncherProfiles(gameDir);
+        // 安装器可能要求 launcher_profiles.json；若原本没有，运行结束后删掉，
+        // 避免在 .minecraft 里留下启动器自己生成的文件。
+        boolean createdProfiles = false;
+        try {
+            createdProfiles = ModLoaders.ensureLauncherProfiles(gameDir);
+        } catch (IOException ignored) {
+            // 安装器自会提示。
+        }
         String self = selfClasspath();
         if (self == null) {
             throw new Exception("无法定位启动器自身，不能运行 OptiFine 安装器。");
@@ -348,7 +360,14 @@ public final class OptiFine {
         cmd.add(gameDir.getAbsolutePath());
 
         l.onStatus("正在运行 OptiFine 安装器…");
-        int code = run(cmd, gameDir, l, cancel);
+        int code;
+        try {
+            code = run(cmd, gameDir, l, cancel);
+        } finally {
+            if (createdProfiles) {
+                new File(gameDir, "launcher_profiles.json").delete();
+            }
+        }
         if (code != 0) {
             throw new Exception("OptiFine 安装器退出码 " + code + "，请查看日志获取原因。");
         }
@@ -388,8 +407,11 @@ public final class OptiFine {
 
     private static int run(List<String> cmd, File gameDir, Listener l, HttpUtil.CancelCheck cancel)
             throws Exception {
+        File installersDir = Paths.installers();
         ProcessBuilder pb = new ProcessBuilder(cmd);
-        pb.directory(gameDir);
+        // 同 Forge：安装器的临时日志落到缓存目录，不污染 .minecraft。
+        File workDir = installersDir;
+        pb.directory(workDir != null && workDir.isDirectory() ? workDir : gameDir);
         pb.redirectErrorStream(true);
         final Process p = pb.start();
         Thread reader = new Thread(new Runnable() {

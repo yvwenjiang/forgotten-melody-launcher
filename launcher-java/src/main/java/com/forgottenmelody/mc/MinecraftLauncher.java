@@ -1173,6 +1173,11 @@ public final class MinecraftLauncher {
         return sb.toString();
     }
 
+    /** 启动器捕获的游戏运行日志位置（在启动器数据目录，不在 .minecraft 内）。 */
+    public static File gameLogFile() {
+        return new File(Paths.logs(), "mclauncher-game.log");
+    }
+
     /** 实际当作游戏目录的路径：整合包实例目录优先。 */
     public static File gameDirectory(Config cfg) {
         if (cfg == null) {
@@ -1323,13 +1328,10 @@ public final class MinecraftLauncher {
             this.commandLine = commandLine;
             Writer writer = null;
             try {
-                File logs = new File(gameDir, "logs");
-                if (!logs.isDirectory()) {
-                    logs.mkdirs();
-                }
+                // 写到启动器自己的日志目录：.minecraft/logs 只应包含游戏本身的日志。
+                File logs = Paths.logs();
                 writer = new BufferedWriter(new OutputStreamWriter(
-                        new FileOutputStream(new File(logs, "mclauncher-game.log"), true),
-                        StandardCharsets.UTF_8));
+                        new FileOutputStream(gameLogFile(), true), StandardCharsets.UTF_8));
                 writer.write("\n===== 启动 " + new java.util.Date() + " =====\n");
                 writer.write(commandLine);
                 writer.write("\n");

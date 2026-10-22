@@ -753,8 +753,9 @@ public final class MainFrame extends JFrame {
                     new MessageDialog(MainFrame.this, "游戏异常退出",
                             "退出码 " + code + "\n\n" + analysis
                                     + "\n\n最近输出：\n" + tail
-                                    + "\n完整日志：" + new File(new File(gameDir, "logs"),
-                                    "mclauncher-game.log").getAbsolutePath(), true).setVisible(true);
+                                    + "\n完整日志："
+                                    + MinecraftLauncher.gameLogFile().getAbsolutePath(), true)
+                            .setVisible(true);
                 } else {
                     setStatus("游戏已退出", Theme.STATUS_OK);
                     log("游戏已退出（代码 0）");
@@ -765,7 +766,7 @@ public final class MainFrame extends JFrame {
 
     /** 读取最近的游戏日志（最多 60 KB），供报错分析使用。 */
     private String readGameLog() {
-        File logFile = new File(new File(gameDir, "logs"), "mclauncher-game.log");
+        File logFile = MinecraftLauncher.gameLogFile();
         if (!logFile.isFile()) {
             return "";
         }

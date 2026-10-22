@@ -180,6 +180,18 @@ OptiFabric）→ 生成继承加载器版本的版本 JSON，启动时 `--gameDi
   验证并缓存，缺少中文字体的机器会给出控制台提示而不是静默显示方框；日志窗口改用
   带中文字形的等宽字体。
 
+**不修改 `.minecraft` 结构 / 重复安装不覆盖**：
+- 非标准内容全部移到启动器数据目录 `~/.forgotten-melody/`：
+  整合包与组合版本实例 `instances/`、安装器缓存 `cache/installers/`、
+  启动器捕获的游戏日志 `logs/mclauncher-game.log`。`.minecraft` 里只留下
+  `versions/`、`libraries/`、`assets/`、`mods/` 这些其他启动器认识的标准目录。
+- Forge/NeoForge/OptiFine 安装器需要 `launcher_profiles.json`：只在原本不存在时创建，
+  安装结束（含失败）立即删除，不在游戏目录留下启动器生成的文件。
+- 安装器进程的工作目录改为缓存目录，`<installer>.jar.log` 不再落到 `.minecraft` 根目录。
+- 重复安装同名整合包 / 组合版本时自动改名：`test-pack-1-0` → `test-pack-1-0-2` →
+  `test-pack-1-0-3`（版本目录与实例目录一起检查），不再覆盖已有文件；
+  重复安装同一加载器版本则直接复用并提示“跳过以免覆盖”。
+
 **旧版本（1.6–1.12）安装加速**：Java 回退链路的「运行库下载」与「legacy 资源对象」改为
 并发（4–16 路）+ 聚合进度，并复用 `BulkDownload` 的镜像→官方回退；legacy 虚拟资源目录
 在下载完成后本地复制生成。实测（全部走 Java 链路、无原生库）：
@@ -309,9 +321,9 @@ Linux/macOS（开发联调）：
   `panic = "abort"` 下 `catch_unwind` 实际不生效（进程直接终止）。本实现的真正防护是
   「库代码内零 panic」——全程 `match` / `?` 显式错误处理，`unwrap`/`expect` 禁用；
   `catch_unwind` 仅作为 dev 构建（默认 unwind）下的额外兜底保留，并已在 `lib.rs` 注释中说明。
-- **体积（实测）**：Windows `launcher.jar` 291831 B + `mc_download.dll` 315392 B + `run.bat`
-  70 B = **607293 B（593 KB）**；Linux `launcher.jar` 291831 B + `libmc_download.so`
-  416032 B = **708096 B（691 KB）**。手段：
+- **体积（实测）**：Windows `launcher.jar` 293159 B + `mc_download.dll` 315392 B + `run.bat`
+  70 B = **608621 B（594 KB）**；Linux `launcher.jar` 293159 B + `libmc_download.so`
+  416032 B + `run.sh` 233 B = **709424 B（693 KB）**。手段：
   - `scripts/packjar.py`：除 `Boot` 与 `OptiFineHeadless` 外的全部 class 拼成一条
     Deflate 流（`classes.bin`），避免每个 class 独立压缩常量池；`Boot` 在启动时解包并
     用自定义类加载器加载（约 330 KB → 240 KB）。
@@ -444,7 +456,13 @@ Rust release profile 已启用 `opt-level="z"`、`lto=true`、`codegen-units=1`�
 - [x] 模组管理对话框：列出模组元数据、启用状态与计数，按钮可用性正确
 - [x] 打包 JAR：`Boot.verifyAll()` 定义全部 201 个类、`NativeCore.isAvailable()=true`、
   离屏渲染 945×582 正常、`OptiFineHeadless` 仍可被子进程直接启动
-- [x] 体积：Windows 合计 607293 B（593 KB）；Linux 合计 708096 B（691 KB，so 416032 B）
+- [x] 体积：Windows 合计 608621 B（594 KB）；Linux 合计 709424 B（693 KB，so 416032 B）
+- [x] `.minecraft` 结构不变：Forge 1.12.2 安装后根目录仅有 `versions/libraries/assets`，
+  无 `installers/`、无 `launcher_profiles.json`、无安装器日志
+- [x] 整合包实例位于 `~/.forgotten-melody/instances/`，游戏日志位于
+  `~/.forgotten-melody/logs/mclauncher-game.log`（游戏目录不再生成 `logs/`）
+- [x] 重复安装自动改名：同一 `.mrpack` 连续安装 → `test-pack-1-0-2`、`test-pack-1-0-3`；
+  重复安装同一 Forge 版本 → 「已安装，跳过以免覆盖」（12.7 s → 2.2 s）
 - [x] 旧版下载加速（Java 链路、无原生库）：1.6.4（legacy 虚拟索引 1120 文件）38.6 s、
   1.7.10 66.1 s、1.8.9 46.8 s；运行库与资源对象均并发下载
 - [x] 旧版 Forge 安装：1.8.9 + 11.15.1.2318（13.4 s）、1.7.10 + 10.13.4.1614（4.7 s），

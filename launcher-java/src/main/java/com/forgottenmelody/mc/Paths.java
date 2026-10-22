@@ -1,0 +1,83 @@
+package com.forgottenmelody.mc;
+
+import java.io.File;
+
+/**
+ * 启动器自身的数据目录（放在游戏目录之外）。
+ *
+ * <p>另一个启动器（官方 / HMCL / PCL 等）只认识 {@code .minecraft} 里的标准结构
+ * （{@code versions/}、{@code libraries/}、{@code assets/}、{@code mods/}、{@code logs/}）。
+ * 启动器自己的缓存、安装器、整合包实例、运行日志如果写进 {@code .minecraft}，
+ * 会让目录看起来「被改过」，也容易被其他启动器/清理工具误删。
+ *
+ * <p>因此这些**非标准**内容统一放到 {@code ~/.forgotten-melody/}：
+ * <ul>
+ *   <li>{@code instances/}：整合包 / 加载器+OptiFine 组合版本的独立游戏目录；</li>
+ *   <li>{@code cache/installers/}：Forge/NeoForge/OptiFine 安装器缓存；</li>
+ *   <li>{@code logs/}：启动器捕获的游戏输出；</li>
+ *   <li>{@code cache/}：版本清单缓存等。</li>
+ * </ul>
+ */
+public final class Paths {
+
+    public static final String DIR_NAME = ".forgotten-melody";
+
+    private Paths() {
+    }
+
+    /** 启动器数据根目录。 */
+    public static File root() {
+        File dir = new File(System.getProperty("user.home", "."), DIR_NAME);
+        if (!dir.isDirectory()) {
+            dir.mkdirs();
+        }
+        return dir;
+    }
+
+    /** 整合包 / 组合版本的独立实例目录。 */
+    public static File instances() {
+        return sub("instances");
+    }
+
+    /** 安装器缓存目录。 */
+    public static File installers() {
+        return sub("cache" + File.separator + "installers");
+    }
+
+    /** 启动器日志目录。 */
+    public static File logs() {
+        return sub("logs");
+    }
+
+    /** 启动器缓存目录（版本清单等）。 */
+    public static File cache() {
+        return sub("cache");
+    }
+
+    private static File sub(String relative) {
+        File dir = new File(root(), relative);
+        if (!dir.isDirectory()) {
+            dir.mkdirs();
+        }
+        return dir;
+    }
+
+    /**
+     * 给重复的版本/实例挑一个不冲突的名字：{@code id} → {@code id-2} → {@code id-3}…
+     *
+     * @param versionDir 版本目录（{@code versions/}）
+     * @param instance  实例目录（可以为 null，只检查版本目录）
+     */
+    public static String uniqueId(File versionDir, File instance, String baseId) {
+        String id = baseId;
+        for (int i = 2; i < 1000; i++) {
+            boolean versionExists = new File(versionDir, id).exists();
+            boolean instanceExists = instance != null && new File(instance, id).exists();
+            if (!versionExists && !instanceExists) {
+                return id;
+            }
+            id = baseId + "-" + i;
+        }
+        return baseId + "-" + System.currentTimeMillis();
+    }
+}

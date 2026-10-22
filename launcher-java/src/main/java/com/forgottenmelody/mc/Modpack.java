@@ -179,7 +179,7 @@ public final class Modpack {
         }
         ModLoaders.Type type = loaderType(loaderKey);
         result.loaderName = type == null ? "原版" : type.displayName;
-        prepareInstance(gameDir, result, null);
+        prepareInstance(gameDir, result, null, l);
         log(l, "整合包：" + result.summary());
 
         prepareBase(gameDir, javaPath, segments, source, result, l, cancel);
@@ -275,7 +275,7 @@ public final class Modpack {
             throw new IOException("mmc-pack.json 没有 net.minecraft 组件，无法确定版本");
         }
         result.loaderName = type == null ? "原版" : type.displayName;
-        prepareInstance(gameDir, result, null);
+        prepareInstance(gameDir, result, null, l);
         log(l, "整合包：" + result.summary());
 
         prepareBase(gameDir, javaPath, segments, source, result, l, cancel);
@@ -363,7 +363,7 @@ public final class Modpack {
             }
         }
         result.loaderName = type == null ? "原版" : type.displayName;
-        prepareInstance(gameDir, result, null);
+        prepareInstance(gameDir, result, null, l);
         log(l, "整合包：" + result.summary());
 
         List<Object> files = Json.list(manifest.get("files"));
@@ -441,7 +441,7 @@ public final class Modpack {
         if (result.mcVersion.isEmpty()) {
             throw new IOException("压缩包没有版本信息，请先安装一个 Minecraft 版本再试");
         }
-        prepareInstance(gameDir, result, null);
+        prepareInstance(gameDir, result, null, l);
         log(l, "压缩包：" + result.summary());
         prepareBase(gameDir, javaPath, segments, source, result, l, cancel);
         writeVersionJson(gameDir, result.packId, result.mcVersion);
@@ -465,10 +465,18 @@ public final class Modpack {
 
     // ---------------------------------------------------------------- 公共步骤
 
-    private static void prepareInstance(File gameDir, Result result, String nameOverride) {
-        result.packId = packId(nameOverride == null ? result.packName : nameOverride,
+    private static void prepareInstance(File gameDir, Result result, String nameOverride, Listener l) {
+        String baseId = packId(nameOverride == null ? result.packName : nameOverride,
                 result.packVersion);
-        result.instanceDir = new File(new File(gameDir, "instances"), result.packId);
+        File versionsDir = new File(gameDir, "versions");
+        File instancesRoot = Paths.instances();
+        String unique = Paths.uniqueId(versionsDir, instancesRoot, baseId);
+        if (!unique.equals(baseId)) {
+            log(l, "已存在同名版本，自动改名为：" + unique);
+        }
+        result.packId = unique;
+        // 实例目录放在启动器自己的数据目录，避免污染 .minecraft 结构。
+        result.instanceDir = new File(instancesRoot, result.packId);
         if (!result.instanceDir.isDirectory()) {
             result.instanceDir.mkdirs();
         }
