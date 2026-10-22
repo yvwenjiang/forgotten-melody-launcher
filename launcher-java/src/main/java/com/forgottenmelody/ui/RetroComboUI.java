@@ -88,20 +88,20 @@ final class RetroComboUI extends BasicComboBoxUI {
         // 投影 + 白色玻璃
         g2.setColor(new Color(0, 0, 0, 32));
         g2.fillRect(bounds.x + 1, bounds.y + 2, bounds.width - 2, bounds.height - 2);
-        g2.setColor(new Color(206, 220, 232, 96));
+        g2.setColor(new Color(206, 220, 232, 70));
         g2.fillRect(bounds.x, bounds.y, bounds.width - 1, bounds.height - 2);
         // 文字所在的玻璃亮面（让选中版本名也落在毛玻璃上）
         g2.setPaint(new java.awt.GradientPaint(
                 bounds.x, bounds.y + 2,
-                new Color(228, 238, 246, 132),
+                new Color(228, 238, 246, 106),
                 bounds.x, bounds.y + bounds.height - 5,
-                new Color(198, 212, 226, 84)));
+                new Color(198, 212, 226, 68)));
         g2.fillRect(bounds.x + 2, bounds.y + 2,
                 Math.max(1, bounds.width - 5), Math.max(1, bounds.height - 6));
         // 顶部高光 + 直角白边
-        g2.setColor(new Color(255, 255, 255, 190));
+        g2.setColor(new Color(255, 255, 255, 170));
         g2.fillRect(bounds.x + 2, bounds.y + 2, Math.max(1, bounds.width - 5), 1);
-        g2.setColor(new Color(255, 255, 255, 150));
+        g2.setColor(new Color(255, 255, 255, 130));
         g2.drawRect(bounds.x, bounds.y, bounds.width - 1, bounds.height - 2);
         g2.setColor(new Color(70, 90, 110, 45));
         g2.drawLine(bounds.x + 1, bounds.y + bounds.height - 2,

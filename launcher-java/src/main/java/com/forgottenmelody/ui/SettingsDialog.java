@@ -331,6 +331,7 @@ public final class SettingsDialog extends JDialog {
         root.add(buttons, BorderLayout.SOUTH);
 
         setContentPane(root);
+        GlassDialog.wrap(this);
         pack();
         setMinimumSize(new Dimension(640, getHeight()));
         setLocationRelativeTo(owner);

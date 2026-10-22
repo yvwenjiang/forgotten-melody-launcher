@@ -120,6 +120,7 @@ public final class VersionsDialog extends JDialog {
         root.add(buildFooter(), BorderLayout.SOUTH);
 
         setContentPane(root);
+        GlassDialog.wrap(this);
         pack();
         setSize(new Dimension(Math.max(960, getWidth()), Math.max(570, getHeight())));
         setMinimumSize(new Dimension(900, 540));

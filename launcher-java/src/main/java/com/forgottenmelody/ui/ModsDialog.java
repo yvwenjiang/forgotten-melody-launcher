@@ -142,6 +142,7 @@ public final class ModsDialog extends JDialog {
         root.add(south, BorderLayout.SOUTH);
 
         setContentPane(root);
+        GlassDialog.wrap(this);
         pack();
         setSize(new Dimension(820, 560));
         setMinimumSize(new Dimension(740, 500));

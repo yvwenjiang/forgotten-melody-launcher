@@ -73,7 +73,7 @@ final class FrostedOverlay extends JPanel {
             g2.fillRect(0, 0, w, h);
         }
         // 亚克力材质：rgba(255,255,255,0.35)
-        g2.setColor(new Color(255, 255, 255, 56));
+        g2.setColor(new Color(255, 255, 255, 40));
         g2.fillRect(0, 0, w, h);
         g2.setComposite(AlphaComposite.SrcOver);
         g2.dispose();

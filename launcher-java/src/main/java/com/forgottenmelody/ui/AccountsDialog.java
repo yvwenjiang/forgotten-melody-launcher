@@ -95,6 +95,7 @@ public final class AccountsDialog extends JDialog {
         root.add(bottom, BorderLayout.SOUTH);
 
         setContentPane(root);
+        GlassDialog.wrap(this);
         reload();
         if (model.isEmpty()) {
             showCard(OFFLINE_VIEW);

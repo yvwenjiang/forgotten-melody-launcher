@@ -151,6 +151,7 @@ public final class DownloadDialog extends JDialog {
         cancel.addActionListener(e -> cancelSelected());
 
         setContentPane(root);
+        GlassDialog.wrap(this);
         pack();
         setLocationRelativeTo(owner);
         addWindowListener(new java.awt.event.WindowAdapter() {

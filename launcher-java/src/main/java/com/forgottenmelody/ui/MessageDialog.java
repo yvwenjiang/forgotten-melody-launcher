@@ -42,6 +42,7 @@ public final class MessageDialog extends JDialog {
         root.add(buttons, BorderLayout.SOUTH);
 
         setContentPane(root);
+        GlassDialog.wrap(this);
         getRootPane().registerKeyboardAction(e -> dispose(),
                 javax.swing.KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0),
                 javax.swing.JComponent.WHEN_IN_FOCUSED_WINDOW);

@@ -142,6 +142,7 @@ public final class VersionSettingsDialog extends JDialog {
         root.add(actions, BorderLayout.SOUTH);
 
         setContentPane(root);
+        GlassDialog.wrap(this);
         pack();
         setMinimumSize(new Dimension(560, 360));
         setLocationRelativeTo(owner);

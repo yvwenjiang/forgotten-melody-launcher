@@ -47,6 +47,7 @@ public final class LogDialog extends JDialog {
         root.add(buttons, BorderLayout.SOUTH);
 
         setContentPane(root);
+        GlassDialog.wrap(this);
         pack();
         setLocationRelativeTo(owner);
         SwingUtilities.invokeLater(() -> area.setCaretPosition(area.getDocument().getLength()));

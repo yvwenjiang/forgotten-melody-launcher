@@ -360,15 +360,7 @@ public final class RetroFrame extends JFrame {
             g.setColor(new Color(0x22, 0x1E, 0x20));
             g.fillRect(0, 0, w, h);
         }
-        // 2014 界面只做很轻的压暗，保证「高对比度」不被盖掉
-        g.setPaint(new java.awt.GradientPaint(0, 0, new Color(8, 6, 8, 70),
-                0, h * 0.30f, new Color(8, 6, 8, 0)));
-        g.fillRect(0, 0, w, h);
-        g.setPaint(new java.awt.GradientPaint(0, h * 0.45f, new Color(8, 6, 8, 0),
-                0, h, new Color(8, 6, 8, 108)));
-        g.fillRect(0, 0, w, h);
-        g.setColor(new Color(0, 0, 0, 8));
-        g.fillRect(0, 0, w, h);
+        // 使用原版背景，不叠加任何压暗/色调
     }
 
     /**
@@ -383,7 +375,8 @@ public final class RetroFrame extends JFrame {
             InputStream in = RetroFrame.class.getResourceAsStream(name);
             if (in != null) {
                 try {
-                    return enhance(ImageIO.read(in));
+                    // 直接使用原版启动器里提取的背景，不做任何加工
+                    return ImageIO.read(in);
                 } catch (Exception ignored) {
                     // 继续尝试下一个。
                 } finally {
@@ -396,50 +389,6 @@ public final class RetroFrame extends JFrame {
             }
         }
         return null;
-    }
-
-    /**
-     * 2014 界面的「当年那种高对比度」：对比度 1.42 + 饱和度 1.30 + 轻微暖色。
-     *
-     * <p>只作用于 2014 界面的背景副本，新版主界面仍使用原图。
-     * 计算一次后缓存，绘制时零额外开销。
-     */
-    static BufferedImage enhance(BufferedImage src) {
-        if (src == null) {
-            return null;
-        }
-        final float contrast = 1.72f;
-        final float saturation = 1.48f;
-        int w = src.getWidth();
-        int h = src.getHeight();
-        BufferedImage out = new BufferedImage(w, h, BufferedImage.TYPE_INT_RGB);
-        int[] pixels = src.getRGB(0, 0, w, h, null, 0, w);
-        int[] table = new int[256];
-        for (int i = 0; i < 256; i++) {
-            int v = Math.round((i - 128) * contrast) + 128;
-            table[i] = v < 0 ? 0 : Math.min(255, v);
-        }
-        for (int i = 0; i < pixels.length; i++) {
-            int rgb = pixels[i];
-            int r = table[(rgb >> 16) & 0xFF];
-            int g = table[(rgb >> 8) & 0xFF];
-            int b = table[rgb & 0xFF];
-            // 饱和度：围绕亮度拉伸
-            int luma = (r * 299 + g * 587 + b * 114) / 1000;
-            r = clamp(luma + Math.round((r - luma) * saturation));
-            g = clamp(luma + Math.round((g - luma) * saturation));
-            b = clamp(luma + Math.round((b - luma) * saturation));
-            // 轻微暖色，接近老照片/老式显示器的观感
-            r = clamp(r + 4);
-            b = clamp(b - 4);
-            pixels[i] = (r << 16) | (g << 8) | b;
-        }
-        out.setRGB(0, 0, w, h, pixels, 0, w);
-        return out;
-    }
-
-    private static int clamp(int v) {
-        return v < 0 ? 0 : Math.min(255, v);
     }
 
     /**
