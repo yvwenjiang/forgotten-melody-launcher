@@ -2,6 +2,7 @@ package com.forgottenmelody.ui;
 
 import javax.swing.JButton;
 import javax.swing.JComponent;
+import javax.swing.SwingUtilities;
 import javax.swing.plaf.basic.BasicComboBoxUI;
 import java.awt.Color;
 import java.awt.Dimension;
@@ -21,7 +22,7 @@ final class RetroComboUI extends BasicComboBoxUI {
 
     @Override
     protected javax.swing.plaf.basic.ComboPopup createPopup() {
-        return RetroComboPopup.create(comboBox);
+        return new RetroComboPopup(comboBox);
     }
 
     @Override
@@ -54,7 +55,25 @@ final class RetroComboUI extends BasicComboBoxUI {
     private void paintAcrylic(Graphics g, Rectangle bounds) {
         Graphics2D g2 = (Graphics2D) g.create();
         g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-        // 投影 + 亚克力底
+        // 真毛玻璃：把窗口背景的模糊版本裁到控件位置
+        java.awt.Window window = SwingUtilities.getWindowAncestor(comboBox);
+        if (window instanceof RetroFrame) {
+            RetroFrame frame = (RetroFrame) window;
+            java.awt.image.BufferedImage bg = frame.blurredBackground();
+            if (bg != null) {
+                java.awt.Point p = SwingUtilities.convertPoint(comboBox, bounds.x, bounds.y,
+                        frame.getContentPane());
+                int x1 = Math.max(0, Math.min(p.x, bg.getWidth() - 1));
+                int y1 = Math.max(0, Math.min(p.y, bg.getHeight() - 1));
+                int x2 = Math.min(bg.getWidth(), x1 + bounds.width);
+                int y2 = Math.min(bg.getHeight(), y1 + bounds.height);
+                if (x2 > x1 && y2 > y1) {
+                    g2.drawImage(bg, bounds.x, bounds.y, bounds.x + (x2 - x1),
+                            bounds.y + (y2 - y1), x1, y1, x2, y2, null);
+                }
+            }
+        }
+        // 投影 + 白色玻璃
         g2.setColor(new Color(0, 0, 0, 32));
         g2.fillRect(bounds.x + 1, bounds.y + 2, bounds.width - 2, bounds.height - 2);
         g2.setColor(new Color(255, 255, 255, 100));

@@ -57,6 +57,7 @@ public final class RetroFrame extends JFrame {
     private final Component openDirLabel;
 
     private Point dragStart;
+    private BufferedImage blurredCache;
 
     public RetroFrame(MainFrame modern) {
         super("忘却的旋律启动器 · 2014");
@@ -166,7 +167,7 @@ public final class RetroFrame extends JFrame {
         });
         ui.add(versionCombo);
 
-        OutlinedText openDir = new OutlinedText("打开目录", 18f, Color.WHITE);
+        SingleLineText openDir = new SingleLineText("打开目录", 20f);
         openDir.setAction(this::openGameDir);
         openDirLabel = openDir;
         openDir.setBounds(actionX() + comboWidth(), Math.max(0, getHeight() - 40 - 30),
@@ -242,6 +243,7 @@ public final class RetroFrame extends JFrame {
         if (w <= 0 || h <= 0) {
             return;
         }
+        blurredCache = null;
         backgroundLayer.setBounds(0, 0, w, h);
         ui.setBounds(0, 0, w, h);
         frosted.setBounds(0, 0, w, h);
@@ -314,6 +316,17 @@ public final class RetroFrame extends JFrame {
         int top = actionY();
         int bottom = Math.max(0, getHeight() - 40);
         return new java.awt.Rectangle(actionX(), top, 332, Math.max(1, bottom - top));
+    }
+
+    /** 供控件（版本下拉/弹出列表）做「真毛玻璃」用的模糊背景，按尺寸缓存。 */
+    synchronized BufferedImage blurredBackground() {
+        int w = Math.max(1, getWidth());
+        int h = Math.max(1, getHeight());
+        if (blurredCache == null || blurredCache.getWidth() != w
+                || blurredCache.getHeight() != h) {
+            blurredCache = FrostedOverlay.blur(snapshot(), w, h, 8);
+        }
+        return blurredCache;
     }
 
     /** 供毛玻璃层取背景（不含 UI 与叠加层）。 */
