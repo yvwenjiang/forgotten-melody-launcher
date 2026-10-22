@@ -63,6 +63,83 @@ public final class Paths {
     }
 
     /**
+     * 复制一个已安装版本（目录 + JSON），自动改名并同步 JSON 里的 {@code id}。
+     *
+     * <p>加载器 jar 都在共享的 {@code libraries/} 里，因此只要复制版本目录，
+     * 就能得到一个可独立启动/单独配置的副本，不需要重新下载。
+     *
+     * @return 新版本 ID
+     */
+    public static String copyVersion(File gameDir, String sourceId) throws java.io.IOException {
+        File versionsDir = new File(gameDir, "versions");
+        String baseId = stripCloneSuffix(sourceId);
+        String newId = uniqueId(versionsDir, null, baseId);
+        File srcDir = new File(versionsDir, sourceId);
+        File dstDir = new File(versionsDir, newId);
+        copyTree(srcDir, dstDir);
+        File srcJson = new File(srcDir, sourceId + ".json");
+        File dstJson = new File(dstDir, newId + ".json");
+        if (srcJson.isFile()) {
+            String text = com.forgottenmelody.util.Text.readOrNull(srcJson);
+            if (text != null) {
+                java.util.Map<String, Object> json = com.forgottenmelody.util.Json.obj(
+                        com.forgottenmelody.util.Json.parse(text));
+                if (json != null) {
+                    json.put("id", newId);
+                    com.forgottenmelody.util.Text.write(dstJson,
+                            com.forgottenmelody.util.Json.stringify(json));
+                }
+            }
+        }
+        File stale = new File(dstDir, sourceId + ".json");
+        if (stale.isFile() && !stale.equals(dstJson)) {
+            stale.delete();
+        }
+        return newId;
+    }
+
+    /** 去掉重复安装产生的 {@code -2}/{@code -3}… 后缀。 */
+    public static String stripCloneSuffix(String id) {
+        String value = id;
+        while (value.matches(".*-\\d+")) {
+            value = value.substring(0, value.lastIndexOf('-'));
+        }
+        return value;
+    }
+
+    private static void copyTree(File from, File to) throws java.io.IOException {
+        if (!from.isDirectory()) {
+            return;
+        }
+        if (!to.isDirectory() && !to.mkdirs()) {
+            throw new java.io.IOException("无法创建目录：" + to);
+        }
+        File[] children = from.listFiles();
+        if (children == null) {
+            return;
+        }
+        for (File child : children) {
+            File target = new File(to, child.getName());
+            if (child.isDirectory()) {
+                copyTree(child, target);
+            } else {
+                java.io.InputStream in = new java.io.FileInputStream(child);
+                java.io.OutputStream out = new java.io.FileOutputStream(target);
+                try {
+                    byte[] buf = new byte[65536];
+                    int n;
+                    while ((n = in.read(buf)) > 0) {
+                        out.write(buf, 0, n);
+                    }
+                } finally {
+                    in.close();
+                    out.close();
+                }
+            }
+        }
+    }
+
+    /**
      * 给重复的版本/实例挑一个不冲突的名字：{@code id} → {@code id-2} → {@code id-3}…
      *
      * @param versionDir 版本目录（{@code versions/}）

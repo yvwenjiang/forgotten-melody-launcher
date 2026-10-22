@@ -271,8 +271,15 @@ public final class Compatibility {
         }
         String lower = id.toLowerCase();
         if (lower.startsWith("fabric-loader-") || lower.startsWith("quilt-loader-")) {
-            int dash = id.lastIndexOf('-');
-            return dash > 0 ? id.substring(dash + 1) : null;
+            int prefix = lower.indexOf("loader-") + "loader-".length();
+            String rest = id.substring(prefix);
+            // 兼容「重复安装」产生的副本：fabric-loader-<ver>-<mc>-2
+            String[] parts = rest.split("-");
+            if (parts.length >= 3 && parts[parts.length - 1].matches("\\d+")) {
+                rest = rest.substring(0, rest.length() - parts[parts.length - 1].length() - 1);
+            }
+            int dash = rest.lastIndexOf('-');
+            return dash > 0 ? rest.substring(dash + 1) : null;
         }
         int optifine = id.indexOf("-OptiFine_");
         if (optifine > 0) {

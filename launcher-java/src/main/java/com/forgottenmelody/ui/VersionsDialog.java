@@ -563,9 +563,15 @@ public final class VersionsDialog extends JDialog {
         }
         for (String marker : new String[]{"fabric-loader-", "quilt-loader-"}) {
             if (lower.startsWith(marker)) {
-                int dash = id.lastIndexOf('-');
-                if (dash > marker.length()) {
-                    return id.substring(dash + 1);
+                String rest = id.substring(marker.length());
+                String[] parts = rest.split("-");
+                // 兼容重复安装产生的副本：fabric-loader-<ver>-<mc>-2
+                if (parts.length >= 3 && parts[parts.length - 1].matches("\\d+")) {
+                    rest = rest.substring(0, rest.length() - parts[parts.length - 1].length() - 1);
+                }
+                int dash = rest.lastIndexOf('-');
+                if (dash > 0) {
+                    return rest.substring(dash + 1);
                 }
             }
         }

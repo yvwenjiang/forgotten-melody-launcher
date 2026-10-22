@@ -188,9 +188,13 @@ OptiFabric）→ 生成继承加载器版本的版本 JSON，启动时 `--gameDi
 - Forge/NeoForge/OptiFine 安装器需要 `launcher_profiles.json`：只在原本不存在时创建，
   安装结束（含失败）立即删除，不在游戏目录留下启动器生成的文件。
 - 安装器进程的工作目录改为缓存目录，`<installer>.jar.log` 不再落到 `.minecraft` 根目录。
-- 重复安装同名整合包 / 组合版本时自动改名：`test-pack-1-0` → `test-pack-1-0-2` →
-  `test-pack-1-0-3`（版本目录与实例目录一起检查），不再覆盖已有文件；
-  重复安装同一加载器版本则直接复用并提示“跳过以免覆盖”。
+- **可以重复安装同一个版本**，一律自动改名、绝不覆盖：
+  - 整合包 / 组合版本：`test-pack-1-0` → `test-pack-1-0-2` → `test-pack-1-0-3`
+    （版本目录与实例目录一起检查）；
+  - 加载器（Fabric/Quilt/Forge/NeoForge）：复制已有版本目录 + JSON 生成
+    `<id>-2`、`<id>-3`（jar 在共享 `libraries/` 里，无需重新下载，约 2 秒）；
+  - OptiFine：同样复制为 `<mc>-OptiFine_<ver>-2`。
+  解析逻辑（`baseVersion` / `plainVersion`）已能识别 `-2` 这类副本后缀。
 
 **旧版本（1.6–1.12）安装加速**：Java 回退链路的「运行库下载」与「legacy 资源对象」改为
 并发（4–16 路）+ 聚合进度，并复用 `BulkDownload` 的镜像→官方回退；legacy 虚拟资源目录
@@ -321,9 +325,9 @@ Linux/macOS（开发联调）：
   `panic = "abort"` 下 `catch_unwind` 实际不生效（进程直接终止）。本实现的真正防护是
   「库代码内零 panic」——全程 `match` / `?` 显式错误处理，`unwrap`/`expect` 禁用；
   `catch_unwind` 仅作为 dev 构建（默认 unwind）下的额外兜底保留，并已在 `lib.rs` 注释中说明。
-- **体积（实测）**：Windows `launcher.jar` 293159 B + `mc_download.dll` 315392 B + `run.bat`
-  70 B = **608621 B（594 KB）**；Linux `launcher.jar` 293159 B + `libmc_download.so`
-  416032 B + `run.sh` 233 B = **709424 B（693 KB）**。手段：
+- **体积（实测）**：Windows `launcher.jar` 294289 B + `mc_download.dll` 315392 B + `run.bat`
+  70 B = **609751 B（595 KB）**；Linux `launcher.jar` 294289 B + `libmc_download.so`
+  416032 B + `run.sh` 233 B = **710554 B（694 KB）**。手段：
   - `scripts/packjar.py`：除 `Boot` 与 `OptiFineHeadless` 外的全部 class 拼成一条
     Deflate 流（`classes.bin`），避免每个 class 独立压缩常量池；`Boot` 在启动时解包并
     用自定义类加载器加载（约 330 KB → 240 KB）。
@@ -461,8 +465,12 @@ Rust release profile 已启用 `opt-level="z"`、`lto=true`、`codegen-units=1`�
   无 `installers/`、无 `launcher_profiles.json`、无安装器日志
 - [x] 整合包实例位于 `~/.forgotten-melody/instances/`，游戏日志位于
   `~/.forgotten-melody/logs/mclauncher-game.log`（游戏目录不再生成 `logs/`）
-- [x] 重复安装自动改名：同一 `.mrpack` 连续安装 → `test-pack-1-0-2`、`test-pack-1-0-3`；
-  重复安装同一 Forge 版本 → 「已安装，跳过以免覆盖」（12.7 s → 2.2 s）
+- [x] 重复安装自动改名：同一 `.mrpack` 连续安装 → `test-pack-1-0-2`、`test-pack-1-0-3`
+- [x] 重复安装加载器：同一 Forge 版本连装 3 次 → 原版、`…-2`、`…-3`（每次约 2–4 s，
+  不覆盖原版本），副本 `prepare()` 生成 26 项命令且 `--version` 为新 ID
+- [x] 重复安装 OptiFine：第二次起复制为 `1.12.2-OptiFine_HD_U_G5-2` / `-3`
+- [x] 副本 ID 解析：`fabric-loader-0.15.11-1.20.1-2`、`…-forge…-1.8.9-2` 的
+  `baseVersion` / `strictJava` 仍正确（1.20.1 → 17、1.8.9 → 8）
 - [x] 旧版下载加速（Java 链路、无原生库）：1.6.4（legacy 虚拟索引 1120 文件）38.6 s、
   1.7.10 66.1 s、1.8.9 46.8 s；运行库与资源对象均并发下载
 - [x] 旧版 Forge 安装：1.8.9 + 11.15.1.2318（13.4 s）、1.7.10 + 10.13.4.1614（4.7 s），

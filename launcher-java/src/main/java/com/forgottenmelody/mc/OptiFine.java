@@ -325,6 +325,13 @@ public final class OptiFine {
         if (rel == null) {
             throw new Exception("OptiFine 没有可用的稳定版本。");
         }
+        // 已装过同一个 OptiFine 版本：复制一份新版本，避免覆盖或重复下载。
+        File versionDir = new File(new File(gameDir, "versions"), rel.versionId(mc));
+        if (new File(versionDir, rel.versionId(mc) + ".json").isFile()) {
+            String copyId = Paths.copyVersion(gameDir, rel.versionId(mc));
+            l.onLog("OptiFine " + rel.label() + " 已存在，已复制为：" + copyId);
+            return new Result(copyId, rel);
+        }
         l.onStatus("正在下载 OptiFine " + rel.label() + " …");
         l.onLog("OptiFine：Minecraft " + mc + " / " + rel.label()
                 + (rel.forge.isEmpty() ? "" : "（官方建议 " + rel.forge + "）"));

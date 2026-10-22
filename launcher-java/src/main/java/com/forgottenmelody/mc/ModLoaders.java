@@ -327,10 +327,7 @@ public final class ModLoaders {
             case FABRIC: {
                 String existing = "fabric-loader-" + loaderVer + "-" + mc;
                 if (installed(existing, gameDir)) {
-                    l.onLog("Fabric " + loaderVer + " 已安装（" + existing + "），跳过以免覆盖");
-                    return new Result(existing, loaderVer,
-                            new File(new File(new File(gameDir, "versions"), existing),
-                                    existing + ".json"));
+                    return cloneVersion(existing, loaderVer, gameDir, l);
                 }
                 return installFabricLike(source.fabricMetaBase() + V2,
                         "https://meta.fabricmc.net/v2", "fabric", mc, loaderVer, gameDir, l);
@@ -338,10 +335,7 @@ public final class ModLoaders {
             case QUILT: {
                 String existing = "quilt-loader-" + loaderVer + "-" + mc;
                 if (installed(existing, gameDir)) {
-                    l.onLog("Quilt " + loaderVer + " 已安装（" + existing + "），跳过以免覆盖");
-                    return new Result(existing, loaderVer,
-                            new File(new File(new File(gameDir, "versions"), existing),
-                                    existing + ".json"));
+                    return cloneVersion(existing, loaderVer, gameDir, l);
                 }
                 return installFabricLike(source.quiltMetaBase() + V3,
                         "https://meta.quiltmc.org/v3", "quilt", mc, loaderVer, gameDir, l);
@@ -482,6 +476,16 @@ public final class ModLoaders {
         return null;
     }
 
+    /** 复制一份已安装的版本（自动改名），用于「重复安装」。 */
+    private static Result cloneVersion(String sourceId, String loader, File gameDir, Listener l)
+            throws Exception {
+        String newId = Paths.copyVersion(gameDir, sourceId);
+        File json = new File(new File(new File(gameDir, "versions"), newId), newId + ".json");
+        l.onLog("该版本已存在，已复制为新版本：" + sourceId + " → " + newId);
+        l.onStatus("已创建重复版本：" + newId);
+        return new Result(newId, loader, json);
+    }
+
     private static boolean installed(String versionId, File gameDir) {
         File json = new File(new File(new File(gameDir, "versions"), versionId),
                 versionId + ".json");
@@ -492,12 +496,11 @@ public final class ModLoaders {
                                            String loader, File gameDir, String javaPath, int segments,
                                            Listener l, HttpUtil.CancelCheck cancel) throws Exception {
         String fileName = url.substring(url.lastIndexOf('/') + 1);
-        // 已安装过同一加载器版本时直接复用，避免覆盖用户已有的版本 JSON。
+        // 已安装过同一加载器版本时：复制一份新版本（自动改名），
+        // 既能「重复安装」，又不会覆盖已有版本的 JSON / jar。
         String existing = detectInstalledVersion(gameDir, kind, mcVersion, loader);
         if (existing != null && installed(existing, gameDir)) {
-            l.onLog(kind + " " + loader + " 已安装（" + existing + "），跳过以免覆盖");
-            return new Result(existing, loader,
-                    new File(new File(new File(gameDir, "versions"), existing), existing + ".json"));
+            return cloneVersion(existing, loader, gameDir, l);
         }
 
         File installerDir = Paths.installers();
