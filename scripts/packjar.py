@@ -1,0 +1,116 @@
+#!/usr/bin/env python3
+"""把编译好的 class 目录 + 资源目录打包成单 JAR（跨文件共享压缩流）。
+
+用法：
+    python3 scripts/packjar.py <classes-dir> <resources-dir> <output.jar>
+
+与 `jar cf` 的区别：除 Boot / OptiFineHeadless 等需要以普通 class 形式存在的类之外，
+其余 class 会拼成一条数据流用 Deflater(9) 整体压缩为 `classes.bin`，
+由 `com.forgottenmelody.Boot` 在运行时解出。这样可以让启动器 JAR 从约 330 KB
+降到约 190 KB（各 class 常量池里的公共字符串只压缩一次）。
+
+JAR 布局：
+    META-INF/MANIFEST.MF        Main-Class: com.forgottenmelody.Boot
+    com/forgottenmelody/Boot*.class
+    com/forgottenmelody/mc/OptiFineHeadless.class
+    classes.bin                 其余全部 class（单条 deflate 流）
+    <resources>                 原样写入（图片等已压缩资源）
+"""
+
+import os
+import struct
+import sys
+import zipfile
+import zlib
+
+MAIN_CLASS = "com.forgottenmelody.Boot"
+
+# 必须保持普通 class 形式：Boot 自身要能被系统类加载器加载，
+# OptiFineHeadless 要被 `java -cp launcher.jar ... OptiFineHeadless` 子进程启动。
+LOOSE_PREFIXES = (
+    "com/forgottenmelody/Boot",
+    "com/forgottenmelody/mc/OptiFineHeadless",
+)
+
+
+def collect_classes(classes_dir):
+    loose = []
+    packed = []
+    for root, _dirs, files in os.walk(classes_dir):
+        for name in files:
+            if not name.endswith(".class"):
+                continue
+            path = os.path.join(root, name)
+            rel = os.path.relpath(path, classes_dir).replace(os.sep, "/")
+            with open(path, "rb") as handle:
+                data = handle.read()
+            if rel.startswith(LOOSE_PREFIXES):
+                loose.append((rel, data))
+            else:
+                packed.append((rel, data))
+    packed.sort(key=lambda item: item[0])
+    loose.sort(key=lambda item: item[0])
+    return loose, packed
+
+
+def build_blob(packed):
+    chunks = []
+    for path, data in packed:
+        name = path[:-len(".class")].replace("/", ".")
+        raw = name.encode("utf-8")
+        chunks.append(struct.pack(">H", len(raw)))
+        chunks.append(raw)
+        chunks.append(struct.pack(">I", len(data)))
+        chunks.append(data)
+    blob = b"".join(chunks)
+    return zlib.compress(blob, 9)
+
+
+def collect_resources(resources_dir):
+    result = []
+    if not resources_dir or not os.path.isdir(resources_dir):
+        return result
+    for root, _dirs, files in os.walk(resources_dir):
+        for name in files:
+            path = os.path.join(root, name)
+            rel = os.path.relpath(path, resources_dir).replace(os.sep, "/")
+            with open(path, "rb") as handle:
+                result.append((rel, handle.read()))
+    result.sort(key=lambda item: item[0])
+    return result
+
+
+def main():
+    if len(sys.argv) < 4:
+        print(__doc__)
+        return 2
+    classes_dir, resources_dir, out_jar = sys.argv[1], sys.argv[2], sys.argv[3]
+    loose, packed = collect_classes(classes_dir)
+    blob = build_blob(packed)
+    resources = collect_resources(resources_dir)
+
+    manifest = (
+        "Manifest-Version: 1.0\r\n"
+        f"Main-Class: {MAIN_CLASS}\r\n"
+        "Implementation-Title: Forgotten Melody Launcher\r\n"
+        "Implementation-Version: 5.31\r\n"
+        "Created-By: packjar.py\r\n\r\n"
+    ).encode("utf-8")
+
+    with zipfile.ZipFile(out_jar, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as jar:
+        jar.writestr("META-INF/MANIFEST.MF", manifest)
+        for path, data in loose:
+            jar.writestr(path, data)
+        jar.writestr("classes.bin", blob)
+        for path, data in resources:
+            jar.writestr(path, data)
+
+    total = os.path.getsize(out_jar)
+    print(f"classes: loose={len(loose)} packed={len(packed)} blob={len(blob)} B")
+    print(f"resources: {len(resources)}")
+    print(f"jar: {out_jar} ({total} B)")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -27,6 +27,7 @@ public final class ConfigStore {
     private static final String SEC_LOGIN = "login";
     private static final String SEC_LAUNCHER = "launcher";
     private static final String SEC_VERSION_JAVA = "version_java";
+    private static final String SEC_INSTANCE = "instance";
 
     private final File file;
     private final Map<String, Map<String, String>> sections = new LinkedHashMap<String, Map<String, String>>();
@@ -216,6 +217,25 @@ public final class ConfigStore {
     /** 为单个版本保存 Java 路径；传入空字符串表示恢复“跟随启动设置”。 */
     public void setJavaForVersion(String versionId, String path) {
         put(SEC_VERSION_JAVA, key(versionId), path == null ? "" : path.trim());
+    }
+
+    // ---- 整合包实例目录 ----
+
+    /** 某个版本使用的实例目录；空表示直接使用游戏目录。 */
+    public String getInstanceDir(String versionId) {
+        return get(SEC_INSTANCE, key(versionId), "");
+    }
+
+    public void setInstanceDir(String versionId, String dir) {
+        put(SEC_INSTANCE, key(versionId), dir == null ? "" : dir.trim());
+    }
+
+    /** 删除某个版本的实例映射（删除版本时调用）。 */
+    public void clearInstanceDir(String versionId) {
+        Map<String, String> m = sections.get(SEC_INSTANCE);
+        if (m != null) {
+            m.remove(key(versionId));
+        }
     }
 
     private static String key(String versionId) {

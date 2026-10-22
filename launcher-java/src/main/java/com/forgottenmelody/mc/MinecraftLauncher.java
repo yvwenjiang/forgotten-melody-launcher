@@ -51,6 +51,8 @@ public final class MinecraftLauncher {
 
     public static final class Config {
         public File gameDir;
+        /** 实例目录（整合包使用独立 mods/config）；为空表示直接使用 gameDir。 */
+        public File instanceDir;
         public String javaPath;      // 为空则使用当前 JVM 的 java
         public String versionId;
         public String versionType = "release";
@@ -834,7 +836,7 @@ public final class MinecraftLauncher {
         t.put("user_type", a == null ? "mojang" : a.userType);
         t.put("version_name", versionId == null ? "" : versionId);
         t.put("version_type", cfg.versionType);
-        t.put("game_directory", cfg.gameDir.getAbsolutePath());
+        t.put("game_directory", gameDirectory(cfg).getAbsolutePath());
         t.put("assets_root", assetsRoot.getAbsolutePath());
         t.put("assets_index_name", assetIndexId == null ? "" : assetIndexId);
         t.put("launcher_name", LAUNCHER_NAME);
@@ -1008,6 +1010,20 @@ public final class MinecraftLauncher {
         return sb.toString();
     }
 
+    /** 实际当作游戏目录的路径：整合包实例目录优先。 */
+    public static File gameDirectory(Config cfg) {
+        if (cfg == null) {
+            return new File(".");
+        }
+        if (cfg.instanceDir != null) {
+            if (!cfg.instanceDir.isDirectory()) {
+                cfg.instanceDir.mkdirs();
+            }
+            return cfg.instanceDir;
+        }
+        return cfg.gameDir;
+    }
+
     /** 规则里的 arch 取值：x86 / x86_64 / arm64。 */
     static String osArch() {
         String arch = System.getProperty("os.arch", "").toLowerCase();
@@ -1059,10 +1075,10 @@ public final class MinecraftLauncher {
         l.onLog(sb.toString());
 
         ProcessBuilder pb = new ProcessBuilder(cmd);
-        pb.directory(cfg.gameDir);
+        pb.directory(gameDirectory(cfg));
         pb.redirectErrorStream(true);
         final Process p = pb.start();
-        final LaunchHandle handle = new LaunchHandle(p, sb.toString(), cfg.gameDir);
+        final LaunchHandle handle = new LaunchHandle(p, sb.toString(), gameDirectory(cfg));
         l.onStatus("游戏已启动");
 
         final BufferedReader br = new BufferedReader(

@@ -15,9 +15,10 @@ forgotten-melody/
 │   └── src/main/java/com/forgottenmelody/
 │       ├── Main.java          # 入口：Windows Classic L&F + EDT
 │       ├── auth/              # Account / AccountStore（正版+离线账号管理）/ MicrosoftAuth（微软设备码）
-│       ├── config/ConfigStore.java      # 原版 INI 配置 mclauncher.cfg（含下载源）
+│       ├── Boot.java          # classes.bin 解包引导（跨 class 共享压缩，JAR -35%）
+│       ├── config/ConfigStore.java      # 原版 INI 配置 mclauncher.cfg（含下载源 / 实例目录）
 │       ├── download/          # NativeBridge / NativeCore（JNI）/ DownloadTask / FileDownloader / HttpUtil
-│       ├── mc/                # 版本/启动/加载器/下载源 + JavaRuntime / Compatibility / OptiFine / VersionIntegrity
+│       ├── mc/                # 版本/启动/加载器/下载源/模组/整合包 + Java 检测/兼容/校验
 │       ├── util/Json.java     # 零依赖 JSON 解析器
 │       └── ui/                # 重制版界面：Theme / Skin / Glyphs / MainFrame / 各对话框
 │                              # 含 VersionsDialog（实例设置 / 校验修复 / OptiFine）与结束游戏
@@ -34,6 +35,7 @@ forgotten-melody/
 │       ├── downloader.rs      # Range 探测 / 分段并发下载 / 临时文件合并 / 取消
 │       └── callback.rs        # JavaVM 线程附着 + 节流进度回调
 ├── scripts/
+│   ├── packjar.py             # 无 Maven 时的单 JAR 打包（classes.bin 共享压缩流）
 │   ├── launch4j.xml           # dontWrapJar=true, chdir=. , minVersion 1.8.0
 │   ├── build.sh               # Linux/macOS 联调构建
 │   ├── build.ps1              # Windows 正式构建（MSVC）
@@ -45,6 +47,10 @@ forgotten-melody/
 │   ├── UiShot3.java           # 主界面离屏渲染
 │   ├── DialogShot.java        # 对话框离屏渲染（版本/账户/设置/下载）
 │   ├── ComboInstallTest.java  # 「基础版本 + 加载器」组合安装 E2E
+│   ├── ModsTest.java          # Modrinth 搜索/下载 + 本地模组启用禁用删除
+│   ├── PackTest.java          # .mrpack 整合包安装 E2E
+│   ├── PackedCheck.java       # 打包 JAR 的类完整性 / 原生库加载检查
+│   ├── PackedInstall.java     # 用打包 JAR 实跑 prepare（反射驱动）
 │   └── ScanCheck.java         # 本地已安装版本扫描/排序检查
 ├── assets/original/           # 从原版 EXE 提取的图标/皮肤/横幅
 ├── docs/逆向分析报告.md        # 原版启动器逆向分析与还原策略
@@ -105,6 +111,21 @@ Java 主版本/位数、内存与 Forge/OptiFine 常见组合；错误项（如�
 **版本清单抗抖动**：清单拉取失败会重试 3 次（间隔递增），仍失败时使用
 `~/.forgotten-melody/cache/manifest_<源>.json` 缓存；避免一次 `Connection reset`
 就让整个 26.x 安装失败。
+
+**模组中心（主界面底部「模组」）**：三个页签。
+
+- **已安装模组**：读取 `mods/` 下所有 `.jar`，从 jar 内解析元数据
+  （Fabric `fabric.mod.json`、Quilt `quilt.mod.json`、Forge `META-INF/mods.toml`、
+  NeoForge `META-INF/neoforge.mods.toml`、旧版 `mcmod.info`），显示名称/版本/加载器，
+  支持搜索、启用/禁用（改名为 `.jar.disabled`，不删文件）、删除与打开目录。
+- **下载模组**：Modrinth 公开 API（无需登录/API Key）搜索，自动按当前版本的加载器与
+  Minecraft 版本过滤，选择与当前版本匹配的最新文件下载到 `mods/`，校验大小与 jar 头。
+- **整合包**：安装 Modrinth `.mrpack`——解析 `modrinth.index.json` 得到 Minecraft 版本、
+  加载器与文件清单，先补齐基础版本、再装加载器、下载全部文件并解压 `overrides/`
+  （同时支持 `client-overrides/`），最后生成 `versions/<包名>-<版本>/`（`inheritsFrom`
+  指向加载器版本）。每个整合包使用独立实例目录 `instances/<包名>-<版本>/`
+  （`--gameDir` 指向它），因此多个整合包的 `mods/`、`config/`、存档互不干扰。
+  CurseForge 包因缺少文件 ID→CDN 映射会明确提示不支持，不会装出半成品。
 
 **启动与结束游戏**：`MinecraftLauncher.launch()` 返回 `LaunchHandle`，主界面在游戏运行时把
 「启动游戏」切换为「结束游戏」，点击确认后先 `destroy()`、3 秒未退出再 `destroyForcibly()`。
@@ -197,6 +218,14 @@ Linux/macOS（开发联调）：
   `panic = "abort"` 下 `catch_unwind` 实际不生效（进程直接终止）。本实现的真正防护是
   「库代码内零 panic」——全程 `match` / `?` 显式错误处理，`unwrap`/`expect` 禁用；
   `catch_unwind` 仅作为 dev 构建（默认 unwind）下的额外兜底保留，并已在 `lib.rs` 注释中说明。
+- **体积（Windows 发行物，实测）**：`launcher.jar` 240316 B + `mc_download.dll` 313856 B
+  + `run.bat` 70 B = **554242 B（541 KB）**，回到 600 KB 以内。两条关键手段：
+  - `scripts/packjar.py`：除 `Boot` 与 `OptiFineHeadless` 外的全部 class 拼成一条
+    Deflate 流（`classes.bin`），避免每个 class 独立压缩常量池；`Boot` 在启动时解包并
+    用自定义类加载器加载（约 330 KB → 240 KB）。
+  - `cargo build -Z build-std=std,panic_abort`（nightly + rust-src）用 `opt-level=z`
+    重编 std：DLL 从 366 KB 降到 307 KB。没有 nightly 时脚本自动回退稳定版构建。
+
 - **Rust 核心**（本版新增，Java 仅保留 UI / 登录 / 回退链路）：
   `NativeCore.install(configJson, callback)` 一次调用完成「版本 JSON 链解析 → 运行库与
   资源任务规划 → 并发下载 → SHA-1 / 大小校验 → 返回 classpath、natives、参数」；
@@ -309,6 +338,16 @@ Rust release profile 已启用 `opt-level="z"`、`lto=true`、`codegen-units=1`�
 - [x] 26.x 启动参数：`--clientId` / `--xuid` 正确替换，无残留 `${...}`；
   `os.arch` 规则使 `-Xss1M` 不再出现在 64 位命令中
 - [x] 26.1.1 原生链路安装端到端（/tmp/v26）：4814 个文件、34 项启动命令
+- [x] Modrinth 搜索/下载：`sodium`（Fabric 1.20.1）搜索 5 条、13 个可用文件、
+  下载 971552 B 并解析出 `Sodium 0.5.13+mc1.20.1`；禁用→`.jar.disabled`、启用→恢复、
+  删除均成功
+- [x] 整合包安装：自建 `.mrpack`（26.1.1 + 1 个模组 + overrides/client-overrides）
+  → 生成 `versions/test-pack-1-0/`、下载模组、解压覆盖文件，启动命令
+  `--gameDir <instance>`、无残留占位符、兼容性检查通过
+- [x] 模组管理对话框：列出模组元数据、启用状态与计数，按钮可用性正确
+- [x] 打包 JAR：`Boot.verifyAll()` 定义全部 201 个类、`NativeCore.isAvailable()=true`、
+  离屏渲染 945×582 正常、`OptiFineHeadless` 仍可被子进程直接启动
+- [x] 体积：Windows 合计 554242 B（541 KB，含 jar 240316 B + dll 313856 B）
 
 登录诊断窗口（开发用，不随发行包分发）：
 

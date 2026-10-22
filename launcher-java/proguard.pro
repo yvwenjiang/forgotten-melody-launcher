@@ -19,7 +19,14 @@
 # 3) 保留 NativeCore（JNI 入口）及 Rust 回调接口。
 -keep class com.forgottenmelody.download.NativeCore { *; }
 
-# 4) 保留程序入口。
+# 4) 保留程序入口（Boot 负责解包 classes.bin 后反射调用 Main）。
+-keep class com.forgottenmelody.Boot {
+    public static void main(java.lang.String[]);
+    public static java.lang.ClassLoader loader();
+    public static int verifyAll();
+    public static int packedClasses();
+}
+-keep class com.forgottenmelody.Boot$* { *; }
 -keep class com.forgottenmelody.Main {
     public static void main(java.lang.String[]);
 }

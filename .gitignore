@@ -27,6 +27,7 @@ mclauncher.exe
 
 # 本地构建中间产物
 *.jar
+build/
 tools/out/
 
 # 运行日志

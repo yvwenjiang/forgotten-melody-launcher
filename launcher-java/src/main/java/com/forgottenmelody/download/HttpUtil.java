@@ -25,7 +25,15 @@ import java.util.Map;
 public final class HttpUtil {
 
     /** 还原原版 UA 前缀，附带重制版标识。 */
-    private static final String USER_AGENT = "Mozilla/4.0 (compatible; MSIE 6.0; Windows NT 5.0; MClauncher/5.31)";
+    /**
+     * 默认 UA。Mojang 资源站要求旧式 UA；Modrinth 等新式 API 会拒绝过旧的代理标识，
+     * 因此这里保留原版前缀以满足 Mojang，同时带上启动器标识（Modrinth 只要求非空 UA）。
+     */
+    private static final String USER_AGENT = "Mozilla/4.0 (compatible; MSIE 6.0; Windows NT 5.0; "
+            + "MClauncher/5.31; ForgottenMelodyLauncher)";
+
+    /** 浏览器式 UA，供 Modrinth 等现代 API 使用。 */
+    static final String MODERN_UA = "ForgottenMelodyLauncher/5.31 (+https://github.com/)";
     private static final int CONNECT_TIMEOUT = 30000;
     private static final int READ_TIMEOUT = 60000;
 
@@ -42,6 +50,35 @@ public final class HttpUtil {
 
     public static String getString(String url) throws IOException {
         return new String(get(url), StandardCharsets.UTF_8);
+    }
+
+    /** 带自定义 User-Agent 的 GET（Modrinth API 需要非空 UA）。 */
+    public static String getStringWithUa(String url, String userAgent) throws IOException {
+        HttpURLConnection conn = open(url, "GET");
+        try {
+            conn.setRequestProperty("User-Agent", userAgent);
+            int code = conn.getResponseCode();
+            if (code >= 300 && code < 400) {
+                String loc = conn.getHeaderField("Location");
+                conn.disconnect();
+                if (loc != null) {
+                    return getStringWithUa(resolveRedirect(url, loc), userAgent);
+                }
+                throw new IOException("重定向缺少 Location：" + url);
+            }
+            if (code != 200) {
+                conn.disconnect();
+                throw new IOException("HTTP " + code + "：" + url);
+            }
+            return new String(readAll(conn.getInputStream()), StandardCharsets.UTF_8);
+        } finally {
+            conn.disconnect();
+        }
+    }
+
+    /** 暴露给模组模块的 UA 常量。 */
+    public static String modernUserAgent() {
+        return MODERN_UA;
     }
 
     public static byte[] get(String url) throws IOException {

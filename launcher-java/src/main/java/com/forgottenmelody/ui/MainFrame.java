@@ -295,9 +295,13 @@ public final class MainFrame extends JFrame {
         right.setOpaque(false);
         FlatButton tools = new FlatButton("下载工具", Glyphs.DOWNLOAD, false);
         tools.addActionListener(e -> new DownloadDialog(this, config).setVisible(true));
+        FlatButton mods = new FlatButton("模组", Glyphs.VERSIONS, false);
+        mods.setToolTipText("模组管理 / 下载模组 / 安装整合包");
+        mods.addActionListener(e -> openMods());
         FlatButton log = new FlatButton("运行日志", null, false);
         log.addActionListener(e -> new LogDialog(this, getLogText()).setVisible(true));
         right.add(tools);
+        right.add(mods);
         right.add(log);
         footer.add(right, BorderLayout.EAST);
         return footer;
@@ -653,6 +657,7 @@ public final class MainFrame extends JFrame {
         cfg.gameDir = gameDir;
         cfg.javaPath = java == null ? config.getJavaPath() : java.path;
         cfg.versionId = version;
+        cfg.instanceDir = instanceDirOf(version);
         cfg.versionType = config.getVersionType();
         cfg.memoryMB = config.getMemoryMb();
         cfg.segments = config.getSegmentCount();
@@ -784,6 +789,16 @@ public final class MainFrame extends JFrame {
         }
     }
 
+    /** 整合包实例目录；普通版本返回 null（直接使用游戏目录）。 */
+    private File instanceDirOf(String version) {
+        String instance = config.getInstanceDir(version);
+        if (instance == null || instance.trim().isEmpty()) {
+            return null;
+        }
+        File dir = new File(instance.trim());
+        return dir.isAbsolute() ? dir : new File(gameDir, instance.trim());
+    }
+
     private static final HttpUtil.CancelCheck CANCEL_NEVER = new HttpUtil.CancelCheck() {
         @Override
         public boolean isCancelled() {
@@ -807,6 +822,23 @@ public final class MainFrame extends JFrame {
         AccountsDialog dialog = new AccountsDialog(this, accounts);
         dialog.setVisible(true);
         refreshAccounts();
+    }
+
+    private void openMods() {
+        String version = selectedVersion();
+        if (version == null) {
+            setStatus("请先选择游戏版本", Theme.STATUS_ERROR);
+            return;
+        }
+        ModsDialog dialog = new ModsDialog(this, config, gameDir, version);
+        dialog.setVisible(true);
+        if (dialog.installedPackVersion() != null) {
+            // 整合包安装后会切到新版本并可能补充版本文件，重扫一次。
+            refreshInstalledVersions();
+            log("已安装整合包：" + dialog.installedPackVersion());
+        } else if (dialog.isChanged()) {
+            log("模组目录已更新：" + version);
+        }
     }
 
     private void openSettings() {

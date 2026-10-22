@@ -23,7 +23,16 @@ New-Item -ItemType Directory -Force -Path $Dist | Out-Null
 
 Write-Host "== [1/4] 构建 Rust 下载核心 (target: $Target) =="
 Push-Location (Join-Path $Root "native-rust")
-cargo build --release --target $Target
+# build-std 用 nightly 重编 std（opt-level=z + panic=abort），DLL 可缩小约 15%。
+$nightly = (rustup toolchain list 2>$null) -match "nightly"
+$rustSrc = (rustup component list --toolchain nightly 2>$null) -match "rust-src \(installed\)"
+if ($nightly -and $rustSrc) {
+    Write-Host "     使用 nightly build-std 以缩小体积"
+    rustup run nightly cargo build --release --target $Target -Z build-std=std,panic_abort
+} else {
+    Write-Host "     未安装 nightly + rust-src，使用稳定版构建（体积略大）"
+    cargo build --release --target $Target
+}
 if ($LASTEXITCODE -ne 0) { throw "cargo build 失败" }
 Pop-Location
 Copy-Item (Join-Path $Root "native-rust/target/$Target/release/mc_download.dll") (Join-Path $Dist "mc_download.dll") -Force
