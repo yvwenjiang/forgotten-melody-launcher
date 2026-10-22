@@ -185,7 +185,7 @@ final class RetroComboPopup extends BasicComboPopup {
         }
         if (frosted) {
             // 提亮到与闭合下拉一致的浅色玻璃，保证深色文字可读
-            g2.setColor(new Color(250, 252, 253, 152));
+            g2.setColor(new Color(210, 224, 236, 150));
             g2.fillRect(0, 0, w, h);
         }
         g2.setColor(new Color(255, 255, 255, 200));
@@ -230,8 +230,13 @@ final class RetroComboPopup extends BasicComboPopup {
             g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
             boolean selected = Boolean.TRUE.equals(getClientProperty("selected"));
             boolean hovered = Boolean.TRUE.equals(getClientProperty("hover"));
-            int alpha = selected ? 130 : hovered ? 95 : 45;
-            g2.setColor(new Color(255, 255, 255, alpha));
+            if (selected) {
+                g2.setColor(new Color(186, 210, 232, 165));
+            } else if (hovered) {
+                g2.setColor(new Color(208, 226, 242, 115));
+            } else {
+                g2.setColor(new Color(236, 244, 250, 52));
+            }
             g2.fillRect(2, 2, getWidth() - 4, getHeight() - 5);
             g2.setColor(new Color(255, 255, 255, selected ? 210 : 120));
             g2.drawRect(2, 2, getWidth() - 4, getHeight() - 5);
