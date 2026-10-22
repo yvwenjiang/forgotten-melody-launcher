@@ -69,6 +69,8 @@ public final class OptiFine {
     public static final class Result {
         public final String versionId;
         public final Release release;
+        /** 同时安装加载器时使用的独立实例目录；纯 OptiFine 版本为 null。 */
+        public File instanceDir;
 
         Result(String versionId, Release release) {
             this.versionId = versionId;
@@ -130,6 +132,171 @@ public final class OptiFine {
             }
         }
         return null;
+    }
+
+    /**
+     * 同时安装「模组加载器 + OptiFine」。
+     *
+     * <p>OptiFine 的安装器只会针对原版版本生成 {@code <mc>-OptiFine_...}，
+     * 无法和 Forge/Fabric 合并成同一个版本。业界通用做法是把 OptiFine 的 jar
+     * 当作**模组**放进 {@code mods/}：Forge/NeoForge 会作为 coremod 加载；
+     * Fabric/Quilt 需要额外安装 OptiFabric（本项目会自动从 Modrinth 补装）。
+     *
+     * <p>因此这里会：
+     * <ol>
+     *   <li>准备原版版本；</li>
+     *   <li>安装所选加载器；</li>
+     *   <li>新建独立实例目录，把 OptiFine jar（+ OptiFabric）放进其 {@code mods/}；</li>
+     *   <li>生成继承加载器版本的版本 JSON，启动时 gameDir 指向实例目录。</li>
+     * </ol>
+     */
+    public static Result installWithLoader(File gameDir, String mc, Release release,
+                                           ModLoaders.Type loader, String loaderVersion,
+                                           String javaPath, int segments, DownloadSource source,
+                                           Listener l, HttpUtil.CancelCheck cancel) throws Exception {
+        List<Release> releases = releases(mc);
+        if (releases.isEmpty()) {
+            throw new Exception("OptiFine 没有适配 Minecraft " + mc + " 的版本。");
+        }
+        Release rel = release == null ? latestStable(releases) : release;
+        if (rel == null) {
+            throw new Exception("OptiFine 没有可用的稳定版本。");
+        }
+        l.onLog("同时安装：" + (loader == null ? "原版" : loader.displayName)
+                + " + OptiFine " + rel.label());
+
+        // 1. 原版
+        MinecraftLauncher.Config cfg = new MinecraftLauncher.Config();
+        cfg.gameDir = gameDir;
+        cfg.versionId = mc;
+        cfg.versionType = "release";
+        cfg.memoryMB = 2048;
+        cfg.segments = Math.max(1, segments);
+        cfg.javaPath = javaPath;
+        cfg.source = source;
+        MinecraftLauncher.prepare(cfg, new MinecraftLauncher.Listener() {
+            @Override
+            public void onLog(String line) {
+                l.onLog(line);
+            }
+
+            @Override
+            public void onStatus(String status) {
+                l.onStatus(status);
+            }
+
+            @Override
+            public void onProgress(long done, long total) {
+                l.onProgress(done, total);
+            }
+        }, cancel);
+
+        // 2. 加载器
+        String baseId = mc;
+        if (loader != null) {
+            l.onStatus("正在安装 " + loader.displayName + " " + loaderVersion + " …");
+            ModLoaders.Result loaderResult = ModLoaders.install(loader, mc, loaderVersion, gameDir,
+                    javaPath, segments, new ModLoaders.Listener() {
+                        @Override
+                        public void onLog(String line) {
+                            l.onLog(line);
+                        }
+
+                        @Override
+                        public void onStatus(String status) {
+                            l.onStatus(status);
+                        }
+
+                        @Override
+                        public void onProgress(long done, long total) {
+                            l.onProgress(done, total);
+                        }
+                    }, cancel, source);
+            baseId = loaderResult.versionId;
+        }
+
+        // 3. 实例目录 + OptiFine jar
+        String tag = loader == null ? "optifine" : loader.id + "-optifine";
+        String versionId = (mc + "-" + tag + "-" + rel.type + "_" + rel.patch)
+                .replaceAll("[^A-Za-z0-9._-]", "-");
+        File instanceDir = new File(new File(gameDir, "instances"), versionId);
+        File modsDir = new File(instanceDir, "mods");
+        if (!modsDir.isDirectory() && !modsDir.mkdirs()) {
+            throw new IOException("无法创建实例目录：" + modsDir);
+        }
+        File installerDir = new File(gameDir, "installers");
+        if (!installerDir.isDirectory() && !installerDir.mkdirs()) {
+            throw new IOException("无法创建目录：" + installerDir);
+        }
+        File jar = new File(installerDir, rel.filename);
+        if (!jar.isFile() || jar.length() < 1024 * 1024) {
+            download(rel, mc, jar, l, cancel);
+        }
+        File optifineMod = new File(modsDir, jar.getName());
+        if (!optifineMod.isFile() || optifineMod.length() != jar.length()) {
+            copyFile(jar, optifineMod);
+        }
+        l.onLog("OptiFine 已放入实例 mods：" + optifineMod.getName());
+
+        // 4. Fabric/Quilt 需要 OptiFabric 才能加载 OptiFine
+        if (loader == ModLoaders.Type.FABRIC || loader == ModLoaders.Type.QUILT) {
+            try {
+                Modrinth.Version optifabric = Modrinth.newestFor("optifabric",
+                        loader == ModLoaders.Type.FABRIC ? "fabric" : "quilt", mc);
+                if (optifabric == null) {
+                    l.onLog("未找到适配 " + mc + " 的 OptiFabric；Fabric 下可能需要手动安装。");
+                } else {
+                    l.onStatus("正在安装 OptiFabric …");
+                    File f = Modrinth.install(optifabric, modsDir, null, null, cancel);
+                    l.onLog("已安装前置：" + f.getName());
+                }
+            } catch (Exception e) {
+                l.onLog("OptiFabric 安装失败（可手动补装）：" + e.getMessage());
+            }
+        }
+
+        // 5. 版本 JSON
+        writeVersionJson(gameDir, versionId, baseId);
+        Result result = new Result(versionId, rel);
+        result.instanceDir = instanceDir;
+        l.onStatus("已安装 " + versionId);
+        l.onLog("组合版本已就绪：" + versionId + "（启动目录 " + instanceDir.getAbsolutePath() + "）");
+        return result;
+    }
+
+    private static void writeVersionJson(File gameDir, String versionId, String parentId)
+            throws IOException {
+        File dir = new File(new File(gameDir, "versions"), versionId);
+        if (!dir.isDirectory() && !dir.mkdirs()) {
+            throw new IOException("无法创建版本目录：" + dir);
+        }
+        java.util.Map<String, Object> m = new java.util.LinkedHashMap<String, Object>();
+        m.put("id", versionId);
+        m.put("inheritsFrom", parentId);
+        m.put("type", "release");
+        m.put("releaseTime", new java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssXXX")
+                .format(new java.util.Date()));
+        FileOutputStream out = new FileOutputStream(new File(dir, versionId + ".json"));
+        try {
+            out.write(Json.stringify(m).getBytes("UTF-8"));
+        } finally {
+            out.close();
+        }
+    }
+
+    private static void copyFile(File from, File to) throws IOException {
+        java.io.InputStream in = new java.io.FileInputStream(from);
+        java.io.OutputStream out = new java.io.FileOutputStream(to);
+        try {
+            byte[] buf = new byte[65536];
+            int n;
+            while ((n = in.read(buf)) > 0) {
+                out.write(buf, 0, n);
+            }
+        } finally {
+            in.close();
+            out.close();
+        }
     }
 
     /**

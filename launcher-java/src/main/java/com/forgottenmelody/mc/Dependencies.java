@@ -32,6 +32,8 @@ public final class Dependencies {
     /** 一个模组 ID 到版本范围的映射（顺序保持可读）。 */
     public static final class Declared {
         public final Map<String, String> mods = new LinkedHashMap<String, String>();
+        /** 本模组自身的 ID（含 Fabric 的 provides 别名），用于判断依赖是否已满足。 */
+        public final java.util.Set<String> provides = new java.util.LinkedHashSet<String>();
         public final String loader;
 
         Declared(String loader) {
@@ -110,6 +112,16 @@ public final class Dependencies {
             return null;
         }
         Declared declared = new Declared(loader);
+        String id = Json.str(m.get("id"));
+        if (id != null && !id.isEmpty()) {
+            declared.provides.add(id);
+        }
+        Map<String, Object> provided = Json.obj(m.get("provides"));
+        if (provided != null) {
+            for (String key : provided.keySet()) {
+                declared.provides.add(key);
+            }
+        }
         collect(declared, Json.obj(m.get("depends")));
         return declared;
     }
@@ -123,6 +135,10 @@ public final class Dependencies {
         Map<String, Object> loader = root == null ? null : Json.obj(root.get("quilt_loader"));
         Declared declared = new Declared("Quilt");
         if (loader != null) {
+            String id = Json.str(loader.get("id"));
+            if (id != null && !id.isEmpty()) {
+                declared.provides.add(id);
+            }
             collect(declared, Json.obj(loader.get("depends")));
         }
         return declared;
@@ -135,6 +151,7 @@ public final class Dependencies {
             return null;
         }
         Declared declared = new Declared(loader);
+        boolean inModsBlock = false;
         String currentMod = null;
         String pendingModId = null;
         boolean mandatory = false;
@@ -146,6 +163,7 @@ public final class Dependencies {
                 pendingModId = null;
                 mandatory = false;
                 pendingRange = "";
+                inModsBlock = line.replace(" ", "").startsWith("[[mods]]");
                 if (line.replace(" ", "").startsWith("[[dependencies.")) {
                     int dot = line.indexOf("dependencies.");
                     int end = line.indexOf(']', dot);
@@ -165,7 +183,12 @@ public final class Dependencies {
             String key = line.substring(0, eq).trim();
             String value = line.substring(eq + 1).trim();
             if ("modId".equals(key)) {
-                pendingModId = unquote(value);
+                String modId = unquote(value);
+                if (inModsBlock) {
+                    declared.provides.add(modId);
+                } else {
+                    pendingModId = modId;
+                }
             } else if ("mandatory".equals(key)) {
                 mandatory = "true".equalsIgnoreCase(unquote(value));
             } else if ("versionRange".equals(key)) {

@@ -61,6 +61,7 @@ public final class ModsDialog extends JDialog {
     private final JButton refreshButton = Skin.button("刷新", false);
     private final JButton folderButton = Skin.button("打开目录", false);
     private final JButton updateButton = Skin.button("检查更新", false);
+    private final JButton depsButton = Skin.button("补全依赖", false);
 
     // 下载模组
     private final JTextField query = Skin.field("");
@@ -166,6 +167,7 @@ public final class ModsDialog extends JDialog {
         refreshButton.addActionListener(e -> reloadMods());
         folderButton.addActionListener(e -> openFolder());
         updateButton.addActionListener(e -> checkUpdates());
+        depsButton.addActionListener(e -> completeDependencies());
         query.addActionListener(e -> doSearch());
         searchButton.addActionListener(e -> doSearch());
         installButton.addActionListener(e -> installSelected());
@@ -261,6 +263,7 @@ public final class ModsDialog extends JDialog {
         buttons.add(deleteButton);
         buttons.add(refreshButton);
         buttons.add(updateButton);
+        buttons.add(depsButton);
         buttons.add(folderButton);
         south.add(buttons, BorderLayout.SOUTH);
         p.add(south, BorderLayout.SOUTH);
@@ -432,6 +435,7 @@ public final class ModsDialog extends JDialog {
         toggleButton.setEnabled(has);
         deleteButton.setEnabled(has);
         updateButton.setEnabled(!busy);
+        depsButton.setEnabled(!busy);
         toggleButton.setText(mod != null && !mod.enabled ? "启用" : "禁用");
     }
 
@@ -839,6 +843,89 @@ public final class ModsDialog extends JDialog {
         }
     }
 
+    // ---------------------------------------------------------------- 依赖补全
+
+    /**
+     * 扫描当前实例已安装的模组，自动补装缺失依赖。
+     *
+     * <p>典型场景：手动拷贝了一批模组，或从旧整合包迁移过来，缺少 Fabric API、
+     * Architectury 等前置；这里读取每个 jar 的元数据，按需从 Modrinth 补装。
+     */
+    private void completeDependencies() {
+        if (busy) {
+            return;
+        }
+        final File dir = modsDir();
+        final List<Mods.ModFile> mods = Mods.list(dir);
+        if (mods.isEmpty()) {
+            statusLabel.setText("当前实例还没有模组，无法补全依赖");
+            return;
+        }
+        final String loader = Mods.loaderOf(gameDir, versionId);
+        final String mc = Mods.mcVersionOf(gameDir, versionId);
+        setBusy(true, "正在分析 " + mods.size() + " 个模组的依赖…");
+        speed.reset();
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                final Modrinth.Completion result = Modrinth.completeDependencies(dir, loader, mc,
+                        new Modrinth.Listener() {
+                            @Override
+                            public void onLog(String line) {
+                                appendPack(line);
+                            }
+
+                            @Override
+                            public void onStatus(String s) {
+                                status(s);
+                            }
+                        }, new HttpUtil.ProgressCallback() {
+                            @Override
+                            public void onProgress(long downloaded, long total) {
+                                progress(downloaded, total);
+                            }
+                        }, NEVER);
+                SwingUtilities.invokeLater(new Runnable() {
+                    @Override
+                    public void run() {
+                        StringBuilder text = new StringBuilder();
+                        if (result.installed.isEmpty()) {
+                            text.append("依赖已齐全，无需补装");
+                        } else {
+                            text.append("已补装 ").append(result.installed.size()).append(" 个依赖：");
+                            for (int i = 0; i < result.installed.size(); i++) {
+                                if (i > 0) {
+                                    text.append("、");
+                                }
+                                text.append(result.installed.get(i).getName());
+                            }
+                        }
+                        if (!result.unresolved.isEmpty()) {
+                            text.append("；未找到：").append(joinLimited(result.unresolved, 4));
+                        }
+                        setBusy(false, text.toString());
+                        changed = true;
+                        reloadMods();
+                    }
+                });
+            }
+        }, "mod-deps").start();
+    }
+
+    private static String joinLimited(List<String> items, int max) {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < items.size() && i < max; i++) {
+            if (i > 0) {
+                sb.append("、");
+            }
+            sb.append(items.get(i));
+        }
+        if (items.size() > max) {
+            sb.append(" 等 ").append(items.size()).append(" 个");
+        }
+        return sb.toString();
+    }
+
     // ---------------------------------------------------------------- 更新检查
 
     private void checkUpdates() {
@@ -1085,6 +1172,7 @@ public final class ModsDialog extends JDialog {
                 deleteButton.setEnabled(!value && modList.getSelectedValue() != null);
                 refreshButton.setEnabled(!value);
                 updateButton.setEnabled(!value);
+                depsButton.setEnabled(!value);
                 moreButton.setEnabled(!value && canLoadMore);
                 sortCombo.setEnabled(!value);
                 sourceCombo.setEnabled(!value);

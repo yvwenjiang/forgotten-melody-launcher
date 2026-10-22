@@ -8,6 +8,7 @@ import com.forgottenmelody.download.HttpUtil;
 import com.forgottenmelody.mc.Compatibility;
 import com.forgottenmelody.mc.DownloadSources;
 import com.forgottenmelody.mc.JavaRuntime;
+import com.forgottenmelody.mc.LogAnalyzer;
 import com.forgottenmelody.mc.MinecraftLauncher;
 
 import javax.imageio.ImageIO;
@@ -745,16 +746,59 @@ public final class MainFrame extends JFrame {
                 if (code != 0) {
                     setStatus("游戏异常退出（代码 " + code + "）", Theme.STATUS_ERROR);
                     log("游戏异常退出（代码 " + code + "），最近输出：\n" + tail);
-                    showError("游戏异常退出",
-                            "退出码 " + code + "\n\n最近输出：\n" + tail
+                    String combined = tail + "\n" + readGameLog();
+                    String analysis = LogAnalyzer.report(LogAnalyzer.analyze(combined),
+                            LogAnalyzer.rootCauseLine(combined));
+                    new MessageDialog(MainFrame.this, "游戏异常退出",
+                            "退出码 " + code + "\n\n" + analysis
+                                    + "\n\n最近输出：\n" + tail
                                     + "\n完整日志：" + new File(new File(gameDir, "logs"),
-                                    "mclauncher-game.log").getAbsolutePath());
+                                    "mclauncher-game.log").getAbsolutePath(), true).setVisible(true);
                 } else {
                     setStatus("游戏已退出", Theme.STATUS_OK);
                     log("游戏已退出（代码 0）");
                 }
             }
         });
+    }
+
+    /** 读取最近的游戏日志（最多 60 KB），供报错分析使用。 */
+    private String readGameLog() {
+        File logFile = new File(new File(gameDir, "logs"), "mclauncher-game.log");
+        if (!logFile.isFile()) {
+            return "";
+        }
+        java.io.InputStream in = null;
+        try {
+            long length = logFile.length();
+            long skip = Math.max(0, length - 60 * 1024);
+            in = new java.io.FileInputStream(logFile);
+            long skipped = 0;
+            while (skipped < skip) {
+                long n = in.skip(skip - skipped);
+                if (n <= 0) {
+                    break;
+                }
+                skipped += n;
+            }
+            byte[] buf = new byte[(int) Math.min(60 * 1024, length - skipped)];
+            int off = 0;
+            int n;
+            while (off < buf.length && (n = in.read(buf, off, buf.length - off)) > 0) {
+                off += n;
+            }
+            return new String(buf, 0, off, "UTF-8");
+        } catch (Exception e) {
+            return "";
+        } finally {
+            if (in != null) {
+                try {
+                    in.close();
+                } catch (Exception ignored) {
+                    // 忽略。
+                }
+            }
+        }
     }
 
     private void stopGame(final MinecraftLauncher.LaunchHandle handle) {

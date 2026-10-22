@@ -207,6 +207,15 @@ public final class ConfigStore {
         put(SEC_LAUNCHER, "download_source", id == null ? "official" : id);
     }
 
+    /** 界面缩放：空/auto 表示自动探测，或 1 / 1.25 / 1.5 / 2。 */
+    public String getUiScale() {
+        return get(SEC_LAUNCHER, "ui_scale", "");
+    }
+
+    public void setUiScale(String scale) {
+        put(SEC_LAUNCHER, "ui_scale", scale == null ? "" : scale.trim());
+    }
+
     /** CurseForge API Key（仅安装 CurseForge 整合包时需要）。 */
     public String getCurseForgeKey() {
         return get(SEC_LAUNCHER, "curseforge_api_key", "");

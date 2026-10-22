@@ -1,7 +1,9 @@
 package com.forgottenmelody;
 
+import com.forgottenmelody.config.ConfigStore;
 import com.forgottenmelody.ui.MainFrame;
 import com.forgottenmelody.ui.Skin;
+import com.forgottenmelody.ui.UiScale;
 
 import javax.swing.SwingUtilities;
 import javax.swing.UIManager;
@@ -15,6 +17,8 @@ public final class Main {
     }
 
     public static void main(String[] args) {
+        // 必须最先执行：Linux 上 Swing 不会自动跟随桌面缩放（HiDPI 屏幕下界面会只有一半大）。
+        UiScale.apply(new ConfigStore());
         installLookAndFeel();
         Skin.installDefaults();
         SwingUtilities.invokeLater(new Runnable() {

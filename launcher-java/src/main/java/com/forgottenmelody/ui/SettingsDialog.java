@@ -35,6 +35,8 @@ public final class SettingsDialog extends JDialog {
     private final javax.swing.JTextField dirField;
     private final JComboBox<JavaRuntime> javaCombo = new JComboBox<JavaRuntime>();
     private final JLabel statusLabel = Theme.label(" ", 10.5f, Skin.MUTED);
+    private final JComboBox<String> scaleCombo = new JComboBox<String>(
+            new String[]{"自动", "100%", "125%", "150%", "175%", "200%"});
     private String chosenJava;
     private boolean javaReloading;
     private final JSpinner memorySpinner;
@@ -219,6 +221,23 @@ public final class SettingsDialog extends JDialog {
         c.gridx = 0;
         c.gridy = ++row;
         c.weightx = 0;
+        form.add(Skin.strong("界面缩放", 12f), c);
+        c.gridx = 1;
+        c.weightx = 1;
+        c.gridwidth = 2;
+        Skin.styleCombo(scaleCombo);
+        scaleCombo.setSelectedItem(scaleLabel(config.getUiScale()));
+        JPanel scaleRow = new JPanel(new BorderLayout(8, 0));
+        scaleRow.setOpaque(false);
+        scaleRow.add(scaleCombo, BorderLayout.WEST);
+        scaleRow.add(Skin.muted("HiDPI 屏幕字太小/太大时调整；修改后重启启动器生效", 10.5f),
+                BorderLayout.CENTER);
+        form.add(scaleRow, c);
+        c.gridwidth = 1;
+
+        c.gridx = 0;
+        c.gridy = ++row;
+        c.weightx = 0;
         form.add(Skin.strong("下载源", 12f), c);
         c.gridx = 1;
         c.weightx = 1;
@@ -294,6 +313,7 @@ public final class SettingsDialog extends JDialog {
         config.setMemoryMb(((Number) memorySpinner.getValue()).intValue());
         config.setDownloadSource(source == null ? "official" : source.id);
         config.setSegmentCount(((Number) segmentSpinner.getValue()).intValue());
+        config.setUiScale(scaleValue(String.valueOf(scaleCombo.getSelectedItem())));
         config.save();
         gameDir = dir;
         saved = true;
@@ -306,6 +326,30 @@ public final class SettingsDialog extends JDialog {
 
     public File getGameDir() {
         return gameDir;
+    }
+
+    /** 缩放选项 → 配置值（空字符串表示自动）。 */
+    private static String scaleValue(String label) {
+        if (label == null || label.startsWith("自动")) {
+            return "";
+        }
+        String value = label.replace("%", "").trim();
+        if (value.equals("100")) {
+            return "";
+        }
+        return String.valueOf(Integer.parseInt(value) / 100.0);
+    }
+
+    private static String scaleLabel(String value) {
+        if (value == null || value.trim().isEmpty() || "auto".equalsIgnoreCase(value)) {
+            return "自动";
+        }
+        try {
+            int percent = (int) Math.round(Double.parseDouble(value) * 100);
+            return percent + "%";
+        } catch (NumberFormatException e) {
+            return "自动";
+        }
     }
 
     /** 当前下拉框选中的 Java；null 表示自动。 */

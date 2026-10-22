@@ -1,5 +1,7 @@
 package com.forgottenmelody.ui;
 
+import com.forgottenmelody.mc.LogAnalyzer;
+
 import javax.swing.BorderFactory;
 import javax.swing.JDialog;
 import javax.swing.JPanel;
@@ -35,8 +37,12 @@ public final class LogDialog extends JDialog {
 
         JPanel buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
         buttons.setOpaque(false);
+        javax.swing.JButton analyze = Skin.button("分析报错", true);
+        analyze.setToolTipText("识别常见崩溃/启动失败原因并给出处理建议");
+        analyze.addActionListener(e -> showAnalysis(area.getText()));
         javax.swing.JButton close = Skin.button("关闭", false);
         close.addActionListener(e -> dispose());
+        buttons.add(analyze);
         buttons.add(close);
         root.add(buttons, BorderLayout.SOUTH);
 
@@ -44,5 +50,16 @@ public final class LogDialog extends JDialog {
         pack();
         setLocationRelativeTo(owner);
         SwingUtilities.invokeLater(() -> area.setCaretPosition(area.getDocument().getLength()));
+    }
+
+    /** 分析日志并在新窗口展示结论。 */
+    static void showAnalysis(Window owner, String log) {
+        java.util.List<LogAnalyzer.Finding> findings = LogAnalyzer.analyze(log);
+        String text = LogAnalyzer.report(findings, LogAnalyzer.rootCauseLine(log));
+        new MessageDialog(owner, "报错分析", text, false).setVisible(true);
+    }
+
+    private void showAnalysis(String log) {
+        showAnalysis(this, log);
     }
 }

@@ -334,8 +334,8 @@ public final class MinecraftLauncher {
         // 3. 运行库 + 原生库（客户端 jar 必须位于类路径首位，否则找不到主类）
         File nativesDir = new File(new File(gameDir, "versions"), vi.id + File.separator + vi.id + "-natives");
         List<File> classpath = new ArrayList<File>();
-        File clientJar = new File(new File(new File(gameDir, "versions"), vi.id), vi.jarName);
-        if (clientJar.isFile()) {
+        File clientJar = findClientJar(new File(gameDir, "versions"), vi.id, 0);
+        if (clientJar != null) {
             classpath.add(clientJar);
         }
         classpath.addAll(downloadLibraries(gameDir, vi, nativesDir, listener, cancel, cfg.source, cfg.segments));
@@ -423,19 +423,68 @@ public final class MinecraftLauncher {
     private static void downloadClientJar(File gameDir, VersionInfo vi, Listener l, HttpUtil.CancelCheck cancel,
                                           DownloadSource source, int segments)
             throws Exception {
-        File jar = new File(new File(gameDir, "versions"), vi.id + File.separator + vi.jarName);
-        if (jar.isFile() && (vi.clientSize <= 0 || jar.length() == vi.clientSize)) {
+        File versionsDir = new File(gameDir, "versions");
+        File ownJar = new File(new File(versionsDir, vi.id), vi.jarName);
+        if (ownJar.isFile() && (vi.clientSize <= 0 || ownJar.length() == vi.clientSize)) {
             l.onLog("客户端已存在：" + vi.jarName);
             return;
         }
         if (vi.clientUrl == null || vi.clientUrl.isEmpty()) {
-            if (jar.isFile()) {
-                l.onLog("使用本地客户端：" + vi.jarName);
+            // 整合包/组合版本（如 Forge + OptiFine）沿用父版本的客户端 jar。
+            File inherited = findClientJar(versionsDir, vi.id, 0);
+            if (inherited != null && inherited.isFile()) {
+                l.onLog("使用继承的客户端：" + inherited.getParentFile().getName()
+                        + "/" + inherited.getName());
                 return;
             }
             throw new Exception("该版本没有可用的客户端下载地址，请手动放置 " + vi.jarName);
         }
-        downloadIfNeeded(source.rewrite(vi.clientUrl), vi.clientUrl, jar, vi.clientSize, segments, l, cancel);
+        downloadIfNeeded(source.rewrite(vi.clientUrl), vi.clientUrl, ownJar, vi.clientSize,
+                segments, l, cancel);
+    }
+
+    /**
+     * 找到某个版本实际使用的客户端 jar：先看自己目录，再沿 {@code inheritsFrom} 向上找。
+     *
+     * <p>Forge/整合包/组合版本没有自己的 {@code downloads.client}，官方启动器会直接复用
+     * 父版本的 jar；这里做同样的解析，避免为每个派生版本重复下载 20 MB 客户端。
+     */
+    static File findClientJar(File versionsDir, String id, int depth) {
+        if (id == null || depth > 8) {
+            return null;
+        }
+        File dir = new File(versionsDir, id);
+        String jarName = id + ".jar";
+        String parent = null;
+        File json = new File(dir, id + ".json");
+        if (json.isFile()) {
+            try {
+                VersionInfo vi = VersionInfo.parse(new String(readFile(json), "UTF-8"));
+                if (vi.jarName != null && !vi.jarName.isEmpty()) {
+                    jarName = vi.jarName;
+                }
+                parent = vi.inheritsFrom;
+            } catch (Exception ignored) {
+                // 使用默认命名。
+            }
+        }
+        File declared = new File(dir, jarName);
+        if (declared.isFile()) {
+            return declared;
+        }
+        File[] files = dir.listFiles();
+        if (files != null) {
+            for (File f : files) {
+                String n = f.getName().toLowerCase();
+                if (f.isFile() && n.endsWith(".jar") && !n.contains("natives")) {
+                    return f;
+                }
+            }
+        }
+        if (parent != null && !parent.isEmpty()) {
+            return findClientJar(versionsDir, parent, depth + 1);
+        }
+        return null;
     }
 
     // ---- 运行库 / 原生库 ----

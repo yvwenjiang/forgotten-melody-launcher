@@ -54,7 +54,6 @@ public final class VersionsDialog extends JDialog {
 
     private static final String ALL = "全部已安装";
     private static final String VANILLA = "原版（不安装加载器）";
-    private static final String OPTIFINE = "OptiFine（高清修复）";
     private static final String AUTO = "（自动选择最新）";
 
     private final ConfigStore config;
@@ -78,7 +77,10 @@ public final class VersionsDialog extends JDialog {
     private final JComboBox<String> mcCombo = new JComboBox<String>();
     private final JLabel mcHint = Skin.muted(" ", 10.5f);
     private final JComboBox<String> loaderCombo = new JComboBox<String>(
-            new String[]{VANILLA, "Fabric", "Quilt", "Forge", "NeoForge", OPTIFINE});
+            new String[]{VANILLA, "Fabric", "Quilt", "Forge", "NeoForge"});
+    private final javax.swing.JCheckBox optifineCheck =
+            new javax.swing.JCheckBox("同时安装 OptiFine（高清修复）");
+    private final JComboBox<String> optifineCombo = new JComboBox<String>();
     private final JComboBox<String> loaderVersion = new JComboBox<String>();
     private final JLabel loaderHint = Skin.muted(" ", 10.5f);
     private final List<OptiFine.Release> optiReleases = new ArrayList<OptiFine.Release>();
@@ -146,6 +148,11 @@ public final class VersionsDialog extends JDialog {
         verifyButton.addActionListener(e -> openVerify());
         installButton.addActionListener(e -> install());
         loaderCombo.addActionListener(e -> onLoaderChanged());
+        optifineCheck.addActionListener(e -> onLoaderChanged());
+        optifineCombo.addActionListener(e -> {
+            // 选版本不需要重新查询，但保持安装按钮可用
+            installButton.setEnabled(!busy && selectedMc() != null);
+        });
         mcCombo.addActionListener(e -> onLoaderChanged());
         java.awt.Component editor = mcCombo.getEditor().getEditorComponent();
         if (editor instanceof JTextField) {
@@ -254,20 +261,34 @@ public final class VersionsDialog extends JDialog {
         side.add(loaderVersion, c);
 
         c.gridy = 7;
+        c.insets = new Insets(2, 0, 2, 0);
+        optifineCheck.setOpaque(false);
+        optifineCheck.setFont(Theme.font(Font.PLAIN, 11.5f));
+        optifineCheck.setForeground(Skin.TEXT);
+        optifineCheck.setToolTipText("与所选加载器同时安装：OptiFine 会作为模组放进独立实例的 mods/");
+        side.add(optifineCheck, c);
+
+        c.gridy = 8;
+        c.insets = new Insets(0, 0, 2, 0);
+        Skin.styleCombo(optifineCombo);
+        optifineCombo.setVisible(false);
+        side.add(optifineCombo, c);
+
+        c.gridy = 9;
         c.insets = new Insets(0, 0, 6, 0);
         side.add(loaderHint, c);
 
-        c.gridy = 8;
+        c.gridy = 10;
         c.insets = new Insets(8, 0, 0, 0);
         side.add(installButton, c);
 
-        c.gridy = 9;
+        c.gridy = 11;
         c.weighty = 1;
         c.anchor = GridBagConstraints.NORTHWEST;
         c.insets = new Insets(12, 0, 0, 0);
         JLabel hint = Skin.muted("<html>安装时会先下载基础版本，再安装所选加载器。<br>"
-                + "Fabric / Quilt 写入官方 profile；Forge / NeoForge 运行官方安装器。</html>",
-                10.5f);
+                + "勾选 OptiFine 时：Forge/NeoForge 把 OptiFine 作为 coremod，"
+                + "Fabric/Quilt 自动补装 OptiFabric，并生成独立实例。</html>", 10.5f);
         side.add(hint, c);
         return side;
     }
@@ -560,17 +581,22 @@ public final class VersionsDialog extends JDialog {
         loaderVersion.addItem(AUTO);
         final String mc = selectedMc();
         final ModLoaders.Type type = selectedType();
-        final boolean optifine = isOptiFine();
-        boolean hasLoader = type != null || optifine;
+        final boolean optifine = withOptiFine();
+        boolean hasLoader = type != null;
         loaderVersion.setVisible(hasLoader);
+        optifineCombo.setVisible(optifine);
+        installButton.setEnabled((hasLoader || optifine) ? mc != null && !busy
+                : mc != null && !busy);
+        if (installButton.isEnabled()) {
+            installButton.setText((hasLoader || optifine) ? "下载并安装" : "下载并安装");
+        }
         if (loaderVersion.getParent() != null) {
             loaderVersion.getParent().revalidate();
         }
-        if (!hasLoader) {
+        if (!hasLoader && !optifine) {
             loaderVersion.setEnabled(false);
             loaderVersion.setSelectedItem(AUTO);
             loaderHint.setText("不安装加载器，只下载原版。");
-            installButton.setEnabled(mc != null && !busy);
             return;
         }
         if (mc == null) {
@@ -579,11 +605,12 @@ public final class VersionsDialog extends JDialog {
             installButton.setEnabled(false);
             return;
         }
-        loaderVersion.setEnabled(true);
-        installButton.setEnabled(!busy);
+        loaderVersion.setEnabled(hasLoader);
         final int token = ++queryToken;
 
         if (optifine) {
+            optifineCombo.removeAllItems();
+            optifineCombo.addItem(AUTO);
             loaderHint.setText("正在查询 OptiFine 版本…");
             new Thread(new Runnable() {
                 @Override
@@ -604,10 +631,10 @@ public final class VersionsDialog extends JDialog {
                         }
                         optiReleases.clear();
                         optiReleases.addAll(result);
-                        loaderVersion.removeAllItems();
-                        loaderVersion.addItem(AUTO);
+                        optifineCombo.removeAllItems();
+                        optifineCombo.addItem(AUTO);
                         for (int i = result.size() - 1; i >= 0; i--) {
-                            loaderVersion.addItem(result.get(i).label());
+                            optifineCombo.addItem(result.get(i).label());
                         }
                         if (!result.isEmpty()) {
                             OptiFine.Release latest = OptiFine.latestStable(result);
@@ -625,6 +652,9 @@ public final class VersionsDialog extends JDialog {
             return;
         }
 
+        if (!hasLoader) {
+            return;
+        }
         loaderHint.setText("正在查询 " + type.displayName + " 版本…");
         final DownloadSource source = DownloadSources.byId(config.getDownloadSource());
         new Thread(new Runnable() {
@@ -679,8 +709,8 @@ public final class VersionsDialog extends JDialog {
         return item == null ? VANILLA : String.valueOf(item);
     }
 
-    private boolean isOptiFine() {
-        return OPTIFINE.equals(selectedLoaderName());
+    private boolean withOptiFine() {
+        return optifineCheck.isSelected();
     }
 
     private ModLoaders.Type selectedType() {
@@ -739,11 +769,12 @@ public final class VersionsDialog extends JDialog {
             return;
         }
         final ModLoaders.Type type = selectedType();
-        final boolean optifine = isOptiFine();
+        final boolean optifine = withOptiFine();
         String chosen = String.valueOf(loaderVersion.getSelectedItem()).trim();
         final String loader = type == null || chosen.startsWith("（") ? "" : chosen;
-        final OptiFine.Release optifineRelease = optifine && !loader.isEmpty()
-                ? OptiFine.byLabel(optiReleases, loader) : null;
+        String optiChosen = String.valueOf(optifineCombo.getSelectedItem()).trim();
+        final OptiFine.Release optifineRelease = optifine && !optiChosen.startsWith("（")
+                ? OptiFine.byLabel(optiReleases, optiChosen) : null;
 
         final MinecraftLauncher.Config cfg = new MinecraftLauncher.Config();
         cfg.gameDir = gameDir;
@@ -788,7 +819,40 @@ public final class VersionsDialog extends JDialog {
                     }, cancelCheck);
 
                     String finalId = mc;
-                    if (type != null) {
+                    OptiFine.Listener optiListener = new OptiFine.Listener() {
+                        @Override
+                        public void onLog(String line) {
+                            log(line);
+                        }
+
+                        @Override
+                        public void onStatus(String status) {
+                            setStatus(status);
+                        }
+
+                        @Override
+                        public void onProgress(long done, long total) {
+                            setProgress(done, total);
+                        }
+                    };
+                    if (type != null && optifine) {
+                        // 加载器 + OptiFine：装成独立实例（OptiFine 作为模组放进 mods/）
+                        setStatus("正在安装 " + type.displayName + " + OptiFine …");
+                        OptiFine.Result result = OptiFine.installWithLoader(gameDir, mc,
+                                optifineRelease, type, loader, cfg.javaPath,
+                                config.getSegmentCount(),
+                                DownloadSources.byId(config.getDownloadSource()),
+                                optiListener, cancelCheck);
+                        finalId = result.versionId;
+                        if (result.instanceDir != null) {
+                            String path = result.instanceDir.getAbsolutePath();
+                            String base = gameDir.getAbsolutePath();
+                            if (path.startsWith(base + File.separator)) {
+                                path = path.substring(base.length() + 1);
+                            }
+                            config.setInstanceDir(finalId, path);
+                        }
+                    } else if (type != null) {
                         setStatus("正在安装 " + type.displayName + " " + loader + " …");
                         ModLoaders.Result result = ModLoaders.install(type, mc, loader, gameDir,
                                 cfg.javaPath, config.getSegmentCount(),
@@ -809,26 +873,10 @@ public final class VersionsDialog extends JDialog {
                                     }
                                 }, cancelCheck, DownloadSources.byId(config.getDownloadSource()));
                         finalId = result.versionId;
-                    }
-                    if (optifine) {
+                    } else if (optifine) {
                         setStatus("正在安装 OptiFine…");
                         OptiFine.Result result = OptiFine.install(gameDir, mc, optifineRelease,
-                                cfg.javaPath, new OptiFine.Listener() {
-                                    @Override
-                                    public void onLog(String line) {
-                                        log(line);
-                                    }
-
-                                    @Override
-                                    public void onStatus(String status) {
-                                        setStatus(status);
-                                    }
-
-                                    @Override
-                                    public void onProgress(long done, long total) {
-                                        setProgress(done, total);
-                                    }
-                                }, cancelCheck);
+                                cfg.javaPath, optiListener, cancelCheck);
                         finalId = result.versionId;
                     }
 
@@ -875,14 +923,18 @@ public final class VersionsDialog extends JDialog {
             list.setEnabled(!value);
             deleteButton.setEnabled(!value && list.getSelectedValue() != null);
             refreshButton.setEnabled(!value);
-            boolean hasLoader = selectedType() != null || isOptiFine();
+            boolean hasLoader = selectedType() != null;
+            boolean optifine = withOptiFine();
             installButton.setEnabled(!value && selectedMc() != null);
             loaderCombo.setEnabled(!value);
             mcCombo.setEnabled(!value);
+            optifineCheck.setEnabled(!value);
             instanceButton.setEnabled(!value && list.getSelectedValue() != null);
             verifyButton.setEnabled(!value && list.getSelectedValue() != null);
             loaderVersion.setEnabled(!value && hasLoader);
             loaderVersion.setVisible(hasLoader);
+            optifineCombo.setEnabled(!value && optifine);
+            optifineCombo.setVisible(optifine);
             if (value) {
                 progressBar.setValue(0);
             }

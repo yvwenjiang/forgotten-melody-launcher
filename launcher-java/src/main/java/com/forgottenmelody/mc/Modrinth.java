@@ -431,6 +431,100 @@ public final class Modrinth {
         }
     }
 
+    /** 一次依赖补全的结果。 */
+    public static final class Completion {
+        public final List<File> installed = new ArrayList<File>();
+        public final List<String> unresolved = new ArrayList<String>();
+    }
+
+    /**
+     * 扫描一个模组目录，补齐缺失的依赖。
+     *
+     * <p>用于「已经装好的实例」：逐个读取 jar 内声明的依赖，扣掉已安装模组自身提供的 ID
+     * （含 Fabric 的 {@code provides} 别名），剩下的按模组 ID 到 Modrinth 定位并安装最新
+     * 适配文件。已安装集合会在补装后更新，因此 A→B→C 的链式依赖也能一次补齐。
+     */
+    public static Completion completeDependencies(File modsDir, String loader, String mcVersion,
+                                                 Listener listener, HttpUtil.ProgressCallback progress,
+                                                 HttpUtil.CancelCheck cancel) {
+        Completion completion = new Completion();
+        List<Mods.ModFile> mods = Mods.list(modsDir);
+        java.util.Set<String> satisfied = new java.util.HashSet<String>();
+        java.util.Map<File, Dependencies.Declared> declared = new java.util.LinkedHashMap<File, Dependencies.Declared>();
+        for (Mods.ModFile mod : mods) {
+            if (!mod.enabled) {
+                continue;
+            }
+            Dependencies.Declared d = Dependencies.read(mod.file);
+            declared.put(mod.file, d);
+            for (String id : d.provides) {
+                satisfied.add(normalize(id));
+            }
+        }
+        if (listener != null) {
+            listener.onLog("已扫描 " + declared.size() + " 个模组，已知 ID " + satisfied.size() + " 个");
+        }
+        int guard = 0;
+        boolean changed = true;
+        while (changed && guard++ < 6) {
+            changed = false;
+            for (Dependencies.Declared d : new ArrayList<Dependencies.Declared>(declared.values())) {
+                for (String modId : d.mods.keySet()) {
+                    if (cancel != null && cancel.isCancelled()) {
+                        completion.unresolved.add("已取消");
+                        return completion;
+                    }
+                    String key = normalize(modId);
+                    if (satisfied.contains(key)) {
+                        continue;
+                    }
+                    Project project = findProject(modId);
+                    if (project == null) {
+                        if (!completion.unresolved.contains(modId)) {
+                            completion.unresolved.add(modId);
+                        }
+                        continue;
+                    }
+                    Version version = newestFor(project.slug, loader, mcVersion);
+                    if (version == null) {
+                        if (listener != null) {
+                            listener.onLog("依赖 " + project.title + " 没有匹配当前版本的文件");
+                        }
+                        if (!completion.unresolved.contains(project.title)) {
+                            completion.unresolved.add(project.title);
+                        }
+                        satisfied.add(key);
+                        continue;
+                    }
+                    try {
+                        if (listener != null) {
+                            listener.onStatus("正在补装依赖 " + project.title + " …");
+                        }
+                        File file = install(version, modsDir, null, progress, cancel);
+                        completion.installed.add(file);
+                        Dependencies.Declared added = Dependencies.read(file);
+                        declared.put(file, added);
+                        satisfied.add(key);
+                        for (String id : added.provides) {
+                            satisfied.add(normalize(id));
+                        }
+                        changed = true;
+                        if (listener != null) {
+                            listener.onLog("已补装：" + file.getName());
+                        }
+                    } catch (IOException e) {
+                        if (listener != null) {
+                            listener.onLog("补装 " + project.title + " 失败：" + e.getMessage());
+                        }
+                        completion.unresolved.add(project.title);
+                        satisfied.add(key);
+                    }
+                }
+            }
+        }
+        return completion;
+    }
+
     /**
      * 检查已安装模组是否有适配当前版本的新文件。
      *

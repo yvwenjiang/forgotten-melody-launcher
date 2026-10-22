@@ -50,6 +50,8 @@ forgotten-melody/
 │   ├── ModsTest.java          # Modrinth 搜索/下载 + 本地模组启用禁用删除
 │   ├── ModFeatureTest.java    # 排序/分页、依赖安装、SHA-1 更新检查
 │   ├── PackFormatTest.java    # 四种整合包格式识别与安装
+│   ├── DepsTest.java          # 已安装实例的依赖补全
+│   ├── ComboOptiTest.java     # 加载器 + OptiFine 组合安装
 │   ├── PackTest.java          # .mrpack 整合包安装 E2E
 │   ├── PackedCheck.java       # 打包 JAR 的类完整性 / 原生库加载检查
 │   ├── PackedInstall.java     # 用打包 JAR 实跑 prepare（反射驱动）
@@ -126,6 +128,9 @@ Java 主版本/位数、内存与 Forge/OptiFine 常见组合；错误项（如�
 >   （Fabric `depends`、Quilt、`mods.toml` 的 mandatory 依赖）解析前置。例：
 >   JEI 的 `fabric.mod.json` 声明 `fabric-api >=0.92`，而 API 不返回该依赖，
 >   现在会自动装上 Fabric API 与 MezzConfig（递归 4 层、上限 30 个文件）。
+> - **补全依赖（已安装实例）**：扫描当前实例 `mods/` 里每个 jar 的元数据，扣掉已满足的
+>   ID（含 Fabric `provides` 别名），把缺失前置从 Modrinth 自动补装；链式依赖会迭代补齐
+>   （实测只放 JEI 一个 jar，点一次即可补上 Fabric API + MezzConfig）。
 > - **检查更新**：用本地 jar 的 SHA-1 反查（Modrinth `/version_file/{hash}`），
 >   比对项目当前版本，列出「旧 → 新」后可多选一键更新并删除旧文件。
 > - **下载速度**：进度区实时显示 `1.8 MB/s · 剩余 12 秒`（滑动窗口平滑）。
@@ -149,6 +154,24 @@ Java 主版本/位数、内存与 Forge/OptiFine 常见组合；错误项（如�
   指向加载器版本）→ 文件解压/下载到 `instances/<包名>-<版本>/`
   （`--gameDir` 指向它）。因此多个整合包的 `mods/`、`config/`、存档互不干扰。
   CurseForge 缺 Key 时给出申请地址与填写位置，不会装出半成品。
+
+**加载器 + OptiFine 同时安装**：版本管理的加载器下拉（原版/Fabric/Quilt/Forge/NeoForge）
+旁新增「同时安装 OptiFine」勾选。勾选后安装流程变为：准备原版 → 装加载器 → 新建独立实例
+`instances/<组合ID>/` → 把 OptiFine jar 放进实例 `mods/`（Fabric/Quilt 还会自动补装
+OptiFabric）→ 生成继承加载器版本的版本 JSON，启动时 `--gameDir` 指向该实例。
+实测 Forge 1.12.2 + OptiFine HD_U_G5 生成 `1.12.2-forge-optifine-HD_U_G5`，
+22 项启动命令无残留占位符。同时修复了派生版本（整合包/组合版本）找不到客户端 jar 的问题：
+现在会沿 `inheritsFrom` 复用父版本客户端，不再重复下载 20 MB。
+
+**报错分析**：`mc.LogAnalyzer` 把常见日志模式翻译成中文结论 + 建议（Java 版本过低、
+内存不足、缺 Fabric API、模组依赖缺失/冲突、Mixin 不兼容、客户端 jar 缺失、原生库缺失、
+显卡/OpenGL、JVM 崩溃、端口占用、配置损坏、重复模组、下载失败）。「运行日志」窗口新增
+「分析报错」按钮；游戏异常退出时也会自动分析并把结论放进弹窗。
+
+**Linux 缩放（HiDPI）**：Swing 在 Linux 下不会跟随桌面缩放。启动时 `ui.UiScale` 在 AWT
+初始化前决定 `sun.java2d.uiScale`：命令行参数 → 设置页 `ui_scale` → 自动探测
+（`GDK_SCALE` → `QT_SCALE_FACTOR` → `Xft.dpi`，吸附到 0.25 倍）。设置页新增「界面缩放」
+（自动/100%/125%/150%/175%/200%），修改后重启生效。
 
 **Java 深度搜索**：设置页「深度搜索」会递归扫描 `Program Files`、各盘符、`~/.gradle/jdks`、
 `~/.sdkman`、`~/.jdks`、`JetBrains Toolbox`、`/opt`、`/usr/local` 等位置（跳过缓存/包管理器目录），
@@ -246,9 +269,9 @@ Linux/macOS（开发联调）：
   `panic = "abort"` 下 `catch_unwind` 实际不生效（进程直接终止）。本实现的真正防护是
   「库代码内零 panic」——全程 `match` / `?` 显式错误处理，`unwrap`/`expect` 禁用；
   `catch_unwind` 仅作为 dev 构建（默认 unwind）下的额外兜底保留，并已在 `lib.rs` 注释中说明。
-- **体积（实测）**：Windows `launcher.jar` 266632 B + `mc_download.dll` 313856 B + `run.bat`
-  70 B = **580558 B（567 KB）**；Linux `launcher.jar` 266632 B + `libmc_download.so`
-  414248 B = **665113 B（650 KB）**（原 731 KB，-11%）。手段：
+- **体积（实测）**：Windows `launcher.jar` 279911 B + `mc_download.dll` 313856 B + `run.bat`
+  70 B = **593837 B（580 KB）**；Linux `launcher.jar` 279911 B + `libmc_download.so`
+  414248 B = **694392 B（678 KB）**（原 731 KB）。手段：
   - `scripts/packjar.py`：除 `Boot` 与 `OptiFineHeadless` 外的全部 class 拼成一条
     Deflate 流（`classes.bin`），避免每个 class 独立压缩常量池；`Boot` 在启动时解包并
     用自定义类加载器加载（约 330 KB → 240 KB）。
@@ -381,7 +404,16 @@ Rust release profile 已启用 `opt-level="z"`、`lto=true`、`codegen-units=1`�
 - [x] 模组管理对话框：列出模组元数据、启用状态与计数，按钮可用性正确
 - [x] 打包 JAR：`Boot.verifyAll()` 定义全部 201 个类、`NativeCore.isAvailable()=true`、
   离屏渲染 945×582 正常、`OptiFineHeadless` 仍可被子进程直接启动
-- [x] 体积：Windows 合计 580558 B（567 KB）；Linux 合计 665113 B（650 KB，so 414248 B）
+- [x] 体积：Windows 合计 593837 B（580 KB）；Linux 合计 694392 B（678 KB，so 414248 B）
+- [x] 已安装实例依赖补全：只放 JEI 一个 jar → 点「补全依赖」自动补装
+  Fabric API + MezzConfig，`unresolved=[]`
+- [x] 加载器 + OptiFine 组合安装：Forge 1.12.2 + HD_U_G5 → 生成
+  `1.12.2-forge-optifine-HD_U_G5`、实例 `mods/` 含 OptiFine jar、22 项命令、
+  `--gameDir` 指向实例、无残留占位符
+- [x] 派生版本客户端复用：组合版本/整合包沿 `inheritsFrom` 使用父版本 jar，不再重复下载
+- [x] 报错分析：14 类规则命中（Java 版本过低/内存不足/缺 Fabric API/Mixin/缺 jar/OpenGL/
+  JVM 崩溃/端口占用…），报告含中文结论 + 建议 + 最可疑一行
+- [x] Linux 缩放：`GDK_SCALE=2` → 探测 2.0；设置页 1.5× 写入 `sun.java2d.uiScale` 生效
 - [x] 排序 + 分页搜索：`index=downloads` 两页各 5 条且无重复（Fabric API / FerriteCore …）
 - [x] 依赖安装：Iris 1.7.6 自动补装 Sodium 0.5.13（1 个 required 依赖）
 - [x] 更新检查：把 Iris 降到 1.6.4 后，按 SHA-1 反查识别出
