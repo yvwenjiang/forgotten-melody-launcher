@@ -12,6 +12,7 @@ import javax.swing.JLayeredPane;
 import javax.swing.JPanel;
 import javax.swing.SwingUtilities;
 import java.awt.Color;
+import java.awt.Component;
 import java.awt.Cursor;
 import java.awt.Desktop;
 import java.awt.Dimension;
@@ -53,7 +54,7 @@ public final class RetroFrame extends JFrame {
     private final JComponent backgroundLayer;
     private final JLabel closeLabel;
     private final JPanel actionPanel;
-    private final JLabel openDirLabel;
+    private final Component openDirLabel;
 
     private Point dragStart;
 
@@ -149,12 +150,14 @@ public final class RetroFrame extends JFrame {
                 setText(value == null ? "" : String.valueOf(value));
                 setFont(Theme.font(Font.PLAIN, 12.5f));
                 setForeground(new Color(0x11, 0x18, 0x27));
-                setBackground(sel ? new Color(0xD8, 0xE4, 0xF0) : Color.WHITE);
+                // 不透明背景会盖掉亚克力玻璃面，这里保持透明
+                setOpaque(false);
+                setBackground(new Color(0, 0, 0, 0));
                 setBorder(javax.swing.BorderFactory.createEmptyBorder(3, 6, 3, 6));
                 return this;
             }
         });
-        versionCombo.setBounds(actionX(), Math.max(0, getHeight() - 40 - 30), 200, 30);
+        versionCombo.setBounds(actionX(), Math.max(0, getHeight() - 40 - 30), comboWidth(), 30);
         versionCombo.addActionListener(e -> {
             Object item = versionCombo.getSelectedItem();
             if (item != null) {
@@ -163,19 +166,11 @@ public final class RetroFrame extends JFrame {
         });
         ui.add(versionCombo);
 
-        JLabel openDir = new JLabel("打开目录");
-        openDir.setFont(Theme.font(Font.BOLD, 18f));
-        openDir.setForeground(Color.WHITE);
+        OutlinedText openDir = new OutlinedText("打开目录", 18f, Color.WHITE);
+        openDir.setAction(this::openGameDir);
         openDirLabel = openDir;
-        openDir.setHorizontalAlignment(JLabel.RIGHT);
-        openDir.setBounds(actionX() + 332 - 120, Math.max(0, getHeight() - 40 - 30), 120, 30);
-        openDir.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
-        openDir.addMouseListener(new MouseAdapter() {
-            @Override
-            public void mouseClicked(MouseEvent e) {
-                openGameDir();
-            }
-        });
+        openDir.setBounds(actionX() + comboWidth(), Math.max(0, getHeight() - 40 - 30),
+                Math.max(60, 332 - comboWidth()), 30);
         ui.add(openDir);
 
         // 左下角水印
@@ -220,6 +215,11 @@ public final class RetroFrame extends JFrame {
         refresh.start();
     }
 
+    /** 版本下拉的宽度：与「启动游戏」同宽，再向「设置」按钮里伸进 1/4（120/4=30）。 */
+    private static int comboWidth() {
+        return 200 + 12 + 30;   // 242
+    }
+
     private int actionX() {
         return Math.max(0, getWidth() - 40 - 332);
     }
@@ -252,9 +252,10 @@ public final class RetroFrame extends JFrame {
             actionPanel.setBounds(actionX(), actionY(), 332, 90);
         }
         int rowY = Math.max(0, getHeight() - 40 - 30);
-        versionCombo.setBounds(actionX(), rowY, 200, 30);
+        versionCombo.setBounds(actionX(), rowY, comboWidth(), 30);
         if (openDirLabel != null) {
-            openDirLabel.setBounds(actionX() + 332 - 120, rowY, 120, 30);
+            openDirLabel.setBounds(actionX() + comboWidth(), rowY,
+                    Math.max(60, 332 - comboWidth()), 30);
         }
         watermark.setBounds(10, h - 10 - 18, 520, 18);
     }

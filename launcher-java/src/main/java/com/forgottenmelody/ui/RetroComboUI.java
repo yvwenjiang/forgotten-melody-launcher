@@ -54,12 +54,24 @@ final class RetroComboUI extends BasicComboBoxUI {
     private void paintAcrylic(Graphics g, Rectangle bounds) {
         Graphics2D g2 = (Graphics2D) g.create();
         g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+        // 投影 + 亚克力底
         g2.setColor(new Color(0, 0, 0, 32));
-        g2.fillRoundRect(bounds.x + 1, bounds.y + 2, bounds.width - 2, bounds.height - 2, ARC, ARC);
-        g2.setColor(new Color(255, 255, 255, 118));
-        g2.fillRoundRect(bounds.x, bounds.y, bounds.width - 1, bounds.height - 2, ARC, ARC);
-        g2.setColor(new Color(255, 255, 255, 110));
-        g2.drawRoundRect(bounds.x, bounds.y, bounds.width - 1, bounds.height - 2, ARC, ARC);
+        g2.fillRect(bounds.x + 1, bounds.y + 2, bounds.width - 2, bounds.height - 2);
+        g2.setColor(new Color(255, 255, 255, 100));
+        g2.fillRect(bounds.x, bounds.y, bounds.width - 1, bounds.height - 2);
+        // 文字所在的玻璃亮面（让选中版本名也落在毛玻璃上）
+        g2.setPaint(new java.awt.GradientPaint(
+                bounds.x, bounds.y + 2,
+                new Color(255, 255, 255, 172),
+                bounds.x, bounds.y + bounds.height - 5,
+                new Color(255, 255, 255, 118)));
+        g2.fillRect(bounds.x + 2, bounds.y + 2,
+                Math.max(1, bounds.width - 5), Math.max(1, bounds.height - 6));
+        // 顶部高光 + 直角白边
+        g2.setColor(new Color(255, 255, 255, 220));
+        g2.fillRect(bounds.x + 2, bounds.y + 2, Math.max(1, bounds.width - 5), 1);
+        g2.setColor(new Color(255, 255, 255, 150));
+        g2.drawRect(bounds.x, bounds.y, bounds.width - 1, bounds.height - 2);
         g2.dispose();
     }
 }

@@ -15,7 +15,7 @@ import java.awt.Graphics2D;
  */
 final class RetroComboPopup extends BasicComboPopup {
 
-    private static final Color ACRYLIC = new Color(0xE9, 0xEE, 0xF2);
+    private static final Color ACRYLIC = new Color(0xEE, 0xF3, 0xF6);
     private static final Color LINE = new Color(0xFF, 0xFF, 0xFF, 200);
     private static final Color TEXT = new Color(0x11, 0x18, 0x27);
     private static final Color SELECTED = new Color(0xC9, 0xD9, 0xE8);
@@ -38,9 +38,12 @@ final class RetroComboPopup extends BasicComboPopup {
     @Override
     protected void paintComponent(Graphics g) {
         Graphics2D g2 = (Graphics2D) g.create();
-        g2.setColor(ACRYLIC);
+        // 玻璃面：上亮下暗的极轻渐变
+        g2.setPaint(new java.awt.GradientPaint(0, 0,
+                new Color(255, 255, 255, 225),
+                0, getHeight(), new Color(232, 238, 242)));
         g2.fillRect(0, 0, getWidth(), getHeight());
-        g2.setColor(new Color(0, 0, 0, 30));
+        g2.setColor(new Color(0, 0, 0, 34));
         g2.drawRect(0, 0, getWidth() - 1, getHeight() - 1);
         g2.dispose();
         super.paintComponent(g);
