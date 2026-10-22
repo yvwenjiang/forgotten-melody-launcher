@@ -16,12 +16,15 @@
     public static void onError(long, java.lang.String);
 }
 
-# 3) 保留程序入口。
+# 3) 保留 NativeCore（JNI 入口）及 Rust 回调接口。
+-keep class com.forgottenmelody.download.NativeCore { *; }
+
+# 4) 保留程序入口。
 -keep class com.forgottenmelody.Main {
     public static void main(java.lang.String[]);
 }
 
-# 4) Swing 通过反射实例化 LookAndFeel，保留其无参构造与公共成员。
+# 5) Swing 通过反射实例化 LookAndFeel，保留其无参构造与公共成员。
 -keep class com.forgottenmelody.ui.** { *; }
 
 # ---- 以下为体积激进优化选项，确认兼容性后再取消注释 ----

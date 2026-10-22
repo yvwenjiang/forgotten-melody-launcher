@@ -1,0 +1,89 @@
+package com.forgottenmelody.download;
+
+import java.io.File;
+
+/**
+ * Rust 核心入口：版本解析 / 依赖规划 / 并发下载全部在 Rust 侧完成。
+ *
+ * <p>Java 只负责把配置序列化为 JSON、接收结果、解压原生库并拼接命令行。
+ * 原生库缺失时 {@link #isAvailable()} 返回 {@code false}，调用方回退到
+ * 纯 Java 下载链路，保证 JAR 在任意平台可独立运行。
+ *
+ * <p>JNI 方法必须保留原名（见 launcher-java/proguard.pro）。
+ */
+public final class NativeCore {
+
+    /** Rust 侧进度回调；{@code onProgress} 返回 {@code true} 表示请求取消。 */
+    public interface Callback {
+        boolean onProgress(long done, long total, long filesDone, long filesTotal, String current);
+
+        void onLog(String line);
+    }
+
+    private static final boolean AVAILABLE;
+
+    static {
+        boolean loaded = false;
+        try {
+            System.loadLibrary("mc_download");
+            loaded = true;
+        } catch (Throwable ignored) {
+            loaded = loadBesideJar();
+        }
+        AVAILABLE = loaded;
+    }
+
+    /** 兜底：从 JAR 同目录、{@code native/} 子目录或工作目录加载原生库。 */
+    private static boolean loadBesideJar() {
+        try {
+            String mapped = System.mapLibraryName("mc_download");
+            File base = new File(".");
+            try {
+                File code = new File(NativeCore.class.getProtectionDomain().getCodeSource()
+                        .getLocation().toURI());
+                base = code.isDirectory() ? code : code.getParentFile();
+            } catch (Throwable ignored) {
+                // 使用工作目录
+            }
+            File[] candidates = {
+                    new File(base, mapped),
+                    new File(new File(base, "native"), mapped),
+                    new File(mapped)
+            };
+            for (File candidate : candidates) {
+                if (candidate.isFile()) {
+                    System.load(candidate.getAbsolutePath());
+                    return true;
+                }
+            }
+            return false;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private NativeCore() {
+    }
+
+    public static boolean isAvailable() {
+        return AVAILABLE;
+    }
+
+    /**
+     * 执行安装（版本解析 + 依赖/资源下载）。
+     *
+     * @return Rust 返回的结果 JSON；失败时形如 {@code {"ok":false,"error":"..."}}。
+     */
+    public static String install(String configJson, Callback callback) {
+        return nativeInstall(configJson, callback);
+    }
+
+    /** 拉取版本清单，返回 {@code {"ok":true,"versions":[...]}}。 */
+    public static String manifest(String sourceJson, boolean includeSnapshots) {
+        return nativeManifest(sourceJson, includeSnapshots);
+    }
+
+    private static native String nativeInstall(String configJson, Callback callback);
+
+    private static native String nativeManifest(String sourceJson, boolean includeSnapshots);
+}

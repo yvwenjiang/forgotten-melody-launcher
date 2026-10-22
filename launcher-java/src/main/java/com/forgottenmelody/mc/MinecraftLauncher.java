@@ -3,6 +3,7 @@ package com.forgottenmelody.mc;
 import com.forgottenmelody.auth.AuthResult;
 import com.forgottenmelody.download.FileDownloader;
 import com.forgottenmelody.download.HttpUtil;
+import com.forgottenmelody.download.NativeCore;
 import com.forgottenmelody.util.Json;
 
 import java.io.BufferedReader;
@@ -104,13 +105,13 @@ public final class MinecraftLauncher {
 
     /** 下载/安装结果：已就绪的版本信息与可直接执行的启动命令。 */
     public static final class Prepared {
-        public final VersionInfo version;
+        public final String versionId;
         public final List<String> command;
         public final File nativesDir;
         public final File assetsRoot;
 
-        Prepared(VersionInfo version, List<String> command, File nativesDir, File assetsRoot) {
-            this.version = version;
+        Prepared(String versionId, List<String> command, File nativesDir, File assetsRoot) {
+            this.versionId = versionId;
             this.command = command;
             this.nativesDir = nativesDir;
             this.assetsRoot = assetsRoot;
@@ -129,6 +130,132 @@ public final class MinecraftLauncher {
      * 下载完成后可直接启动。
      */
     public static Prepared prepare(Config cfg, Listener listener, HttpUtil.CancelCheck cancel) throws Exception {
+        if (NativeCore.isAvailable()) {
+            try {
+                return prepareNative(cfg, listener, cancel);
+            } catch (Exception e) {
+                String message = e.getMessage() == null ? e.toString() : e.getMessage();
+                if (message.contains("已取消") || (cancel != null && cancel.isCancelled())) {
+                    throw e;
+                }
+                listener.onLog("Rust 核心未完成（" + message + "），回退 Java 下载链路");
+            }
+        } else {
+            listener.onLog("未加载 mc_download 原生库，使用 Java 下载链路");
+        }
+        return prepareJava(cfg, listener, cancel);
+    }
+
+    /**
+     * Rust 核心链路：版本解析、依赖/资源规划与并发下载全部在 Rust 内完成，
+     * Java 仅解压原生库并拼接命令。
+     */
+    private static Prepared prepareNative(Config cfg, Listener listener, final HttpUtil.CancelCheck cancel)
+            throws Exception {
+        File gameDir = cfg.gameDir;
+        mkdir(gameDir);
+        mkdir(new File(gameDir, "versions"));
+        mkdir(new File(gameDir, "libraries"));
+        mkdir(new File(gameDir, "assets"));
+        listener.onStatus("正在获取版本信息...");
+
+        String resultJson = NativeCore.install(coreConfigJson(cfg), new NativeCore.Callback() {
+            @Override
+            public boolean onProgress(long done, long total, long filesDone, long filesTotal, String current) {
+                listener.onProgress(done, total);
+                return cancel != null && cancel.isCancelled();
+            }
+
+            @Override
+            public void onLog(String line) {
+                listener.onLog(line);
+            }
+        });
+        Map<String, Object> result = Json.obj(Json.parse(resultJson));
+        if (result == null) {
+            throw new Exception("Rust 核心返回格式错误");
+        }
+        if (!Json.bool(result.get("ok"), false)) {
+            throw new Exception(Json.str(result.get("error"), "Rust 核心执行失败"));
+        }
+
+        String id = Json.str(result.get("id"), cfg.versionId);
+        File nativesDir = new File(Json.str(result.get("nativesDir"),
+                new File(new File(gameDir, "versions"), id + File.separator + id + "-natives").getAbsolutePath()));
+        List<Object> nativeJars = Json.list(result.get("nativeJars"));
+        if (nativeJars != null) {
+            for (Object o : nativeJars) {
+                if (o instanceof String && !((String) o).isEmpty()) {
+                    extractNatives(new File((String) o), nativesDir, listener);
+                }
+            }
+        }
+
+        File assetsRoot = new File(Json.str(result.get("assetsRoot"), new File(gameDir, "assets").getAbsolutePath()));
+        List<File> classpath = new ArrayList<File>();
+        List<Object> cp = Json.list(result.get("classpath"));
+        if (cp != null) {
+            for (Object o : cp) {
+                if (o instanceof String) {
+                    classpath.add(new File((String) o));
+                }
+            }
+        }
+        List<String> cmd = buildCommandFromCore(cfg, result, classpath, nativesDir, assetsRoot);
+        listener.onLog("版本已就绪：" + id);
+        return new Prepared(id, cmd, nativesDir, assetsRoot);
+    }
+
+    /** Rust 结果 JSON → 可执行命令行（令牌替换仍复用 Java 侧逻辑）。 */
+    private static List<String> buildCommandFromCore(Config cfg, Map<String, Object> result,
+                                                     List<File> classpath, File nativesDir, File assetsRoot) {
+        List<String> cmd = new ArrayList<String>();
+        cmd.add(javaExecutable(cfg.javaPath));
+        cmd.add("-Xmx" + cfg.memoryMB + "M");
+
+        String id = Json.str(result.get("id"), cfg.versionId);
+        String mainClass = Json.str(result.get("mainClass"), "");
+        Map<String, String> tokens = buildTokens(cfg, id, Json.str(result.get("assetIndexId")), assetsRoot);
+        Map<String, Boolean> features = defaultFeatures();
+        List<Object> jvm = Json.list(result.get("jvmArguments"));
+        List<Object> game = Json.list(result.get("gameArguments"));
+        String legacy = Json.str(result.get("minecraftArguments"));
+
+        if ((jvm != null && !jvm.isEmpty()) || (game != null && !game.isEmpty())) {
+            String cp = joinClasspath(classpath);
+            for (String a : resolveArguments(jvm, tokens, features)) {
+                cmd.add(a.replace("${classpath}", cp)
+                        .replace("${natives_directory}", nativesDir.getAbsolutePath()));
+            }
+            cmd.add(mainClass);
+            for (String a : resolveArguments(game, tokens, features)) {
+                cmd.add(a);
+            }
+        } else {
+            cmd.add("-Djava.library.path=" + nativesDir.getAbsolutePath());
+            cmd.add("-cp");
+            cmd.add(joinClasspath(classpath));
+            cmd.add(mainClass);
+            for (String a : splitArguments(substitute(legacy, tokens))) {
+                cmd.add(a);
+            }
+        }
+        return cmd;
+    }
+
+    private static String coreConfigJson(Config cfg) {
+        Map<String, Object> m = new LinkedHashMap<String, Object>();
+        m.put("gameDir", cfg.gameDir.getAbsolutePath());
+        m.put("versionId", cfg.versionId);
+        m.put("concurrency", Integer.valueOf(Math.max(1, cfg.segments)));
+        m.put("verifySha1", Boolean.TRUE);
+        m.put("platformOs", osName());
+        m.put("source", cfg.source.toJson());
+        return Json.stringify(m);
+    }
+
+    /** 下载/启动共用的 Java 链路（原生库缺失时使用）。 */
+    private static Prepared prepareJava(Config cfg, Listener listener, HttpUtil.CancelCheck cancel) throws Exception {
         File gameDir = cfg.gameDir;
         mkdir(gameDir);
         mkdir(new File(gameDir, "versions"));
@@ -143,9 +270,14 @@ public final class MinecraftLauncher {
         // 2. 客户端 jar
         downloadClientJar(gameDir, vi, listener, cancel, cfg.source, cfg.segments);
 
-        // 3. 运行库 + 原生库
+        // 3. 运行库 + 原生库（客户端 jar 必须位于类路径首位，否则找不到主类）
         File nativesDir = new File(new File(gameDir, "versions"), vi.id + File.separator + vi.id + "-natives");
-        List<File> classpath = downloadLibraries(gameDir, vi, nativesDir, listener, cancel, cfg.source, cfg.segments);
+        List<File> classpath = new ArrayList<File>();
+        File clientJar = new File(new File(new File(gameDir, "versions"), vi.id), vi.jarName);
+        if (clientJar.isFile()) {
+            classpath.add(clientJar);
+        }
+        classpath.addAll(downloadLibraries(gameDir, vi, nativesDir, listener, cancel, cfg.source, cfg.segments));
 
         // 4. 资源文件
         File assetsRoot = downloadAssets(gameDir, vi, listener, cancel, cfg.source, cfg.segments);
@@ -153,7 +285,7 @@ public final class MinecraftLauncher {
         // 5. 构建命令
         List<String> cmd = buildCommand(cfg, vi, classpath, nativesDir, assetsRoot);
         listener.onLog("版本已就绪：" + vi.id);
-        return new Prepared(vi, cmd, nativesDir, assetsRoot);
+        return new Prepared(vi.id, cmd, nativesDir, assetsRoot);
     }
 
     // ---- 版本解析 ----
@@ -511,7 +643,7 @@ public final class MinecraftLauncher {
         cmd.add(javaExecutable(cfg.javaPath));
         cmd.add("-Xmx" + cfg.memoryMB + "M");
 
-        Map<String, String> tokens = buildTokens(cfg, vi, assetsRoot);
+        Map<String, String> tokens = buildTokens(cfg, vi.id, vi.assetIndexId, assetsRoot);
         Map<String, Boolean> features = defaultFeatures();
 
         if (vi.jvmArguments != null || vi.gameArguments != null) {
@@ -538,7 +670,8 @@ public final class MinecraftLauncher {
         return cmd;
     }
 
-    private static Map<String, String> buildTokens(Config cfg, VersionInfo vi, File assetsRoot) {
+    private static Map<String, String> buildTokens(Config cfg, String versionId, String assetIndexId,
+                                                   File assetsRoot) {
         Map<String, String> t = new LinkedHashMap<String, String>();
         AuthResult a = cfg.auth;
         t.put("auth_player_name", a == null ? "" : a.playerName);
@@ -547,11 +680,11 @@ public final class MinecraftLauncher {
         t.put("auth_session", a == null ? "" : a.legacySession());
         t.put("user_properties", a == null ? "[]" : a.userPropertiesJson());
         t.put("user_type", a == null ? "mojang" : a.userType);
-        t.put("version_name", vi.id);
+        t.put("version_name", versionId == null ? "" : versionId);
         t.put("version_type", cfg.versionType);
         t.put("game_directory", cfg.gameDir.getAbsolutePath());
         t.put("assets_root", assetsRoot.getAbsolutePath());
-        t.put("assets_index_name", vi.assetIndexId == null ? "" : vi.assetIndexId);
+        t.put("assets_index_name", assetIndexId == null ? "" : assetIndexId);
         t.put("launcher_name", LAUNCHER_NAME);
         t.put("launcher_version", LAUNCHER_VERSION);
         t.put("classpath_separator", File.pathSeparator);

@@ -1,6 +1,7 @@
 package com.forgottenmelody.mc;
 
 import com.forgottenmelody.download.HttpUtil;
+import com.forgottenmelody.download.NativeCore;
 import com.forgottenmelody.util.Json;
 
 import java.util.ArrayList;
@@ -52,6 +53,16 @@ public final class VersionManifest {
      * @param source 下载源（决定清单地址）
      */
     public static List<Entry> fetch(boolean includeSnapshots, DownloadSource source) throws Exception {
+        if (NativeCore.isAvailable()) {
+            try {
+                List<Entry> nativeList = fetchNative(includeSnapshots, source);
+                if (nativeList != null) {
+                    return nativeList;
+                }
+            } catch (Throwable ignored) {
+                // 回退到 Java 实现
+            }
+        }
         String text = HttpUtil.getString(source.versionManifestUrl());
         Object root = Json.parse(text);
         Map<String, Object> m = Json.obj(root);
@@ -80,6 +91,33 @@ public final class VersionManifest {
             result.add(new Entry(id, type, url));
         }
         return result;
+    }
+
+    /** 优先使用 Rust 核心拉取清单；失败返回 null 以便回退。 */
+    private static List<Entry> fetchNative(boolean includeSnapshots, DownloadSource source) {
+        String text = NativeCore.manifest(Json.stringify(source.toJson()), includeSnapshots);
+        Map<String, Object> root = Json.obj(Json.parse(text));
+        if (root == null || !Boolean.TRUE.equals(root.get("ok"))) {
+            return null;
+        }
+        List<Object> versions = Json.list(root.get("versions"));
+        if (versions == null) {
+            return null;
+        }
+        List<Entry> result = new ArrayList<Entry>();
+        for (Object o : versions) {
+            Map<String, Object> v = Json.obj(o);
+            if (v == null) {
+                continue;
+            }
+            String id = Json.str(v.get("id"));
+            String url = Json.str(v.get("url"));
+            if (id == null || url == null) {
+                continue;
+            }
+            result.add(new Entry(id, Json.str(v.get("type"), "release"), url));
+        }
+        return result.isEmpty() ? null : result;
     }
 
     /** 查找指定 ID 的版本条目，找不到返回 null。 */

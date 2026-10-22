@@ -1,5 +1,8 @@
 package com.forgottenmelody.mc;
 
+import java.util.LinkedHashMap;
+import java.util.Map;
+
 /**
  * 内置下载源：将 Mojang 官方下载地址按主机名映射到镜像源。
  *
@@ -81,6 +84,24 @@ public final class DownloadSource {
 
     public String forgePromotionsUrl() {
         return "https://files.minecraftforge.net/net/minecraftforge/forge/promotions_slim.json";
+    }
+
+    /** 序列化为 Rust 核心可读的配置（基础地址 + 版本 JSON 模板）。 */
+    public Map<String, Object> toJson() {
+        Map<String, Object> m = new LinkedHashMap<String, Object>();
+        m.put("id", id);
+        m.put("pistonMeta", pistonMetaBase);
+        m.put("pistonData", pistonDataBase);
+        m.put("launcherMeta", launcherMetaBase);
+        m.put("launcher", launcherBase);
+        m.put("libraries", librariesBase);
+        m.put("resources", resourcesBase);
+        m.put("forgeHost", forgeHostBase);
+        m.put("forgeMaven", forgeMavenBase);
+        m.put("fabricMeta", fabricMetaBase);
+        m.put("neoforgeMaven", neoForgeMavenBase);
+        m.put("versionJsonTemplate", versionJsonTemplate);
+        return m;
     }
 
     /** 版本清单地址（versions manifest v2）。 */

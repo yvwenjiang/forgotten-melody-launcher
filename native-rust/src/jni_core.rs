@@ -1,0 +1,255 @@
+//! Rust 核心的 JNI 出口。
+//!
+//! Java 侧只保留两类调用点：
+//! * `NativeCore.install(configJson, callback)` —— 版本解析 + 并发下载（原 `prepare`）。
+//! * `NativeCore.manifest(sourceJson, includeSnapshots)` —— 版本清单。
+//!
+//! 所有失败都折算为 `{"ok":false,"error":"..."}`，避免跨语言的异常语义差异。
+
+use crate::install::{self, InstallOptions, InstallResult, Reporter};
+use crate::json::{self, Value};
+use crate::version::{Platform, SourceConfig};
+use jni::objects::{JObject, JString, JValue, JValueOwned};
+use jni::sys::jstring;
+use jni::JNIEnv;
+use std::cell::RefCell;
+use std::path::PathBuf;
+
+const VERSION_TYPE_SNAPSHOT: &str = "snapshot";
+
+struct JniReporter<'a, 'b> {
+    env: &'b RefCell<JNIEnv<'a>>,
+    callback: JObject<'a>,
+}
+
+impl Reporter for JniReporter<'_, '_> {
+    fn log(&self, message: &str) {
+        let mut env = self.env.borrow_mut();
+        let Ok(text) = env.new_string(message) else {
+            return;
+        };
+        let arg = JObject::from(text);
+        let _ = env.call_method(
+            &self.callback,
+            "onLog",
+            "(Ljava/lang/String;)V",
+            &[JValue::Object(&arg)],
+        );
+        let _ = env.delete_local_ref(arg);
+    }
+
+    fn progress(
+        &self,
+        done: u64,
+        total: u64,
+        files_done: u64,
+        files_total: u64,
+        current: &str,
+    ) -> bool {
+        let mut env = self.env.borrow_mut();
+        let Ok(text) = env.new_string(current) else {
+            return false;
+        };
+        let arg = JObject::from(text);
+        let result = env.call_method(
+            &self.callback,
+            "onProgress",
+            "(JJJJLjava/lang/String;)Z",
+            &[
+                JValue::Long(done as i64),
+                JValue::Long(total as i64),
+                JValue::Long(files_done as i64),
+                JValue::Long(files_total as i64),
+                JValue::Object(&arg),
+            ],
+        );
+        let _ = env.delete_local_ref(arg);
+        match result {
+            Ok(JValueOwned::Bool(flag)) => flag != 0,
+            _ => false,
+        }
+    }
+}
+
+fn read_string(env: &mut JNIEnv, value: &JString) -> Result<String, String> {
+    env.get_string(value)
+        .map(|s| s.into())
+        .map_err(|e| format!("读取字符串参数失败：{e}"))
+}
+
+fn error_json(message: String) -> Value {
+    let mut out = Value::obj();
+    out.set("ok", Value::Bool(false));
+    out.set("error", Value::Str(message));
+    out
+}
+
+fn result_json(result: InstallResult) -> Value {
+    let mut out = Value::obj();
+    out.set("ok", Value::Bool(true));
+    out.set("id", Value::Str(result.id));
+    out.set("versionType", Value::Str(result.version_type));
+    out.set("mainClass", Value::Str(result.main_class));
+    out.set(
+        "minecraftArguments",
+        match result.minecraft_arguments {
+            Some(text) => Value::Str(text),
+            None => Value::Null,
+        },
+    );
+    let mut jvm = Value::Arr(Vec::new());
+    for arg in result.jvm_arguments {
+        jvm.push(arg);
+    }
+    out.set("jvmArguments", jvm);
+    let mut game = Value::Arr(Vec::new());
+    for arg in result.game_arguments {
+        game.push(arg);
+    }
+    out.set("gameArguments", game);
+    out.set("classpath", path_array(result.classpath));
+    out.set("nativesDir", path_value(result.natives_dir));
+    out.set("nativeJars", path_array(result.native_jars));
+    out.set("assetsRoot", path_value(result.assets_root));
+    out.set(
+        "assetIndexId",
+        match result.asset_index_id {
+            Some(id) => Value::Str(id),
+            None => Value::Null,
+        },
+    );
+    out.set(
+        "clientJar",
+        match result.client_jar {
+            Some(path) => path_value(path),
+            None => Value::Null,
+        },
+    );
+    out
+}
+
+fn path_value(path: PathBuf) -> Value {
+    Value::Str(path.to_string_lossy().to_string())
+}
+
+fn path_array(paths: Vec<PathBuf>) -> Value {
+    let mut arr = Value::Arr(Vec::new());
+    for path in paths {
+        arr.push(path_value(path));
+    }
+    arr
+}
+
+#[no_mangle]
+#[allow(non_snake_case)]
+pub extern "system" fn Java_com_forgottenmelody_download_NativeCore_nativeInstall(
+    env: JNIEnv,
+    _class: JObject,
+    config: JString,
+    callback: JObject,
+) -> jstring {
+    let env_cell = RefCell::new(env);
+    let parsed = {
+        let mut borrowed = env_cell.borrow_mut();
+        read_string(&mut borrowed, &config)
+    };
+
+    let payload: Result<InstallResult, Value> = match parsed {
+        Err(message) => Err(error_json(message)),
+        Ok(text) => match Value::parse(&text) {
+            Err(e) => Err(error_json(format!("配置解析失败：{e}"))),
+            Ok(cfg) => {
+                let game_dir = cfg.str_or("gameDir", "");
+                let version_id = cfg.str_or("versionId", "");
+                if game_dir.is_empty() {
+                    Err(error_json("缺少 gameDir".to_string()))
+                } else if version_id.is_empty() {
+                    Err(error_json("缺少 versionId".to_string()))
+                } else {
+                    let source_json = cfg.get("source").cloned().unwrap_or_else(Value::obj);
+                    let options = InstallOptions {
+                        game_dir: PathBuf::from(game_dir),
+                        version_id,
+                        source: SourceConfig::from_json(&source_json),
+                        platform: Platform {
+                            os: cfg.str_or("platformOs", &Platform::current().os),
+                        },
+                        concurrency: cfg.i64_or("concurrency", 8).clamp(1, 64) as usize,
+                        verify_sha1: cfg.bool_or("verifySha1", true),
+                    };
+                    let reporter = JniReporter {
+                        env: &env_cell,
+                        callback,
+                    };
+                    install::install(&options, &reporter).map_err(error_json)
+                }
+            }
+        },
+    };
+
+    let json_text = match payload {
+        Ok(result) => result_json(result).to_json(),
+        Err(value) => value.to_json(),
+    };
+
+    let mut env = env_cell.into_inner();
+    match env.new_string(json_text) {
+        Ok(text) => text.into_raw(),
+        Err(_) => std::ptr::null_mut(),
+    }
+}
+
+#[no_mangle]
+#[allow(non_snake_case)]
+pub extern "system" fn Java_com_forgottenmelody_download_NativeCore_nativeManifest(
+    mut env: JNIEnv,
+    _class: JObject,
+    source_json: JString,
+    include_snapshots: jni::sys::jboolean,
+) -> jstring {
+    let text = read_string(&mut env, &source_json).unwrap_or_default();
+    let result = (|| -> Result<Value, String> {
+        let cfg = Value::parse(&text).unwrap_or_else(|_| Value::obj());
+        let source = SourceConfig::from_json(&cfg);
+        let http = crate::http::Http::new(30)?;
+        let body = http.get_text_retry(&source.manifest_url(), 3)?;
+        let root = Value::parse(&body)?;
+        let versions = root
+            .get("versions")
+            .and_then(|v| v.as_arr())
+            .ok_or_else(|| "版本清单格式错误".to_string())?;
+        let include = include_snapshots != 0;
+        let mut out = Value::Arr(Vec::new());
+        for item in versions {
+            let id = item.str_or("id", "");
+            let kind = item.str_or("type", "release");
+            if id.is_empty() || (!include && kind != "release") {
+                continue;
+            }
+            let mut entry = Value::obj();
+            entry.set("id", Value::Str(id));
+            entry.set("type", Value::Str(kind));
+            entry.set("url", Value::Str(item.str_or("url", "")));
+            entry.set("releaseTime", Value::Str(item.str_or("releaseTime", "")));
+            out.push(entry);
+        }
+        let mut result = Value::obj();
+        result.set("ok", Value::Bool(true));
+        result.set("versions", out);
+        Ok(result)
+    })()
+    .unwrap_or_else(|e| error_json(e));
+
+    match env.new_string(result.to_json()) {
+        Ok(s) => s.into_raw(),
+        Err(_) => std::ptr::null_mut(),
+    }
+}
+
+// 保留给单元测试：确保 JSON 序列化不丢失字段。
+#[allow(dead_code)]
+fn _assert_json_roundtrip(value: &Value) -> String {
+    json::Value::parse(&value.to_json())
+        .map(|v| v.to_json())
+        .unwrap_or_default()
+}

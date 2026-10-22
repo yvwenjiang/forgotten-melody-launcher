@@ -1,6 +1,7 @@
 package com.forgottenmelody;
 
 import com.forgottenmelody.ui.MainFrame;
+import com.forgottenmelody.ui.Skin;
 
 import javax.swing.SwingUtilities;
 import javax.swing.UIManager;
@@ -15,6 +16,7 @@ public final class Main {
 
     public static void main(String[] args) {
         installLookAndFeel();
+        Skin.installDefaults();
         SwingUtilities.invokeLater(new Runnable() {
             @Override
             public void run() {

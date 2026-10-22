@@ -11,6 +11,12 @@
 
 mod callback;
 mod downloader;
+mod http;
+mod install;
+mod json;
+mod jni_core;
+mod sha1;
+mod version;
 
 use jni::objects::{JClass, JString};
 use jni::sys::{jint, jlong, JNI_VERSION_1_8};

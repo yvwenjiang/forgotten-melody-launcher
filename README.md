@@ -16,14 +16,20 @@ forgotten-melody/
 │       ├── Main.java          # 入口：Windows Classic L&F + EDT
 │       ├── auth/              # Account / AccountStore（正版+离线账号管理）/ MicrosoftAuth（微软设备码）
 │       ├── config/ConfigStore.java      # 原版 INI 配置 mclauncher.cfg（含下载源）
-│       ├── download/          # NativeBridge（JNI）/ DownloadTask / FileDownloader / HttpUtil
-│       ├── mc/                # VersionManifest / VersionInfo / MinecraftLauncher / DownloadSource（内置下载源）
+│       ├── download/          # NativeBridge / NativeCore（JNI）/ DownloadTask / FileDownloader / HttpUtil
+│       ├── mc/                # VersionManifest / VersionInfo / MinecraftLauncher / ModLoaders / DownloadSource
 │       ├── util/Json.java     # 零依赖 JSON 解析器
-│       └── ui/                # MainFrame / ProgressPanel
+│       └── ui/                # 重制版界面：Theme / Skin / Glyphs / MainFrame / 各对话框
 ├── native-rust/               # Rust JNI 下载核心（cdylib → mc_download.dll）
 │   ├── Cargo.toml             # nyquest 0.4 + jni 0.21；release 体积优化
 │   └── src/
-│       ├── lib.rs             # JNI_OnLoad + 导出符号 + 句柄注册表
+│       ├── lib.rs             # 模块聚合
+│       ├── json.rs            # 零依赖 JSON（解析 / 序列化 / BTreeMap 有序对象）
+│       ├── http.rs            # nyquest 阻塞客户端 + 手动重定向 + 重试
+│       ├── version.rs         # 版本 JSON 模型 / 继承合并 / 规则求值 / 下载源重写
+│       ├── sha1.rs            # 纯 Rust SHA-1 校验
+│       ├── install.rs         # 完整安装流水线：依赖解析 → 任务规划 → 并发下载 → 校验
+│       ├── jni_core.rs        # nativeInstall / nativeManifest 入口 + 进度回调
 │       ├── downloader.rs      # Range 探测 / 分段并发下载 / 临时文件合并 / 取消
 │       └── callback.rs        # JavaVM 线程附着 + 节流进度回调
 ├── scripts/
@@ -31,11 +37,28 @@ forgotten-melody/
 │   ├── build.sh               # Linux/macOS 联调构建
 │   ├── build.ps1              # Windows 正式构建（MSVC）
 │   └── login-test.sh          # 微软账号登录诊断窗口
-├── tools/LoginTestWindow.java # 登录诊断窗口（逐步输出设备码→XBL→XSTS→MC→档案）
+├── tools/                     # 开发期验证工具（不随 dist 分发）
+│   ├── LoginTestWindow.java   # 微软登录诊断窗口
+│   ├── NativeCoreTest.java    # Rust 安装流水线 E2E
+│   ├── PrepareNativeTest.java # 原生链路真实启动验证
+│   ├── UiShot3.java           # 主界面离屏渲染
+│   └── DialogShot.java        # 对话框离屏渲染
 ├── assets/original/           # 从原版 EXE 提取的图标/皮肤/横幅
 ├── docs/逆向分析报告.md        # 原版启动器逆向分析与还原策略
 └── dist/                      # 最终分发物：exe + jar + dll 同目录
 ```
+
+## 界面（重制版）
+
+主界面按 `The-Melody-of-Oblivion-Remake` 的视觉语言**净室重写**（未复制其 AGPL 代码 / CSS / 图片，
+仅对齐公开可见的设计语言）：无边框窗口 + 背景图缓慢交叉淡入、右上角最小化/关闭、
+左下角账号玻璃卡片、右下角「启动游戏」主按钮与版本/设置/打开目录辅按钮、
+底部玻璃状态栏（版本号 + 刷新 + 下载工具 + 运行日志）。
+主色 `#DD916B`、圆角 12 px、字重/留白与参考项目一致；窗口 945×582，最小 880×560。
+
+对话框统一使用浅色卡片皮肤（`ui.Skin`）：账户管理（微软设备码 / 离线）、
+版本管理（搜索 + 类型筛选 + 下载/删除 + 模组加载器安装）、启动设置、
+下载工具、消息/日志窗口。
 
 ## 忠实还原说明
 
@@ -122,6 +145,11 @@ Linux/macOS（开发联调）：
   `panic = "abort"` 下 `catch_unwind` 实际不生效（进程直接终止）。本实现的真正防护是
   「库代码内零 panic」——全程 `match` / `?` 显式错误处理，`unwrap`/`expect` 禁用；
   `catch_unwind` 仅作为 dev 构建（默认 unwind）下的额外兜底保留，并已在 `lib.rs` 注释中说明。
+- **Rust 核心**（本版新增，Java 仅保留 UI / 登录 / 回退链路）：
+  `NativeCore.install(configJson, callback)` 一次调用完成「版本 JSON 链解析 → 运行库与
+  资源任务规划 → 并发下载 → SHA-1 / 大小校验 → 返回 classpath、natives、参数」；
+  `NativeCore.manifest(...)` 直接返回版本清单。Java 侧 `MinecraftLauncher.prepare()`
+  优先走原生核心，原生库缺失或失败时自动回退纯 Java 实现，保证单 JAR 可用。
 - **ProGuard 与 JDK 9+**（白皮书风险 #5）：`proguard.pro` 默认用 JDK 8 的
   `rt.jar`/`jce.jar` 作 libraryjars。在 JDK 9+ 上运行 ProGuard 需将 `launcher-java/pom.xml`
   中 `proguard` profile 的 `<libs>` 切换为 jmods（如
@@ -149,12 +177,15 @@ Linux/macOS（开发联调）：
 | 产物 | 预算 |
 | --- | --- |
 | Launch4j 启动头 | ~35 KB |
-| mc_download.dll | ~366–450 KB |
+| mc_download.dll（Windows x64） | ~366–450 KB |
 | launcher.jar（ProGuard + femtojar） | ~200–350 KB |
 | 合计 | 600–850 KB |
 
+当前实测（未 ProGuard）：`launcher.jar` 244 KB、Windows `mc_download.dll` 355 KB、
+Linux `libmc_download.so` 523 KB；Windows 合计约 599 KB，Linux 约 767 KB，均在 1 MB 内。
+
 Rust release profile 已启用 `opt-level="z"`、`lto=true`、`codegen-units=1`、
-`panic="abort"`、`strip=true`。本机（Linux）release 实测约 407 KB，落在预算内。
+`panic="abort"`、`strip=true`。
 
 ## 测试清单（对应白皮书 6.2）
 
@@ -169,9 +200,13 @@ Rust release profile 已启用 `opt-level="z"`、`lto=true`、`codegen-units=1`�
   XBL → XSTS（uhs）→ Minecraft 令牌 → 玩家档案，得到的令牌可反查 profile
 - [x] 真实令牌作为正版账号写入 `accounts.json` 并重载，启动令牌 `userType=msa`
 - [x] 主界面下载源切换持久化（`download_source=official|bmclapi`）与清单失败自动回退
-- [x] 主窗口默认尺寸 860×737 下所有控件可见（账号按钮、下载源、启动按钮）；
-  小窗口下滚动条可到达；登录对话框含取消按钮，取消后状态栏显示“已取消登录”
-- [x] Rust `cargo test` 2 项通过、`cargo build --release` 无警告
+- [x] 主界面 945×582 离屏渲染完整（背景、账号卡片、启动区、底部状态栏均无裁切）；
+  账户/版本/设置/下载四个对话框渲染与交互正常
+- [x] Rust `cargo test` 12 项通过；`cargo build --release` 与
+  `cargo xwin build --target x86_64-pc-windows-msvc` 均成功
+- [x] 原生核心 E2E：`nativeManifest` 官方/BMCLAPI 均返回 103 个正式版；
+  `nativeInstall` 安装 1.8.9（30 项 classpath、2 个原生库、734 个资源对象）后
+  成功启动游戏进程
 - [x] 忠实还原单元测试 19 项通过（JSON / 旧版 1.8.9 / 新版 1.20.1 / Forge 合并 / 会话序列化）
 - [x] `FileDownloader` 原生分段下载 + HTTP 回退（5 MB 字节级一致）
 - [x] Mojang 版本清单拉取（103 个 release，1.8.9/1.20.1 可定位）
