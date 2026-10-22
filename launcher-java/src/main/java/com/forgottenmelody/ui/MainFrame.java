@@ -5,10 +5,8 @@ import com.forgottenmelody.auth.AccountStore;
 import com.forgottenmelody.auth.AuthResult;
 import com.forgottenmelody.config.ConfigStore;
 import com.forgottenmelody.download.HttpUtil;
-import com.forgottenmelody.mc.DownloadSource;
 import com.forgottenmelody.mc.DownloadSources;
 import com.forgottenmelody.mc.MinecraftLauncher;
-import com.forgottenmelody.mc.VersionManifest;
 
 import javax.imageio.ImageIO;
 import javax.swing.BorderFactory;
@@ -73,7 +71,9 @@ public final class MainFrame extends JFrame {
             new SurfaceButton("启动设置", "Java、内存与下载", Glyphs.SETTINGS, false, true);
 
     private final javax.swing.JComboBox<String> versionCombo = new javax.swing.JComboBox<String>();
-    private final List<String> allVersions = new ArrayList<String>();
+
+    /** 未安装任何版本时的占位项，避免把提示文字当成版本号。 */
+    private static final String NO_VERSION = "（尚未安装任何版本）";
 
     private final StatusLine statusLine = new StatusLine();
     private final BadgeLabel badge = new BadgeLabel();
@@ -101,10 +101,10 @@ public final class MainFrame extends JFrame {
         setSize(WINDOW_W, WINDOW_H);
         setMinimumSize(new Dimension(880, 560));
         setLocationRelativeTo(null);
-        versionCombo.addItem("正在读取版本…");
+        versionCombo.addItem("正在扫描版本…");
         loadConfig();
         refreshAccounts();
-        fetchVersionsAsync();
+        refreshInstalledVersions();
     }
 
     // ---------------------------------------------------------------- 界面骨架
@@ -283,7 +283,7 @@ public final class MainFrame extends JFrame {
         left.add(ver);
         FlatButton refresh = new FlatButton("", Glyphs.REFRESH, false);
         refresh.setToolTipText("刷新版本列表");
-        refresh.addActionListener(e -> fetchVersionsAsync());
+        refresh.addActionListener(e -> refreshInstalledVersions());
         left.add(refresh);
         footer.add(left, BorderLayout.WEST);
 
@@ -477,7 +477,6 @@ public final class MainFrame extends JFrame {
     private void loadConfig() {
         String dir = config.getGameDir();
         gameDir = dir == null || dir.isEmpty() ? MinecraftLauncher.defaultGameDir() : new File(dir);
-        versionCombo.setSelectedItem(config.getVersion());
     }
 
     private void refreshAccounts() {
@@ -487,23 +486,29 @@ public final class MainFrame extends JFrame {
     }
 
     private void onVersionSelected() {
-        Object item = versionCombo.getSelectedItem();
-        if (item == null || "加载中...".equals(item)
-                || String.valueOf(item).startsWith("正在读取")) {
+        String item = normalizeVersion(versionCombo.getSelectedItem());
+        if (item == null) {
             return;
         }
-        config.setVersion(String.valueOf(item));
+        config.setVersion(item);
         config.save();
         updateLaunchHint();
     }
 
-    private String selectedVersion() {
-        Object item = versionCombo.getSelectedItem();
+    /** 占位提示返回 null，只有真实版本目录名会返回非空。 */
+    private static String normalizeVersion(Object item) {
         if (item == null) {
             return null;
         }
         String v = String.valueOf(item).trim();
-        return v.isEmpty() || "加载中...".equals(v) || v.startsWith("正在读取") ? null : v;
+        if (v.isEmpty() || v.startsWith("正在") || v.startsWith("（") || "加载中...".equals(v)) {
+            return null;
+        }
+        return v;
+    }
+
+    private String selectedVersion() {
+        return normalizeVersion(versionCombo.getSelectedItem());
     }
 
     private void updateLaunchHint() {
@@ -511,9 +516,9 @@ public final class MainFrame extends JFrame {
         String account = current == null ? null : current.name;
         String hint;
         if (version == null && account == null) {
-            hint = "请先登录账户并选择版本";
+            hint = "请先下载版本并登录账户";
         } else if (version == null) {
-            hint = "已登录 " + account + "，请选择版本";
+            hint = "已登录 " + account + "，请先下载版本";
         } else if (account == null) {
             hint = version + " · 未登录账户";
         } else {
@@ -523,90 +528,49 @@ public final class MainFrame extends JFrame {
         versionsButton.setToolTipText(version == null ? "尚未选择版本" : "当前：" + version);
     }
 
-    // ---------------------------------------------------------------- 版本清单
+    // ---------------------------------------------------------------- 已安装版本
 
-    private void fetchVersionsAsync() {
+    /** 只扫描游戏目录下已安装的版本；在线清单只在「版本管理/下载」里使用。 */
+    private void refreshInstalledVersions() {
         final File dir = gameDir;
-        final DownloadSource wanted = DownloadSources.byId(config.getDownloadSource());
-        setStatus("正在从「" + wanted.name + "」获取版本清单…", Theme.STATUS_BUSY);
+        setStatus("正在扫描已安装版本…", Theme.STATUS_BUSY);
         workers.submit(new Runnable() {
             @Override
             public void run() {
-                final List<String> local = new ArrayList<String>(
-                        MinecraftLauncher.scanLocalVersions(dir));
-                final int localCount = local.size();
-                DownloadSource used = wanted;
-                List<VersionManifest.Entry> entries = null;
-                String error = null;
-                for (DownloadSource s : new DownloadSource[]{wanted, otherSource(wanted)}) {
-                    if (s == null) {
-                        continue;
-                    }
-                    try {
-                        entries = VersionManifest.fetch(false, s);
-                        used = s;
-                        break;
-                    } catch (Exception ex) {
-                        error = s.name + "：" + brief(ex.getMessage());
-                    }
-                }
-                final List<String> remote = new ArrayList<String>();
-                if (entries != null) {
-                    for (VersionManifest.Entry e : entries) {
-                        if (!remote.contains(e.id) && !local.contains(e.id)) {
-                            remote.add(e.id);
-                        }
-                    }
-                }
-                final DownloadSource usedSource = used;
-                final boolean ok = entries != null;
-                final String failReason = error;
-                final int remoteCount = entries == null ? 0 : entries.size();
+                final List<String> local = MinecraftLauncher.scanLocalVersions(dir);
                 SwingUtilities.invokeLater(new Runnable() {
                     @Override
                     public void run() {
-                        allVersions.clear();
-                        allVersions.addAll(local);
-                        allVersions.addAll(remote);
                         versionCombo.removeAllItems();
-                        if (allVersions.isEmpty()) {
-                            versionCombo.addItem("正在读取版本…");
+                        if (local.isEmpty()) {
+                            versionCombo.addItem(NO_VERSION);
                         } else {
-                            for (String id : allVersions) {
+                            for (String id : local) {
                                 versionCombo.addItem(id);
                             }
                             String saved = config.getVersion();
-                            if (saved != null && allVersions.contains(saved)) {
+                            if (saved != null && local.contains(saved)) {
                                 versionCombo.setSelectedItem(saved);
+                            } else {
+                                versionCombo.setSelectedItem(local.get(0));
+                                config.setVersion(local.get(0));
+                                config.save();
                             }
                         }
-                        versionsButton.setHint(localCount + " 个本地版本已安装");
+                        versionsButton.setHint(local.isEmpty()
+                                ? "尚未安装任何版本" : local.size() + " 个版本已安装");
                         updateLaunchHint();
-                        if (ok) {
-                            setStatus("版本清单就绪：" + localCount + " 个本地 / "
-                                    + remoteCount + " 个在线（" + usedSource.name + "）",
-                                    localCount > 0 ? Theme.STATUS_OK : Theme.STATUS_BUSY);
-                            if (usedSource != wanted) {
-                                log("「" + wanted.name + "」不可用，已自动切换到「"
-                                        + usedSource.name + "」");
-                            }
+                        if (local.isEmpty()) {
+                            setStatus("未找到已安装版本，请打开「切换版本」下载",
+                                    Theme.STATUS_BUSY);
                         } else {
-                            setStatus("版本清单获取失败，仅显示本地版本", Theme.STATUS_ERROR);
-                            log("版本清单获取失败：" + (failReason == null ? "未知原因" : failReason));
+                            setStatus("已安装 " + local.size() + " 个版本 · " + dir.getName(),
+                                    Theme.STATUS_OK);
                         }
                     }
                 });
             }
         });
-    }
-
-    private static DownloadSource otherSource(DownloadSource current) {
-        for (DownloadSource s : DownloadSources.all()) {
-            if (s != current) {
-                return s;
-            }
-        }
-        return null;
     }
 
     // ---------------------------------------------------------------- 动作
@@ -684,7 +648,7 @@ public final class MainFrame extends JFrame {
                 config.setVersion(dialog.getSelectedVersion());
                 config.save();
             }
-            fetchVersionsAsync();
+            refreshInstalledVersions();
         }
     }
 
@@ -699,7 +663,7 @@ public final class MainFrame extends JFrame {
         dialog.setVisible(true);
         if (dialog.isSaved()) {
             gameDir = dialog.getGameDir();
-            fetchVersionsAsync();
+            refreshInstalledVersions();
             updateLaunchHint();
         }
     }
@@ -801,9 +765,9 @@ public final class MainFrame extends JFrame {
         return gameDir;
     }
 
-    /** 供外部（如托盘、测试）触发一次版本刷新。 */
+    /** 供外部（如托盘、测试）触发一次已安装版本刷新。 */
     public void refreshVersions() {
-        fetchVersionsAsync();
+        refreshInstalledVersions();
     }
 
     /** 简单提示窗（保留给外部调用）。 */

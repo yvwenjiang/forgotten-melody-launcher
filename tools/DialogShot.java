@@ -17,43 +17,50 @@ import java.io.File;
 public final class DialogShot {
     public static void main(String[] args) throws Exception {
         Skin.installDefaults();
-        final MainFrame owner = new MainFrame();
-        SwingUtilities.invokeAndWait(() -> {
-            owner.pack();
-            AccountsDialog accounts = new AccountsDialog(owner, new AccountStore());
-            shoot(accounts, "/tmp/dlg_accounts.png");
-            accounts.dispose();
+        final MainFrame[] owner = new MainFrame[1];
+        SwingUtilities.invokeAndWait(() -> owner[0] = new MainFrame());
 
-            VersionsDialog versions = new VersionsDialog(owner,
-                    new ConfigStore(), new File("/tmp/native-e2e"), new AccountStore());
-            shoot(versions, "/tmp/dlg_versions.png");
-            versions.dispose();
+        final VersionsDialog[] versions = new VersionsDialog[1];
+        SwingUtilities.invokeAndWait(() -> versions[0] = new VersionsDialog(owner[0],
+                new ConfigStore(), new File("/tmp/native-e2e2"), new AccountStore()));
+        Thread.sleep(8000);
+        shootOnEdt(versions[0], "/tmp/dlg_versions.png");
 
-            SettingsDialog settings = new SettingsDialog(owner, new ConfigStore(),
-                    new File("/tmp/native-e2e"));
-            shoot(settings, "/tmp/dlg_settings.png");
-            settings.dispose();
+        final AccountsDialog[] accounts = new AccountsDialog[1];
+        SwingUtilities.invokeAndWait(() -> accounts[0] = new AccountsDialog(owner[0],
+                new AccountStore()));
+        shootOnEdt(accounts[0], "/tmp/dlg_accounts.png");
 
-            DownloadDialog download = new DownloadDialog(owner, new ConfigStore());
-            shoot(download, "/tmp/dlg_download.png");
-            download.dispose();
-        });
+        final SettingsDialog[] settings = new SettingsDialog[1];
+        SwingUtilities.invokeAndWait(() -> settings[0] = new SettingsDialog(owner[0],
+                new ConfigStore(), new File("/tmp/native-e2e2")));
+        shootOnEdt(settings[0], "/tmp/dlg_settings.png");
+
+        final DownloadDialog[] download = new DownloadDialog[1];
+        SwingUtilities.invokeAndWait(() -> download[0] = new DownloadDialog(owner[0],
+                new ConfigStore()));
+        shootOnEdt(download[0], "/tmp/dlg_download.png");
+
+        SwingUtilities.invokeAndWait(() -> owner[0].dispose());
         System.exit(0);
     }
 
-    private static void shoot(JDialog dialog, String path) {
-        dialog.pack();
-        dialog.validate();
-        BufferedImage img = new BufferedImage(dialog.getWidth(), dialog.getHeight(),
-                BufferedImage.TYPE_INT_RGB);
-        Graphics2D g = img.createGraphics();
-        dialog.getContentPane().printAll(g);
-        g.dispose();
-        try {
-            ImageIO.write(img, "png", new File(path));
-        } catch (Exception e) {
-            e.printStackTrace();
-        }
-        System.out.println(path + " " + img.getWidth() + "x" + img.getHeight());
+    private static void shootOnEdt(final JDialog dialog, final String path) throws Exception {
+        SwingUtilities.invokeAndWait(() -> {
+            dialog.pack();
+            dialog.validate();
+            BufferedImage img = new BufferedImage(dialog.getWidth(), dialog.getHeight(),
+                    BufferedImage.TYPE_INT_RGB);
+            Graphics2D g = img.createGraphics();
+            dialog.getContentPane().printAll(g);
+            g.dispose();
+            try {
+                ImageIO.write(img, "png", new File(path));
+            } catch (Exception e) {
+                e.printStackTrace();
+            }
+            System.out.println(path + " " + img.getWidth() + "x" + img.getHeight());
+            dialog.dispose();
+        });
     }
 }

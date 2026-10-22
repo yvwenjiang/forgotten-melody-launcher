@@ -84,9 +84,10 @@ public final class MinecraftLauncher {
         return new File(System.getProperty("user.home"), ".minecraft");
     }
 
-    /** 扫描本地已安装版本（含 Forge 安装器生成的版本），用于版本下拉列表。 */
+    /** 扫描本地已安装版本（含 Forge 安装器生成的版本），按发布时间从新到旧排序。 */
     public static List<String> scanLocalVersions(File gameDir) {
         List<String> result = new ArrayList<String>();
+        final Map<String, String> released = new LinkedHashMap<String, String>();
         File versionsDir = new File(gameDir, "versions");
         if (!versionsDir.isDirectory()) {
             return result;
@@ -96,10 +97,33 @@ public final class MinecraftLauncher {
             return result;
         }
         for (File d : dirs) {
-            if (d.isDirectory() && new File(d, d.getName() + ".json").isFile()) {
-                result.add(d.getName());
+            File json = new File(d, d.getName() + ".json");
+            if (!d.isDirectory() || !json.isFile()) {
+                continue;
             }
+            String id = d.getName();
+            result.add(id);
+            String key = "";
+            try {
+                byte[] bytes = java.nio.file.Files.readAllBytes(json.toPath());
+                Map<String, Object> m = Json.obj(Json.parse(new String(bytes, "UTF-8")));
+                if (m != null) {
+                    key = Json.str(m.get("releaseTime"), Json.str(m.get("time"), ""));
+                }
+            } catch (Exception ignored) {
+                // 损坏的版本 JSON 仍可列出，只影响排序。
+            }
+            released.put(id, key == null ? "" : key);
         }
+        java.util.Collections.sort(result, new java.util.Comparator<String>() {
+            @Override
+            public int compare(String a, String b) {
+                String ka = released.get(a);
+                String kb = released.get(b);
+                int byTime = (kb == null ? "" : kb).compareTo(ka == null ? "" : ka);
+                return byTime != 0 ? byTime : b.compareToIgnoreCase(a);
+            }
+        });
         return result;
     }
 
@@ -306,6 +330,7 @@ public final class MinecraftLauncher {
             }
             String jsonUrl = source.versionJsonUrl(id);
             json = HttpUtil.getString(jsonUrl != null ? jsonUrl : entry.url);
+            persistVersion(versionsDir, id, json);
         }
         VersionInfo vi = VersionInfo.parse(json);
         if (vi.inheritsFrom != null && !vi.inheritsFrom.isEmpty()) {
@@ -318,6 +343,7 @@ public final class MinecraftLauncher {
                 if (parentEntry != null) {
                     String jsonUrl = source.versionJsonUrl(vi.inheritsFrom);
                     parentJson = HttpUtil.getString(jsonUrl != null ? jsonUrl : parentEntry.url);
+                    persistVersion(versionsDir, vi.inheritsFrom, parentJson);
                 }
             }
             if (parentJson != null) {
@@ -325,6 +351,22 @@ public final class MinecraftLauncher {
             }
         }
         return vi;
+    }
+
+    /** 下载到的版本 JSON 落盘，使其成为「已安装版本」。 */
+    private static void persistVersion(File versionsDir, String id, String json) {
+        try {
+            File dir = new File(versionsDir, id);
+            dir.mkdirs();
+            java.io.FileOutputStream out = new java.io.FileOutputStream(new File(dir, id + ".json"));
+            try {
+                out.write(json.getBytes("UTF-8"));
+            } finally {
+                out.close();
+            }
+        } catch (Exception ignored) {
+            // 保存失败不影响本次启动；下次会重新下载。
+        }
     }
 
     private static String readLocalVersion(File versionsDir, String id) {
@@ -604,33 +646,93 @@ public final class MinecraftLauncher {
             return assetsRoot;
         }
         long total = objects.size();
-        long done = 0;
-        for (Map.Entry<String, Object> e : objects.entrySet()) {
-            if (cancel != null && cancel.isCancelled()) {
-                throw new IOException("已取消");
-            }
-            String key = e.getKey();
-            Map<String, Object> o = Json.obj(e.getValue());
-            String hash = o == null ? null : Json.str(o.get("hash"));
-            if (hash == null || hash.length() < 2) {
-                done++;
-                continue;
-            }
-            long size = o == null ? 0 : Json.lng(o.get("size"), 0);
-            String rel = hash.substring(0, 2) + "/" + hash;
-            File objFile = new File(objectsDir, rel);
-            if (!objFile.isFile() || (size > 0 && objFile.length() != size)) {
-                downloadAssetObject(rel, objFile, size, source, cancel);
-            }
-            if (legacy) {
+        if (legacy) {
+            // legacy 资源需要按 key 复制到虚拟目录，顺序处理即可（数量很少）。
+            long done = 0;
+            for (Map.Entry<String, Object> e : objects.entrySet()) {
+                if (cancel != null && cancel.isCancelled()) {
+                    throw new IOException("已取消");
+                }
+                String key = e.getKey();
+                Map<String, Object> o = Json.obj(e.getValue());
+                String hash = o == null ? null : Json.str(o.get("hash"));
+                if (hash == null || hash.length() < 2) {
+                    done++;
+                    continue;
+                }
+                long size = o == null ? 0 : Json.lng(o.get("size"), 0);
+                String rel = hash.substring(0, 2) + "/" + hash;
+                File objFile = new File(objectsDir, rel);
+                if (!objFile.isFile() || (size > 0 && objFile.length() != size)) {
+                    downloadAssetObject(rel, objFile, size, source, cancel);
+                }
                 File virtualFile = new File(assetsRoot, key);
                 if (!virtualFile.isFile()) {
                     mkdir(virtualFile.getParentFile());
                     copyFile(objFile, virtualFile);
                 }
+                done++;
+                l.onProgress(done, total);
             }
-            done++;
-            l.onProgress(done, total);
+            return assetsRoot;
+        }
+
+        // 现代资源对象按 hash 去重后并发下载；单文件很小，逐文件分段反而更慢。
+        final Map<String, Long> rels = new java.util.LinkedHashMap<String, Long>();
+        for (Map.Entry<String, Object> e : objects.entrySet()) {
+            Map<String, Object> o = Json.obj(e.getValue());
+            String hash = o == null ? null : Json.str(o.get("hash"));
+            if (hash == null || hash.length() < 2) {
+                continue;
+            }
+            long size = o == null ? 0 : Json.lng(o.get("size"), 0);
+            String rel = hash.substring(0, 2) + "/" + hash;
+            if (!rels.containsKey(rel)) {
+                rels.put(rel, size);
+            }
+        }
+        final java.util.concurrent.atomic.AtomicLong done = new java.util.concurrent.atomic.AtomicLong();
+        final java.util.concurrent.atomic.AtomicReference<IOException> failure =
+                new java.util.concurrent.atomic.AtomicReference<IOException>();
+        final java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors
+                .newFixedThreadPool(Math.max(4, Math.min(16, segments > 1 ? segments : 8)));
+        try {
+            for (Map.Entry<String, Long> e : rels.entrySet()) {
+                final String rel = e.getKey();
+                final long size = e.getValue();
+                pool.submit(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (failure.get() != null || (cancel != null && cancel.isCancelled())) {
+                            return;
+                        }
+                        File objFile = new File(objectsDir, rel);
+                        try {
+                            if (!objFile.isFile() || (size > 0 && objFile.length() != size)) {
+                                downloadAssetObject(rel, objFile, size, source, cancel);
+                            }
+                            l.onProgress(done.incrementAndGet(), rels.size());
+                        } catch (IOException ex) {
+                            failure.compareAndSet(null, ex);
+                        }
+                    }
+                });
+            }
+            pool.shutdown();
+            while (!pool.awaitTermination(200, java.util.concurrent.TimeUnit.MILLISECONDS)) {
+                if (cancel != null && cancel.isCancelled()) {
+                    pool.shutdownNow();
+                    throw new IOException("已取消");
+                }
+            }
+        } catch (InterruptedException ex) {
+            pool.shutdownNow();
+            Thread.currentThread().interrupt();
+            throw new IOException("资源下载被中断", ex);
+        }
+        IOException error = failure.get();
+        if (error != null) {
+            throw error;
         }
         return assetsRoot;
     }

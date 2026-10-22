@@ -10,28 +10,25 @@ import java.io.File;
 public final class UiShot3 {
     public static void main(String[] args) throws Exception {
         Skin.installDefaults();
+        final MainFrame[] ref = new MainFrame[1];
+        SwingUtilities.invokeAndWait(() -> ref[0] = new MainFrame());
+        Thread.sleep(2500);
+        final BufferedImage[] out = new BufferedImage[1];
         SwingUtilities.invokeAndWait(() -> {
-            MainFrame f = new MainFrame();
+            MainFrame f = ref[0];
             f.pack();
             f.setSize(945, 582);
-            f.doLayout();
             f.validate();
-            try {
-                Thread.sleep(1500);
-            } catch (InterruptedException ignored) {
-            }
+            f.doLayout();
             BufferedImage img = new BufferedImage(945, 582, BufferedImage.TYPE_INT_RGB);
             Graphics2D g = img.createGraphics();
             f.getContentPane().printAll(g);
             g.dispose();
-            try {
-                ImageIO.write(img, "png", new File("/tmp/ui_v18.png"));
-            } catch (Exception e) {
-                e.printStackTrace();
-            }
-            System.out.println("rendered " + img.getWidth() + "x" + img.getHeight());
+            out[0] = img;
             f.dispose();
         });
+        ImageIO.write(out[0], "png", new File("/tmp/ui_v18.png"));
+        System.out.println("rendered " + out[0].getWidth() + "x" + out[0].getHeight());
         System.exit(0);
     }
 }

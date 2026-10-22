@@ -42,7 +42,9 @@ forgotten-melody/
 │   ├── NativeCoreTest.java    # Rust 安装流水线 E2E
 │   ├── PrepareNativeTest.java # 原生链路真实启动验证
 │   ├── UiShot3.java           # 主界面离屏渲染
-│   └── DialogShot.java        # 对话框离屏渲染
+│   ├── DialogShot.java        # 对话框离屏渲染
+│   ├── ComboInstallTest.java  # 「基础版本 + 加载器」组合安装 E2E
+│   └── ScanCheck.java         # 本地已安装版本扫描/排序检查
 ├── assets/original/           # 从原版 EXE 提取的图标/皮肤/横幅
 ├── docs/逆向分析报告.md        # 原版启动器逆向分析与还原策略
 └── dist/                      # 最终分发物：exe + jar + dll 同目录
@@ -57,8 +59,12 @@ forgotten-melody/
 主色 `#DD916B`、圆角 12 px、字重/留白与参考项目一致；窗口 945×582，最小 880×560。
 
 对话框统一使用浅色卡片皮肤（`ui.Skin`）：账户管理（微软设备码 / 离线）、
-版本管理（搜索 + 类型筛选 + 下载/删除 + 模组加载器安装）、启动设置、
-下载工具、消息/日志窗口。
+版本管理（左侧已安装版本列表 + 右侧「先选 Minecraft 版本，再可选加载器」的一次性安装）、
+启动设置、下载工具、消息/日志窗口。
+
+**启动版本只来自本地 `versions/`**：主界面下拉框由 `MinecraftLauncher.scanLocalVersions()`
+扫描每个含 `<id>/<id>.json` 的目录并按 `releaseTime` 从新到旧排序，不再展示在线清单。
+在线清单只用于「版本管理 → 下载新版本」。
 
 ## 忠实还原说明
 
@@ -91,9 +97,9 @@ forgotten-melody/
   端点（可用 `-Dmclauncher.ms.clientid=<guid>` 覆盖）。轮询令牌时宽容网络超时
   （连续 5 次才判定失败），Xbox Live 的 `RpsTicket` 先试 `d=` 前缀（实测裸值返回
   401），失败再回退裸值。
-- **下载源切换**：主界面「版本选择」区新增「下载源」下拉框，直连 `DownloadSources`
-  并即时持久化到 `download_source`；切换后立即重新拉取版本清单。版本清单获取失败
-  会自动回退到另一个内置源，并在状态栏/日志给出原因，不再静默失败导致版本列表空白。
+- **下载源**：在「设置」中切换官方源 / BMCLAPI，持久化到 `download_source`；版本清单、
+  版本 JSON、客户端、运行库、资源与加载器元数据统一走当前源，并在失败时回退到另一个
+  内置源（原因写入状态栏与运行日志）。
 - **窗口尺寸自适应（界面裁切修复）**：此前主窗口固定 `setSize(860, 560)`，而卡片内容
   需要约 950px 高，导致「正版登录 / 离线登录 / 删除账号 / 下载源 / 游戏目录 / 启动游戏」
   整块被裁到可视区之外——表现就是“下载源不填充、登录按钮点了没反应”。现在：
@@ -154,9 +160,13 @@ Linux/macOS（开发联调）：
   `rt.jar`/`jce.jar` 作 libraryjars。在 JDK 9+ 上运行 ProGuard 需将 `launcher-java/pom.xml`
   中 `proguard` profile 的 `<libs>` 切换为 jmods（如
   `${java.home}/jmods/java.base.jmod`、`java.desktop.jmod`），或直接使用 JDK 8。
-- **下载版本（不启动）**：`MinecraftLauncher.prepare(...)` 与 `launch(...)` 复用同一条下载链路
-  （客户端 jar → 运行库/原生库 → 资源 → 启动命令），主界面「下载所选版本」只调用
-  `prepare`，下载完成后可直接「启动游戏」。
+- **一次完成「基础版本 + 加载器」**：`VersionsDialog` 先选目标 Minecraft 版本，再可选
+  Fabric / Quilt / Forge / NeoForge；点「下载并安装」后先调用
+  `MinecraftLauncher.prepare(...)` 下载客户端、运行库与资源，再调用 `ModLoaders.install(...)`
+  安装加载器。已安装版本会立即出现在主界面下拉框中（无需重启）。
+- **版本 JSON 落盘**：原生链路（`install.rs`）与 Java 回退链路（`MinecraftLauncher`）
+  都会把下载到的版本 JSON 写入 `versions/<id>/<id>.json`，因此下载完成即视为「已安装」，
+  Forge/NeoForge 安装器也能找到基础版本。
 - **模组加载器安装**：`mc.ModLoaders` 支持 Fabric / Quilt / Forge / NeoForge：
   - Fabric/Quilt 读取官方 Meta 的 profile JSON，写入 `versions/<id>/<id>.json`
     （与官方安装器产物等价），随下载源自动走 BMCLAPI `fabric-meta` 镜像；
@@ -181,8 +191,8 @@ Linux/macOS（开发联调）：
 | launcher.jar（ProGuard + femtojar） | ~200–350 KB |
 | 合计 | 600–850 KB |
 
-当前实测（未 ProGuard）：`launcher.jar` 244 KB、Windows `mc_download.dll` 355 KB、
-Linux `libmc_download.so` 523 KB；Windows 合计约 599 KB，Linux 约 767 KB，均在 1 MB 内。
+当前实测（未 ProGuard）：`launcher.jar` 250 KB、Windows `mc_download.dll` 356 KB、
+Linux `libmc_download.so` 525 KB；Windows 合计约 606 KB，Linux 约 776 KB，均在 1 MB 内。
 
 Rust release profile 已启用 `opt-level="z"`、`lto=true`、`codegen-units=1`、
 `panic="abort"`、`strip=true`。
@@ -199,7 +209,8 @@ Rust release profile 已启用 `opt-level="z"`、`lto=true`、`codegen-units=1`�
 - [x] 真实微软账号登录全链路（`tools/LoginTestWindow`）：设备码 → MSA 令牌 →
   XBL → XSTS（uhs）→ Minecraft 令牌 → 玩家档案，得到的令牌可反查 profile
 - [x] 真实令牌作为正版账号写入 `accounts.json` 并重载，启动令牌 `userType=msa`
-- [x] 主界面下载源切换持久化（`download_source=official|bmclapi`）与清单失败自动回退
+- [x] 主界面版本下拉只扫描本地 `versions/`（含 `<id>.json`），按 `releaseTime` 新→旧排序
+- [x] 下载源设置持久化（`download_source=official|bmclapi`）与清单/镜像失败自动回退
 - [x] 主界面 945×582 离屏渲染完整（背景、账号卡片、启动区、底部状态栏均无裁切）；
   账户/版本/设置/下载四个对话框渲染与交互正常
 - [x] Rust `cargo test` 12 项通过；`cargo build --release` 与
@@ -219,8 +230,12 @@ Rust release profile 已启用 `opt-level="z"`、`lto=true`、`codegen-units=1`�
 - [x] 微软登录模块编译与常量验证（设备码流程，实机授权需真实账号）
 - [x] 移除已下线的 Mojang 正版登录（`AuthService`），登录框统一为微软账号登录
 - [x] 错误弹窗超长消息截断 + 可滚动显示（登录/启动失败）
-- [x] 「下载所选版本」端到端：1.8.9 完整下载（客户端/64 个运行库/原生库/资源，135 MB）
-  并生成可执行启动命令
+- [x] 版本安装端到端：1.8.9 完整下载（客户端/运行库/原生库/资源）并写出
+  `versions/1.8.9/1.8.9.json`，主界面立即列出该版本
+- [x] 「基础版本 + 加载器」组合安装端到端：`1.12.2 + Forge 14.23.5.2860`
+  （Java 回退链路）先下载基础版本、再运行官方 installer，最终生成
+  `1.12.2-forge-14.23.5.2860` 且可构造 23 项启动命令；`scanLocalVersions`
+  按新→旧列出加载器版本与基础版本
 - [x] Fabric 安装端到端：BMCLAPI `fabric-meta` 拉取 profile → 写入 `versions/`
   → 解析出 `KnotClient` + `inheritsFrom 1.20.1`
 - [x] Forge 安装端到端：镜像下载 installer → 运行 `--installClient` → 生成

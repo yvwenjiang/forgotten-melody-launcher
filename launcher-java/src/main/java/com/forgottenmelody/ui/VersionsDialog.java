@@ -36,46 +36,50 @@ import java.awt.Insets;
 import java.awt.Window;
 import java.io.File;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
 
-/** 版本管理：浏览/筛选、下载版本、删除本地版本、安装模组加载器。 */
+/**
+ * 版本管理：
+ * <ul>
+ *   <li>左侧只列出游戏目录中**已安装**的版本，选中即可切换启动版本，也可删除。</li>
+ *   <li>右侧是「下载新版本」：先选 Minecraft 版本，再决定是否附加 Fabric / Quilt /
+ *       Forge / NeoForge 加载器，点一次安装即完成「基础版本 + 加载器」。</li>
+ * </ul>
+ */
 public final class VersionsDialog extends JDialog {
 
-    private static final String ALL = "全部版本";
-    private static final String INSTALLED = "已安装";
-    private static final String RELEASE = "正式版";
-    private static final String SNAPSHOT = "快照";
-    private static final String LOADERS = "模组加载器";
+    private static final String ALL = "全部已安装";
+    private static final String VANILLA = "原版（不安装加载器）";
+    private static final String AUTO = "（自动选择最新）";
 
     private final ConfigStore config;
     private final File gameDir;
     private final AccountStore accounts;
 
-    private final DefaultListModel<Entry> model = new DefaultListModel<Entry>();
-    private final JList<Entry> list = new JList<Entry>(model);
+    private final DefaultListModel<String> installedModel = new DefaultListModel<String>();
+    private final JList<String> list = new JList<String>(installedModel);
     private final JTextField searchField = Skin.field("");
     private final JComboBox<String> filterCombo = new JComboBox<String>(
-            new String[]{ALL, INSTALLED, RELEASE, SNAPSHOT, "Forge", "Fabric", "Quilt",
-                    "NeoForge", "OptiFine"});
-    private final JLabel countLabel = Theme.label("正在读取版本…", 11f, Skin.MUTED);
+            new String[]{ALL, "原版", "Fabric", "Quilt", "Forge", "NeoForge", "OptiFine"});
+    private final JLabel countLabel = Theme.label("正在扫描…", 11f, Skin.MUTED);
     private final JLabel statusLabel = Theme.label(" ", 11f, Skin.MUTED);
     private final JProgressBar progressBar = new JProgressBar();
-    private final JButton downloadButton = Skin.button("下载所选版本", true);
-    private final JButton deleteButton = Skin.button("删除本地版本", false);
-    private final JButton refreshButton = Skin.button("刷新", false);
+    private final JButton deleteButton = Skin.button("删除所选版本", false);
+    private final JButton refreshButton = Skin.button("重新扫描", false);
+    private final JButton installButton = Skin.button("下载并安装", true);
 
-    private final JComboBox<ModLoaders.Type> loaderType =
-            new JComboBox<ModLoaders.Type>(ModLoaders.Type.values());
-    private final JComboBox<String> loaderMc = new JComboBox<String>();
+    private final JComboBox<String> mcCombo = new JComboBox<String>();
+    private final JLabel mcHint = Skin.muted(" ", 10.5f);
+    private final JComboBox<String> loaderCombo = new JComboBox<String>(
+            new String[]{VANILLA, "Fabric", "Quilt", "Forge", "NeoForge"});
     private final JComboBox<String> loaderVersion = new JComboBox<String>();
-    private final JButton queryButton = Skin.button("查询", false);
-    private final JButton installButton = Skin.button("安装", false);
+    private final JLabel loaderHint = Skin.muted(" ", 10.5f);
 
-    private final List<Entry> all = new ArrayList<Entry>();
+    private final List<String> remote = new ArrayList<String>();
     private final AtomicBoolean cancel = new AtomicBoolean(false);
     private volatile boolean busy;
+    private volatile int queryToken;
     private String selectedVersion;
     private boolean changed;
 
@@ -95,27 +99,17 @@ public final class VersionsDialog extends JDialog {
         head.add(countLabel, BorderLayout.EAST);
         root.add(head, BorderLayout.NORTH);
 
-        JPanel center = new JPanel(new BorderLayout(12, 0));
+        JPanel center = new JPanel(new BorderLayout(14, 0));
         center.setOpaque(false);
-        center.add(buildBrowser(), BorderLayout.CENTER);
-        center.add(buildSide(), BorderLayout.EAST);
+        center.add(buildInstalledPane(), BorderLayout.CENTER);
+        center.add(buildDownloadPane(), BorderLayout.EAST);
         root.add(center, BorderLayout.CENTER);
-
-        JPanel bottom = new JPanel(new BorderLayout());
-        bottom.setOpaque(false);
-        bottom.add(buildStatus(), BorderLayout.CENTER);
-        JPanel closeRow = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
-        closeRow.setOpaque(false);
-        JButton close = Skin.button("关闭", false);
-        close.addActionListener(e -> dispose());
-        closeRow.add(close);
-        bottom.add(closeRow, BorderLayout.EAST);
-        root.add(bottom, BorderLayout.SOUTH);
+        root.add(buildFooter(), BorderLayout.SOUTH);
 
         setContentPane(root);
         pack();
-        setSize(new Dimension(Math.max(940, getWidth()), Math.max(560, getHeight())));
-        setMinimumSize(new Dimension(880, 520));
+        setSize(new Dimension(Math.max(960, getWidth()), Math.max(570, getHeight())));
+        setMinimumSize(new Dimension(900, 540));
         setLocationRelativeTo(owner);
 
         searchField.getDocument().addDocumentListener(new javax.swing.event.DocumentListener() {
@@ -135,26 +129,42 @@ public final class VersionsDialog extends JDialog {
             }
         });
         filterCombo.addActionListener(e -> applyFilter());
-        searchField.addActionListener(e -> applyFilter());
-
         list.addListSelectionListener(e -> onSelection());
-        downloadButton.addActionListener(e -> downloadSelected());
         deleteButton.addActionListener(e -> deleteSelected());
-        refreshButton.addActionListener(e -> refresh());
-        queryButton.addActionListener(e -> queryLoaders());
-        installButton.addActionListener(e -> installLoader());
-        loaderType.addActionListener(e -> {
-            loaderVersion.removeAllItems();
-            loaderVersion.addItem("（自动选择最新）");
-        });
-        loaderVersion.addItem("（自动选择最新）");
+        refreshButton.addActionListener(e -> scanInstalled(null));
+        installButton.addActionListener(e -> install());
+        loaderCombo.addActionListener(e -> onLoaderChanged());
+        mcCombo.addActionListener(e -> onLoaderChanged());
+        java.awt.Component editor = mcCombo.getEditor().getEditorComponent();
+        if (editor instanceof JTextField) {
+            ((JTextField) editor).getDocument().addDocumentListener(
+                    new javax.swing.event.DocumentListener() {
+                        @Override
+                        public void insertUpdate(javax.swing.event.DocumentEvent e) {
+                            installButton.setEnabled(!busy && selectedMc() != null);
+                        }
 
-        refresh();
+                        @Override
+                        public void removeUpdate(javax.swing.event.DocumentEvent e) {
+                            installButton.setEnabled(!busy && selectedMc() != null);
+                        }
+
+                        @Override
+                        public void changedUpdate(javax.swing.event.DocumentEvent e) {
+                            installButton.setEnabled(!busy && selectedMc() != null);
+                        }
+                    });
+        }
+        loaderVersion.addItem(AUTO);
+        installButton.setEnabled(false);
+
+        scanInstalled(null);
+        loadRemoteVersions();
     }
 
     // ---------------------------------------------------------------- 布局
 
-    private JPanel buildBrowser() {
+    private JPanel buildInstalledPane() {
         JPanel p = new JPanel(new BorderLayout(0, 8));
         p.setOpaque(false);
 
@@ -163,265 +173,427 @@ public final class VersionsDialog extends JDialog {
         searchField.setToolTipText("按版本名搜索");
         bar.add(searchField, BorderLayout.CENTER);
         Skin.styleCombo(filterCombo);
-        filterCombo.setPreferredSize(new Dimension(132, 30));
+        filterCombo.setPreferredSize(new Dimension(128, 30));
         bar.add(filterCombo, BorderLayout.EAST);
         p.add(bar, BorderLayout.NORTH);
 
         Skin.styleList(list);
-        list.setCellRenderer(new EntryRenderer());
+        list.setCellRenderer(new InstalledRenderer());
         list.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
         JScrollPane scroll = new JScrollPane(list);
         scroll.setBorder(BorderFactory.createLineBorder(Skin.LINE));
-        scroll.setPreferredSize(new Dimension(560, 360));
+        scroll.setPreferredSize(new Dimension(540, 380));
         p.add(scroll, BorderLayout.CENTER);
+
+        JPanel below = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
+        below.setOpaque(false);
+        deleteButton.setEnabled(false);
+        below.add(deleteButton);
+        below.add(refreshButton);
+        p.add(below, BorderLayout.SOUTH);
         return p;
     }
 
-    private JPanel buildSide() {
+    private JPanel buildDownloadPane() {
         JPanel side = new JPanel(new GridBagLayout());
         side.setOpaque(false);
-        side.setPreferredSize(new Dimension(300, 10));
+        side.setPreferredSize(new Dimension(330, 10));
         GridBagConstraints c = new GridBagConstraints();
         c.gridx = 0;
-        c.gridwidth = 2;
         c.weightx = 1;
         c.fill = GridBagConstraints.HORIZONTAL;
-        c.insets = new Insets(0, 0, 6, 0);
+        c.insets = new Insets(0, 0, 5, 0);
 
         c.gridy = 0;
-        side.add(Skin.strong("所选版本", 12.5f), c);
+        side.add(Skin.strong("下载新版本", 13f), c);
+
         c.gridy = 1;
-        downloadButton.setEnabled(false);
-        side.add(downloadButton, c);
+        c.insets = new Insets(8, 0, 2, 0);
+        side.add(Skin.muted("Minecraft 版本", 10.5f), c);
+
         c.gridy = 2;
-        JPanel minor = new JPanel(new java.awt.GridLayout(1, 2, 6, 0));
-        minor.setOpaque(false);
-        deleteButton.setEnabled(false);
-        minor.add(deleteButton);
-        minor.add(refreshButton);
-        side.add(minor, c);
+        c.insets = new Insets(0, 0, 2, 0);
+        mcCombo.setEditable(true);
+        Skin.styleCombo(mcCombo);
+        mcCombo.setToolTipText("从在线清单选择，也可直接输入版本号");
+        side.add(mcCombo, c);
+
         c.gridy = 3;
-        side.add(new JPanel() {{ setOpaque(false); }}, c);
+        c.insets = new Insets(0, 0, 6, 0);
+        side.add(mcHint, c);
 
         c.gridy = 4;
-        c.insets = new Insets(14, 0, 6, 0);
-        side.add(Skin.muted("安装模组加载器", 11f), c);
+        c.insets = new Insets(8, 0, 2, 0);
+        side.add(Skin.muted("附加加载器（可选）", 10.5f), c);
 
         c.gridy = 5;
-        JPanel form = new JPanel(new GridBagLayout());
-        form.setOpaque(false);
-        GridBagConstraints f = new GridBagConstraints();
-        f.insets = new Insets(2, 0, 2, 0);
-        f.fill = GridBagConstraints.HORIZONTAL;
-        f.gridx = 0;
-        f.gridy = 0;
-        f.weightx = 1;
-        Skin.styleCombo(loaderType);
-        form.add(loaderType, f);
-        f.gridy = 1;
-        loaderMc.setEditable(true);
-        Skin.styleCombo(loaderMc);
-        loaderMc.setToolTipText("Minecraft 版本，可手动输入");
-        form.add(loaderMc, f);
-        f.gridy = 2;
-        loaderVersion.setEditable(true);
-        Skin.styleCombo(loaderVersion);
-        form.add(loaderVersion, f);
-        f.gridy = 3;
-        JPanel q = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
-        q.setOpaque(false);
-        q.add(queryButton);
-        q.add(installButton);
-        form.add(q, f);
-        side.add(form, c);
+        c.insets = new Insets(0, 0, 4, 0);
+        Skin.styleCombo(loaderCombo);
+        side.add(loaderCombo, c);
 
         c.gridy = 6;
+        c.insets = new Insets(0, 0, 2, 0);
+        loaderVersion.setEnabled(false);
+        Skin.styleCombo(loaderVersion);
+        side.add(loaderVersion, c);
+
+        c.gridy = 7;
+        c.insets = new Insets(0, 0, 6, 0);
+        side.add(loaderHint, c);
+
+        c.gridy = 8;
+        c.insets = new Insets(8, 0, 0, 0);
+        side.add(installButton, c);
+
+        c.gridy = 9;
         c.weighty = 1;
-        c.insets = new Insets(10, 0, 0, 0);
-        JLabel hint = Skin.muted("<html>Fabric / Quilt 会写入官方 profile；"
-                + "Forge / NeoForge 会运行官方安装器。</html>", 10.5f);
+        c.anchor = GridBagConstraints.NORTHWEST;
+        c.insets = new Insets(12, 0, 0, 0);
+        JLabel hint = Skin.muted("<html>安装时会先下载基础版本，再安装所选加载器。<br>"
+                + "Fabric / Quilt 写入官方 profile；Forge / NeoForge 运行官方安装器。</html>",
+                10.5f);
         side.add(hint, c);
         return side;
     }
 
-    private JPanel buildStatus() {
-        JPanel p = new JPanel(new BorderLayout(0, 4));
+    private JPanel buildFooter() {
+        JPanel p = new JPanel(new BorderLayout(12, 0));
         p.setOpaque(false);
-        p.setPreferredSize(new Dimension(10, 40));
-        p.add(statusLabel, BorderLayout.NORTH);
+        p.setPreferredSize(new Dimension(10, 46));
+
+        JPanel left = new JPanel(new BorderLayout(0, 4));
+        left.setOpaque(false);
+        left.add(statusLabel, BorderLayout.NORTH);
         progressBar.setMaximum(100);
         progressBar.setValue(0);
         progressBar.setPreferredSize(new Dimension(10, 6));
         progressBar.setBorderPainted(false);
         progressBar.setForeground(Theme.ACCENT);
         progressBar.setBackground(new Color(0xE4, 0xDF, 0xD6));
-        p.add(progressBar, BorderLayout.CENTER);
+        left.add(progressBar, BorderLayout.CENTER);
+        p.add(left, BorderLayout.CENTER);
+
+        JButton close = Skin.button("关闭", false);
+        close.addActionListener(e -> dispose());
+        JPanel closeRow = new JPanel(new FlowLayout(FlowLayout.RIGHT, 0, 0));
+        closeRow.setOpaque(false);
+        closeRow.add(close);
+        p.add(closeRow, BorderLayout.EAST);
         return p;
     }
 
-    // ---------------------------------------------------------------- 数据
+    // ---------------------------------------------------------------- 已安装版本
 
-    private void refresh() {
-        countLabel.setText("正在读取版本…");
-        statusLabel.setText("正在获取版本清单…");
-        list.setEnabled(false);
-        final DownloadSource wanted = DownloadSources.byId(config.getDownloadSource());
-        new Thread(new Runnable() {
-            @Override
-            public void run() {
-                final List<String> local = new ArrayList<String>(
-                        MinecraftLauncher.scanLocalVersions(gameDir));
-                Collections.sort(local, Collections.reverseOrder());
-                DownloadSource used = wanted;
-                List<VersionManifest.Entry> remote = null;
-                for (DownloadSource s : new DownloadSource[]{wanted, otherSource(wanted)}) {
-                    if (s == null) {
-                        continue;
-                    }
-                    try {
-                        remote = VersionManifest.fetch(false, s);
-                        used = s;
-                        break;
-                    } catch (Exception ignored) {
-                        // 尝试下一个源。
-                    }
+    private void scanInstalled(String select) {
+        List<String> installed = MinecraftLauncher.scanLocalVersions(gameDir);
+        installedModel.clear();
+        for (String id : installed) {
+            installedModel.addElement(id);
+        }
+        countLabel.setText(installed.size() + " 个已安装版本");
+        applyFilter();
+        if (select != null) {
+            for (int i = 0; i < installedModel.size(); i++) {
+                if (installedModel.get(i).equals(select)) {
+                    list.setSelectedIndex(i);
+                    list.ensureIndexIsVisible(i);
+                    break;
                 }
-                final List<Entry> entries = new ArrayList<Entry>();
-                for (String id : local) {
-                    entries.add(new Entry(id, "local", typeOf(id)));
-                }
-                if (remote != null) {
-                    for (VersionManifest.Entry e : remote) {
-                        if (!local.contains(e.id)) {
-                            entries.add(new Entry(e.id, e.type, typeOf(e.id)));
-                        }
-                    }
-                }
-                final String sourceName = used.name;
-                final int remoteSize = remote == null ? 0 : remote.size();
-                SwingUtilities.invokeLater(() -> {
-                    all.clear();
-                    all.addAll(entries);
-                    countLabel.setText(local.size() + " 个本地 / "
-                            + remoteSize + " 个在线（" + sourceName + "）");
-                    list.setEnabled(true);
-                    applyFilter();
-                    fillMcVersions();
-                });
             }
-        }, "versions-load").start();
+            selectedVersion = select;
+            statusLabel.setText("已安装：" + select);
+        } else if (installed.isEmpty()) {
+            statusLabel.setText("还没有安装任何版本，可在右侧下载");
+        } else if (installedModel.size() > 0 && list.getSelectedIndex() < 0) {
+            statusLabel.setText("已安装 " + installed.size() + " 个版本");
+        }
+        if (busy) {
+            list.setEnabled(false);
+        }
     }
 
     private void applyFilter() {
         String text = searchField.getText().trim().toLowerCase();
         String filter = String.valueOf(filterCombo.getSelectedItem());
-        Entry keep = list.getSelectedValue();
-        model.clear();
-        for (Entry e : all) {
-            if (!text.isEmpty() && !e.id.toLowerCase().contains(text)) {
+        String keep = list.getSelectedValue();
+        List<String> source = new ArrayList<String>();
+        for (int i = 0; i < installedModel.size(); i++) {
+            source.add(installedModel.get(i));
+        }
+        installedModel.clear();
+        for (String id : source) {
+            if (!text.isEmpty() && !id.toLowerCase().contains(text)) {
                 continue;
             }
-            if (INSTALLED.equals(filter) && !e.isLocal()) {
+            if (!ALL.equals(filter) && !filter.equals(tagOf(id))) {
                 continue;
             }
-            if (RELEASE.equals(filter) && !"release".equals(e.type)) {
-                continue;
-            }
-            if (SNAPSHOT.equals(filter) && !"snapshot".equals(e.type)) {
-                continue;
-            }
-            if ("Forge".equals(filter) && !e.id.toLowerCase().contains("forge")) {
-                continue;
-            }
-            if ("Fabric".equals(filter) && !e.id.toLowerCase().contains("fabric")) {
-                continue;
-            }
-            if ("Quilt".equals(filter) && !e.id.toLowerCase().contains("quilt")) {
-                continue;
-            }
-            if ("NeoForge".equals(filter) && !e.id.toLowerCase().contains("neoforge")) {
-                continue;
-            }
-            if ("OptiFine".equals(filter) && !e.id.toLowerCase().contains("optifine")) {
-                continue;
-            }
-            model.addElement(e);
+            installedModel.addElement(id);
         }
         if (keep != null) {
-            for (int i = 0; i < model.size(); i++) {
-                if (model.get(i).id.equals(keep.id)) {
+            for (int i = 0; i < installedModel.size(); i++) {
+                if (installedModel.get(i).equals(keep)) {
                     list.setSelectedIndex(i);
                     break;
                 }
             }
         }
-        if (model.isEmpty()) {
-            statusLabel.setText(all.isEmpty() ? "没有可用版本" : "没有符合筛选条件的版本");
+        if (installedModel.isEmpty() && !source.isEmpty()) {
+            statusLabel.setText("没有符合筛选条件的已安装版本");
         }
         onSelection();
     }
 
     private void onSelection() {
-        Entry e = list.getSelectedValue();
-        boolean selected = e != null && !busy;
-        downloadButton.setEnabled(selected);
-        deleteButton.setEnabled(selected && e.isLocal() && !busy);
-        if (e != null) {
-            statusLabel.setText(e.id + (e.isLocal() ? " · 已安装" : " · 未安装，启动时会自动下载"));
+        String id = list.getSelectedValue();
+        boolean selected = id != null && !busy;
+        deleteButton.setEnabled(selected);
+        if (id != null) {
+            statusLabel.setText(id + " · 已安装（" + tagOf(id) + "）");
             if (!busy) {
-                selectedVersion = e.id;
+                selectedVersion = id;
             }
         }
     }
 
-    private void fillMcVersions() {
-        String current = String.valueOf(loaderMc.getSelectedItem());
-        loaderMc.removeAllItems();
-        int n = 0;
-        for (Entry e : all) {
-            if (e.id.matches("\\d+\\.\\d+(\\.\\d+)?")) {
-                loaderMc.addItem(e.id);
-                n++;
-            }
-            if (n > 60) {
-                break;
-            }
-        }
-        if (current != null && !"null".equals(current) && !current.isEmpty()) {
-            loaderMc.setSelectedItem(current);
-        }
-    }
-
-    private static String typeOf(String id) {
+    private static String tagOf(String id) {
         String lower = id.toLowerCase();
-        if (lower.contains("forge") || lower.contains("fabric") || lower.contains("quilt")
-                || lower.contains("optifine")) {
-            return "modded";
+        if (lower.contains("neoforge")) {
+            return "NeoForge";
         }
-        return id.matches(".*[a-zA-Z].*") ? "snapshot" : "release";
+        if (lower.contains("forge")) {
+            return "Forge";
+        }
+        if (lower.contains("quilt")) {
+            return "Quilt";
+        }
+        if (lower.contains("fabric")) {
+            return "Fabric";
+        }
+        if (lower.contains("optifine")) {
+            return "OptiFine";
+        }
+        return "原版";
     }
 
-    private static DownloadSource otherSource(DownloadSource current) {
-        for (DownloadSource s : DownloadSources.all()) {
-            if (s != current) {
-                return s;
+    private void deleteSelected() {
+        String id = list.getSelectedValue();
+        if (id == null || busy) {
+            return;
+        }
+        File dir = new File(new File(gameDir, "versions"), id);
+        if (!dir.isDirectory()) {
+            scanInstalled(null);
+            return;
+        }
+        if (deleteTree(dir)) {
+            changed = true;
+            selectedVersion = null;
+            statusLabel.setText("已删除：" + id);
+            scanInstalled(null);
+        } else {
+            new MessageDialog(this, "删除失败",
+                    "无法删除目录（可能仍被游戏占用）：" + dir.getAbsolutePath(), true)
+                    .setVisible(true);
+        }
+    }
+
+    private static boolean deleteTree(File file) {
+        File[] children = file.listFiles();
+        if (children != null) {
+            for (File child : children) {
+                if (!deleteTree(child)) {
+                    return false;
+                }
             }
+        }
+        return file.delete();
+    }
+
+    // ---------------------------------------------------------------- 在线版本 / 加载器
+
+    private void loadRemoteVersions() {
+        mcCombo.removeAllItems();
+        mcCombo.addItem("正在获取在线版本…");
+        mcCombo.setEnabled(false);
+        mcHint.setText("从下载源读取正式版清单…");
+        final DownloadSource wanted = DownloadSources.byId(config.getDownloadSource());
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                DownloadSource used = wanted;
+                List<VersionManifest.Entry> entries = null;
+                String error = null;
+                for (DownloadSource s : new DownloadSource[]{wanted, otherSource(wanted)}) {
+                    if (s == null) {
+                        continue;
+                    }
+                    try {
+                        entries = VersionManifest.fetch(false, s);
+                        used = s;
+                        break;
+                    } catch (Exception ex) {
+                        error = s.name + "：" + brief(ex.getMessage());
+                    }
+                }
+                final List<VersionManifest.Entry> fetched = entries;
+                final DownloadSource usedSource = used;
+                final String fail = error;
+                SwingUtilities.invokeLater(() -> {
+                    remote.clear();
+                    mcCombo.removeAllItems();
+                    if (fetched == null || fetched.isEmpty()) {
+                        mcHint.setText(fail == null ? "无法获取在线版本，可手动输入版本号"
+                                : "在线清单获取失败，可手动输入版本号");
+                    } else {
+                        for (VersionManifest.Entry e : fetched) {
+                            remote.add(e.id);
+                            mcCombo.addItem(e.id);
+                        }
+                        String want = plainVersion(config.getVersion());
+                        int index = want == null ? -1 : remote.indexOf(want);
+                        if (index >= 0) {
+                            mcCombo.setSelectedIndex(index);
+                        }
+                        mcHint.setText(remote.size() + " 个正式版 · " + usedSource.name);
+                    }
+                    mcCombo.setEnabled(true);
+                    onLoaderChanged();
+                });
+            }
+        }, "versions-remote").start();
+    }
+
+    /** 从已安装的加载器版本名中反推出基础 Minecraft 版本。 */
+    private static String plainVersion(String id) {
+        if (id == null || id.isEmpty()) {
+            return null;
+        }
+        String lower = id.toLowerCase();
+        for (String marker : new String[]{"-forge-", "-neoforge-"}) {
+            int at = lower.indexOf(marker);
+            if (at > 0) {
+                return id.substring(0, at);
+            }
+        }
+        for (String marker : new String[]{"fabric-loader-", "quilt-loader-"}) {
+            if (lower.startsWith(marker)) {
+                int dash = id.lastIndexOf('-');
+                if (dash > marker.length()) {
+                    return id.substring(dash + 1);
+                }
+            }
+        }
+        if (id.matches("\\d+\\.\\d+(\\.\\d+)?.*")) {
+            int dash = id.indexOf('-');
+            return dash > 0 ? id.substring(0, dash) : id;
         }
         return null;
     }
 
-    // ---------------------------------------------------------------- 下载
-
-    private void downloadSelected() {
-        Entry e = list.getSelectedValue();
-        if (e == null || busy) {
+    private void onLoaderChanged() {
+        loaderVersion.removeAllItems();
+        loaderVersion.addItem(AUTO);
+        final String mc = selectedMc();
+        final ModLoaders.Type type = selectedType();
+        if (type == null) {
+            loaderVersion.setVisible(false);
+            loaderVersion.setEnabled(false);
+            loaderVersion.setSelectedItem(AUTO);
+            loaderHint.setText("不安装加载器，只下载原版。");
+            installButton.setEnabled(selectedMc() != null && !busy);
+            if (loaderVersion.getParent() != null) {
+                loaderVersion.getParent().revalidate();
+            }
             return;
         }
-        final String version = e.id;
+        loaderVersion.setVisible(true);
+        if (loaderVersion.getParent() != null) {
+            loaderVersion.getParent().revalidate();
+        }
+        if (mc == null) {
+            loaderVersion.setEnabled(false);
+            loaderHint.setText("请先选择 Minecraft 版本。");
+            installButton.setEnabled(false);
+            return;
+        }
+        loaderVersion.setEnabled(true);
+        installButton.setEnabled(!busy);
+        final int token = ++queryToken;
+        loaderHint.setText("正在查询 " + type.displayName + " 版本…");
+        final DownloadSource source = DownloadSources.byId(config.getDownloadSource());
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                List<String> versions;
+                String error = null;
+                try {
+                    versions = ModLoaders.loaderVersions(type, mc, source);
+                } catch (Exception ex) {
+                    versions = new ArrayList<String>();
+                    error = brief(ex.getMessage());
+                }
+                final List<String> result = versions;
+                final String fail = error;
+                SwingUtilities.invokeLater(() -> {
+                    if (token != queryToken) {
+                        return;
+                    }
+                    loaderVersion.removeAllItems();
+                    loaderVersion.addItem(AUTO);
+                    if (!result.isEmpty()) {
+                        for (String v : result) {
+                            loaderVersion.addItem(v);
+                        }
+                        loaderHint.setText(type.displayName + " · " + result.size()
+                                + " 个可用版本，默认取最新");
+                    } else {
+                        loaderHint.setText(fail == null
+                                ? type.displayName + " 没有适配 " + mc + " 的版本"
+                                : "查询失败：" + fail);
+                    }
+                });
+            }
+        }, "loader-versions").start();
+    }
+
+    private String selectedMc() {
+        Object item = mcCombo.getSelectedItem();
+        if (item == null) {
+            return null;
+        }
+        String s = String.valueOf(item).trim();
+        if (s.isEmpty() || s.startsWith("正在") || s.startsWith("（")) {
+            return null;
+        }
+        return s;
+    }
+
+    private ModLoaders.Type selectedType() {
+        int index = loaderCombo.getSelectedIndex();
+        ModLoaders.Type[] types = ModLoaders.Type.values();
+        return index <= 0 || index > types.length ? null : types[index - 1];
+    }
+
+    // ---------------------------------------------------------------- 安装
+
+    private void install() {
+        if (busy) {
+            return;
+        }
+        final String mc = selectedMc();
+        if (mc == null) {
+            new MessageDialog(this, "提示", "请先选择 Minecraft 版本。", false).setVisible(true);
+            return;
+        }
+        final ModLoaders.Type type = selectedType();
+        String chosen = String.valueOf(loaderVersion.getSelectedItem()).trim();
+        final String loader = type == null || chosen.startsWith("（") ? "" : chosen;
+
         final MinecraftLauncher.Config cfg = new MinecraftLauncher.Config();
         cfg.gameDir = gameDir;
         cfg.javaPath = config.getJavaPath();
-        cfg.versionId = version;
+        cfg.versionId = mc;
         cfg.versionType = config.getVersionType();
         cfg.memoryMB = config.getMemoryMb();
         cfg.segments = config.getSegmentCount();
@@ -429,7 +601,14 @@ public final class VersionsDialog extends JDialog {
         Account account = accounts.selected();
         cfg.auth = account == null ? null : account.toAuthResult();
 
-        setBusy(true, "正在下载 " + version + " …");
+        final HttpUtil.CancelCheck cancelCheck = new HttpUtil.CancelCheck() {
+            @Override
+            public boolean isCancelled() {
+                return cancel.get();
+            }
+        };
+        cancel.set(false);
+        setBusy(true, "正在准备 " + mc + " …");
         new Thread(new Runnable() {
             @Override
             public void run() {
@@ -449,159 +628,54 @@ public final class VersionsDialog extends JDialog {
                         public void onProgress(long done, long total) {
                             setProgress(done, total);
                         }
-                    }, new HttpUtil.CancelCheck() {
-                        @Override
-                        public boolean isCancelled() {
-                            return cancel.get();
-                        }
-                    });
-                    setStatus("下载完成：" + version);
+                    }, cancelCheck);
+
+                    String finalId = mc;
+                    if (type != null) {
+                        setStatus("正在安装 " + type.displayName + " " + loader + " …");
+                        ModLoaders.Result result = ModLoaders.install(type, mc, loader, gameDir,
+                                config.getJavaPath(), config.getSegmentCount(),
+                                new ModLoaders.Listener() {
+                                    @Override
+                                    public void onLog(String line) {
+                                        log(line);
+                                    }
+
+                                    @Override
+                                    public void onStatus(String status) {
+                                        setStatus(status);
+                                    }
+
+                                    @Override
+                                    public void onProgress(long done, long total) {
+                                        setProgress(done, total);
+                                    }
+                                }, cancelCheck, DownloadSources.byId(config.getDownloadSource()));
+                        finalId = result.versionId;
+                    }
+
+                    final String installed = finalId;
                     changed = true;
-                    selectedVersion = version;
-                    SwingUtilities.invokeLater(() -> refresh());
+                    selectedVersion = installed;
+                    config.setVersion(installed);
+                    config.save();
+                    SwingUtilities.invokeLater(() -> {
+                        setBusy(false, "已安装：" + installed);
+                        progressBar.setValue(100);
+                        scanInstalled(installed);
+                    });
                 } catch (final Exception ex) {
                     final boolean wasCancelled = cancel.get();
                     SwingUtilities.invokeLater(() -> {
-                        setBusy(false, wasCancelled ? "已取消下载" : "下载失败：" + brief(ex.getMessage()));
+                        setBusy(false, wasCancelled ? "已取消安装" : "安装失败：" + brief(ex.getMessage()));
                         if (!wasCancelled) {
-                            new MessageDialog(VersionsDialog.this, "下载失败", ex.getMessage(), true)
+                            new MessageDialog(VersionsDialog.this, "安装失败", ex.getMessage(), true)
                                     .setVisible(true);
                         }
                     });
                 }
             }
-        }, "version-download").start();
-    }
-
-    private void deleteSelected() {
-        Entry e = list.getSelectedValue();
-        if (e == null || !e.isLocal()) {
-            return;
-        }
-        File dir = new File(new File(gameDir, "versions"), e.id);
-        if (!dir.isDirectory()) {
-            return;
-        }
-        if (deleteTree(dir)) {
-            changed = true;
-            selectedVersion = null;
-            statusLabel.setText("已删除：" + e.id);
-            refresh();
-        } else {
-            new MessageDialog(this, "删除失败",
-                    "无法删除目录（可能仍被游戏占用）：" + dir.getAbsolutePath(), true).setVisible(true);
-        }
-    }
-
-    private static boolean deleteTree(File file) {
-        File[] children = file.listFiles();
-        if (children != null) {
-            for (File child : children) {
-                if (!deleteTree(child)) {
-                    return false;
-                }
-            }
-        }
-        return file.delete();
-    }
-
-    // ---------------------------------------------------------------- 加载器
-
-    private void queryLoaders() {
-        if (busy) {
-            return;
-        }
-        final ModLoaders.Type type = (ModLoaders.Type) loaderType.getSelectedItem();
-        final String mc = String.valueOf(loaderMc.getSelectedItem()).trim();
-        if (mc.isEmpty()) {
-            new MessageDialog(this, "提示", "请先选择或填写 Minecraft 版本。", false).setVisible(true);
-            return;
-        }
-        setBusy(true, "正在查询 " + type.displayName + " 版本…");
-        new Thread(new Runnable() {
-            @Override
-            public void run() {
-                try {
-                    final List<String> versions = ModLoaders.loaderVersions(type, mc,
-                            DownloadSources.byId(config.getDownloadSource()));
-                    SwingUtilities.invokeLater(() -> {
-                        loaderVersion.removeAllItems();
-                        loaderVersion.addItem("（自动选择最新）");
-                        for (String v : versions) {
-                            loaderVersion.addItem(v);
-                        }
-                        setBusy(false, versions.isEmpty()
-                                ? type.displayName + " 没有适配 " + mc + " 的版本"
-                                : type.displayName + " 可用版本：" + versions.size() + " 个");
-                    });
-                } catch (final Exception ex) {
-                    SwingUtilities.invokeLater(() -> setBusy(false,
-                            "查询失败：" + brief(ex.getMessage())));
-                }
-            }
-        }, "loader-query").start();
-    }
-
-    private void installLoader() {
-        if (busy) {
-            return;
-        }
-        final ModLoaders.Type type = (ModLoaders.Type) loaderType.getSelectedItem();
-        final String mc = String.valueOf(loaderMc.getSelectedItem()).trim();
-        if (mc.isEmpty()) {
-            new MessageDialog(this, "提示", "请先选择或填写 Minecraft 版本。", false).setVisible(true);
-            return;
-        }
-        String lv = String.valueOf(loaderVersion.getSelectedItem()).trim();
-        if (lv.startsWith("（")) {
-            lv = "";
-        }
-        final String loader = lv;
-        cancel.set(false);
-        setBusy(true, "正在安装 " + type.displayName + " …");
-        new Thread(new Runnable() {
-            @Override
-            public void run() {
-                try {
-                    final ModLoaders.Result result = ModLoaders.install(type, mc, loader, gameDir,
-                            config.getJavaPath(), config.getSegmentCount(),
-                            new ModLoaders.Listener() {
-                                @Override
-                                public void onLog(String line) {
-                                    log(line);
-                                }
-
-                                @Override
-                                public void onStatus(String status) {
-                                    setStatus(status);
-                                }
-
-                                @Override
-                                public void onProgress(long done, long total) {
-                                    setProgress(done, total);
-                                }
-                            }, new HttpUtil.CancelCheck() {
-                                @Override
-                                public boolean isCancelled() {
-                                    return cancel.get();
-                                }
-                            }, DownloadSources.byId(config.getDownloadSource()));
-                    changed = true;
-                    selectedVersion = result.versionId;
-                    SwingUtilities.invokeLater(() -> {
-                        setBusy(false, "已安装 " + type.displayName + " "
-                                + result.loaderVersion + " → " + result.versionId);
-                        refresh();
-                    });
-                } catch (final Exception ex) {
-                    SwingUtilities.invokeLater(() -> {
-                        setBusy(false, "安装失败：" + brief(ex.getMessage()));
-                        new MessageDialog(VersionsDialog.this, "安装失败", ex.getMessage(), true)
-                                .setVisible(true);
-                    });
-                }
-            }
-        }, "loader-install").start();
+        }, "version-install").start();
     }
 
     // ---------------------------------------------------------------- 状态
@@ -621,15 +695,13 @@ public final class VersionsDialog extends JDialog {
         busy = value;
         SwingUtilities.invokeLater(() -> {
             list.setEnabled(!value);
-            downloadButton.setEnabled(!value && list.getSelectedValue() != null);
-            deleteButton.setEnabled(!value && list.getSelectedValue() != null
-                    && list.getSelectedValue().isLocal());
+            deleteButton.setEnabled(!value && list.getSelectedValue() != null);
             refreshButton.setEnabled(!value);
-            queryButton.setEnabled(!value);
-            installButton.setEnabled(!value);
-            loaderType.setEnabled(!value);
-            loaderMc.setEnabled(!value);
-            loaderVersion.setEnabled(!value);
+            installButton.setEnabled(!value && selectedMc() != null);
+            loaderCombo.setEnabled(!value);
+            mcCombo.setEnabled(!value);
+            loaderVersion.setEnabled(!value && selectedType() != null);
+            loaderVersion.setVisible(selectedType() != null);
             if (value) {
                 progressBar.setValue(0);
             }
@@ -658,6 +730,15 @@ public final class VersionsDialog extends JDialog {
         return s.length() > 100 ? s.substring(0, 100) + "…" : s;
     }
 
+    private static DownloadSource otherSource(DownloadSource current) {
+        for (DownloadSource s : DownloadSources.all()) {
+            if (s != current) {
+                return s;
+            }
+        }
+        return null;
+    }
+
     // ---------------------------------------------------------------- 结果
 
     public boolean isChanged() {
@@ -668,30 +749,12 @@ public final class VersionsDialog extends JDialog {
         return selectedVersion;
     }
 
-    /** 列表行数据。 */
-    private static final class Entry {
-        final String id;
-        final String type;
-        final String kind;
-
-        Entry(String id, String type, String kind) {
-            this.id = id;
-            this.type = type;
-            this.kind = kind;
-        }
-
-        boolean isLocal() {
-            return "local".equals(type);
-        }
-    }
-
-    /** 渲染：版本名 + 本地/在线标签。 */
-    private final class EntryRenderer extends JPanel
-            implements javax.swing.ListCellRenderer<Entry> {
+    /** 已安装版本行：版本名 + 加载器标签。 */
+    private final class InstalledRenderer extends JPanel implements javax.swing.ListCellRenderer<String> {
         private final JLabel name = new JLabel();
         private final JLabel tag = new JLabel();
 
-        EntryRenderer() {
+        InstalledRenderer() {
             super(new BorderLayout());
             setOpaque(true);
             name.setFont(Theme.font(Font.BOLD, 12.5f));
@@ -704,14 +767,14 @@ public final class VersionsDialog extends JDialog {
         }
 
         @Override
-        public Component getListCellRendererComponent(JList<? extends Entry> list, Entry value,
+        public Component getListCellRendererComponent(JList<? extends String> list, String value,
                                                       int index, boolean selected,
                                                       boolean cellHasFocus) {
-            boolean local = value.isLocal();
-            name.setText(value.id);
+            String kind = tagOf(value);
+            name.setText(value);
             name.setForeground(Skin.TEXT);
-            tag.setText(local ? "已安装" : ("modded".equals(value.kind) ? "模组" : "在线"));
-            tag.setForeground(local ? new Color(0x4E, 0x7B, 0x45) : Skin.MUTED);
+            tag.setText(kind);
+            tag.setForeground("原版".equals(kind) ? Skin.MUTED : Theme.ACCENT_DARK);
             setBackground(selected ? new Color(0xEF, 0xE2, 0xD8) : Skin.FIELD);
             return this;
         }

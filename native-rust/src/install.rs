@@ -327,7 +327,17 @@ fn load_version(
     };
 
     let text = http.get_text_retry(&url, 3)?;
+    if let Err(e) = persist_version(opts, id, &text) {
+        rep.log(&format!("版本 JSON 保存失败：{e}"));
+    }
     Version::parse(&text)
+}
+
+/// 把下载到的版本 JSON 落盘，使其成为「已安装版本」。
+fn persist_version(opts: &InstallOptions, id: &str, text: &str) -> Result<(), String> {
+    let dir = opts.game_dir.join("versions").join(id);
+    fs::create_dir_all(&dir).map_err(|e| format!("创建版本目录失败：{e}"))?;
+    fs::write(dir.join(format!("{id}.json")), text).map_err(|e| format!("写入版本 JSON 失败：{e}"))
 }
 
 fn parse_manifest(text: &str) -> Result<Vec<ManifestEntry>, String> {
