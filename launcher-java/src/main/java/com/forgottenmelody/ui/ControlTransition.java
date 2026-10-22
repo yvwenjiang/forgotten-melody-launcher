@@ -32,7 +32,7 @@ final class ControlTransition {
     private static final int AREA_W = 372;
     private static final int AREA_H = 214;
 
-    private static final int DURATION = 560;
+    private static final int DURATION = 640;
     private static final int FRAME_MS = 16;
 
     private ControlTransition() {
@@ -54,6 +54,10 @@ final class ControlTransition {
      */
     static void run(final JFrame from, final JFrame to, final Runnable onFinished) {
         final Rectangle bounds = from.getBounds();
+        if (!from.isDisplayable()) {
+            // 旧窗口若还没显示（例如从对话框里直接切换），也补一次离屏布局
+            layoutOffscreen(from, bounds.width, bounds.height);
+        }
         to.setBounds(bounds);
         layoutOffscreen(to, bounds.width, bounds.height);
 
@@ -82,20 +86,30 @@ final class ControlTransition {
                 g2.fillRect(0, 0, w, h);
 
                 if (t < 0.5) {
-                    // 旧操作区：淡出 + 右移
+                    // 旧操作区：淡出 + 右移 + 轻微放大
                     double p = t / 0.5;
-                    drawShot(g2, oldShot, w, h, (int) (18 * p), (float) (1 - p));
+                    drawShot(g2, oldShot, w, h, (int) (24 * p), (float) (1 - p), 1.0 + 0.03 * p);
                 } else {
-                    // 新操作区：淡入 + 从左侧滑入
+                    // 新操作区：淡入 + 从左侧滑入 + 回弹到原大小
                     double p = (t - 0.5) / 0.5;
-                    drawShot(g2, newShot, w, h, (int) (-18 * (1 - p)), (float) p);
+                    drawShot(g2, newShot, w, h, (int) (-24 * (1 - p)), (float) p,
+                            0.97 + 0.03 * p);
                 }
-                // 亚克力面板：中间最浓，两端淡出
                 double strength = Math.sin(Math.PI * t);
-                g2.setColor(new Color(255, 255, 255, (int) Math.round(140 * strength)));
+                // 亚克力面板：中间最浓，两端淡出
+                g2.setColor(new Color(255, 255, 255, (int) Math.round(150 * strength)));
                 g2.fillRoundRect(0, 0, w, h, 10, 10);
-                g2.setColor(new Color(255, 255, 255, (int) Math.round(90 * strength)));
+                g2.setColor(new Color(255, 255, 255, (int) Math.round(110 * strength)));
                 g2.drawRoundRect(0, 0, w - 1, h - 1, 10, 10);
+                // 一道扫光 + 年份角标，确保动画“看得见”
+                int bandW = Math.max(24, w / 6);
+                int bandX = (int) (-bandW + (w + bandW) * t);
+                g2.setColor(new Color(255, 255, 255, (int) Math.round(90 * strength)));
+                g2.fillRect(bandX, 0, bandW, h);
+                String label = t < 0.5 ? "2014 ↔ 新版" : "2014";
+                g2.setFont(Theme.font(java.awt.Font.BOLD, 12f));
+                g2.setColor(new Color(0x11, 0x18, 0x27, (int) Math.round(220 * strength)));
+                g2.drawString(label, 12, h - 12);
                 g2.dispose();
             }
         };
@@ -134,14 +148,17 @@ final class ControlTransition {
         timer.start();
     }
 
-    private static void drawShot(Graphics2D g, BufferedImage shot, int w, int h, int dx, float alpha) {
+    private static void drawShot(Graphics2D g, BufferedImage shot, int w, int h, int dx,
+                                 float alpha, double zoom) {
         if (shot == null) {
             return;
         }
         java.awt.Composite old = g.getComposite();
         g.setComposite(java.awt.AlphaComposite.getInstance(
                 java.awt.AlphaComposite.SRC_OVER, Math.max(0f, Math.min(1f, alpha))));
-        g.drawImage(shot, dx, 0, w, h, null);
+        int dw = (int) Math.round(w * zoom);
+        int dh = (int) Math.round(h * zoom);
+        g.drawImage(shot, dx + (w - dw) / 2, (h - dh) / 2, dw, dh, null);
         g.setComposite(old);
     }
 
@@ -173,6 +190,10 @@ final class ControlTransition {
 
     /** 让不可见窗口完成布局，保证截图/首次显示时尺寸正确。 */
     static void layoutOffscreen(JFrame frame, int width, int height) {
+        if (!frame.isDisplayable()) {
+            // 让窗口拥有 peer（仍不可见），这样离屏截图才是真实内容而不是黑屏
+            frame.addNotify();
+        }
         frame.setSize(width, height);
         frame.getContentPane().setSize(width, height);
         frame.validate();

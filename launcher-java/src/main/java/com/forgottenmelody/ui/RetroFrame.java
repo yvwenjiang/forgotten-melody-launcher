@@ -7,6 +7,7 @@ import javax.swing.JComboBox;
 import javax.swing.JComponent;
 import javax.swing.JFrame;
 import javax.swing.JLabel;
+import javax.swing.JList;
 import javax.swing.JLayeredPane;
 import javax.swing.JPanel;
 import javax.swing.SwingUtilities;
@@ -50,10 +51,11 @@ public final class RetroFrame extends JFrame {
     private final JLabel watermark;
     private final RetroButton launchButton;
     private final JComponent backgroundLayer;
+    private final JComponent frostLayer;
+    private BufferedImage frostCache;
     private final JLabel closeLabel;
     private final JPanel actionPanel;
     private final JLabel openDirLabel;
-    private JPanel sidebarPanel;
 
     private Point dragStart;
 
@@ -84,22 +86,22 @@ public final class RetroFrame extends JFrame {
         backgroundLayer = bg;
         layers.add(bg, Integer.valueOf(0));
 
+        // 全屏毛玻璃层：2014 界面的所有按钮/面板都叠在它上面，
+        // 因此整页看起来是「亚克力材质」。
+        JComponent frost = new JComponent() {
+            @Override
+            protected void paintComponent(Graphics g) {
+                paintGlobalFrost((Graphics2D) g);
+            }
+        };
+        frost.setOpaque(false);
+        frost.setBounds(0, 0, getWidth(), getHeight());
+        frostLayer = frost;
+        layers.add(frost, Integer.valueOf(50));
+
         ui.setOpaque(false);
         ui.setBounds(0, 0, getWidth(), getHeight());
         layers.add(ui, Integer.valueOf(100));
-
-        // 左侧 40px 深蓝侧边栏（模拟原启动器左边缘）
-        JPanel sidebar = new JPanel(null) {
-            @Override
-            protected void paintComponent(Graphics g) {
-                g.setColor(new Color(0x1E, 0x3A, 0x8A));
-                g.fillRect(0, 0, getWidth(), getHeight());
-            }
-        };
-        sidebar.setOpaque(false);
-        sidebar.setBounds(0, 0, 40, H);
-        sidebarPanel = sidebar;
-        ui.add(sidebar);
 
         // 右上角关闭
         JLabel close = new JLabel("✕");
@@ -141,16 +143,33 @@ public final class RetroFrame extends JFrame {
         JPanel action = new JPanel(null);
         action.setOpaque(false);
         actionPanel = action;
-        action.setBounds(getWidth() - 40 - 332, getHeight() - 40 - 128, 332, 128);
+        action.setBounds(actionX(), actionY(), 332, 128);
         action.add(launchButton);
         action.add(update);
         action.add(settings);
         ui.add(action);
 
-        // 版本下拉 + 打开目录
-        Skin.styleCombo(versionCombo);
-        versionCombo.setBounds(getWidth() - 40 - 120 - 8 - 120, getHeight() - 40 - 30, 120, 30);
-        versionCombo.setBackground(new Color(0xF3, 0xF4, 0xF6));
+        // 版本下拉 + 打开目录：下拉框与「启动游戏」同宽（200），右列与「设置」同宽（120），
+        // 左右边缘分别与上方按钮区对齐；不显示下拉箭头按钮。
+        versionCombo.setUI(new RetroComboUI());
+        versionCombo.setOpaque(false);
+        versionCombo.setBorder(javax.swing.BorderFactory.createEmptyBorder(0, 8, 2, 6));
+        versionCombo.setForeground(new Color(0x11, 0x18, 0x27));
+        versionCombo.setFont(Theme.font(Font.PLAIN, 12.5f));
+        versionCombo.setRenderer(new javax.swing.DefaultListCellRenderer() {
+            @Override
+            public java.awt.Component getListCellRendererComponent(JList<?> list, Object value,
+                                                                   int index, boolean sel, boolean focus) {
+                super.getListCellRendererComponent(list, value, index, sel, focus);
+                setText(value == null ? "" : String.valueOf(value));
+                setFont(Theme.font(Font.PLAIN, 12.5f));
+                setForeground(new Color(0x11, 0x18, 0x27));
+                setBackground(sel ? new Color(0xD8, 0xE4, 0xF0) : Color.WHITE);
+                setBorder(javax.swing.BorderFactory.createEmptyBorder(3, 6, 3, 6));
+                return this;
+            }
+        });
+        versionCombo.setBounds(actionX(), Math.max(0, getHeight() - 40 - 30), 200, 30);
         versionCombo.addActionListener(e -> {
             Object item = versionCombo.getSelectedItem();
             if (item != null) {
@@ -163,7 +182,8 @@ public final class RetroFrame extends JFrame {
         openDir.setFont(Theme.font(Font.PLAIN, 14f));
         openDir.setForeground(Color.WHITE);
         openDirLabel = openDir;
-        openDir.setBounds(getWidth() - 40 - 120, getHeight() - 40 - 30, 120, 30);
+        openDir.setHorizontalAlignment(JLabel.RIGHT);
+        openDir.setBounds(actionX() + 332 - 120, Math.max(0, getHeight() - 40 - 30), 120, 30);
         openDir.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
         openDir.addMouseListener(new MouseAdapter() {
             @Override
@@ -215,6 +235,15 @@ public final class RetroFrame extends JFrame {
         refresh.start();
     }
 
+    private int actionX() {
+        return Math.max(0, getWidth() - 40 - 332);
+    }
+
+    private int actionY() {
+        // 底部 40px 边距内：版本行 30 + 间距 8 + 操作区 128
+        return Math.max(0, getHeight() - 40 - 30 - 8 - 128);
+    }
+
     @Override
     public void doLayout() {
         super.doLayout();
@@ -229,20 +258,18 @@ public final class RetroFrame extends JFrame {
             return;
         }
         backgroundLayer.setBounds(0, 0, w, h);
+        frostLayer.setBounds(0, 0, w, h);
         ui.setBounds(0, 0, w, h);
         frosted.setBounds(0, 0, w, h);
-        if (sidebarPanel != null) {
-            sidebarPanel.setBounds(0, 0, 40, h);
-        }
         if (closeLabel != null) {
             closeLabel.setBounds(w - 10 - 32, 10, 32, 32);
         }
         if (actionPanel != null) {
-            actionPanel.setBounds(w - 40 - 332, h - 40 - 128, 332, 128);
+            actionPanel.setBounds(actionX(), actionY(), 332, 128);
         }
-        versionCombo.setBounds(w - 40 - 120 - 8 - 120, h - 40 - 30, 120, 30);
+        versionCombo.setBounds(actionX(), Math.max(0, getHeight() - 40 - 30), 200, 30);
         if (openDirLabel != null) {
-            openDirLabel.setBounds(w - 40 - 120, h - 40 - 30, 120, 30);
+            openDirLabel.setBounds(actionX() + 332 - 120, actionY() + 128 + 8, 120, 30);
         }
         watermark.setBounds(10, h - 10 - 18, 520, 18);
     }
@@ -302,6 +329,7 @@ public final class RetroFrame extends JFrame {
                 BufferedImage.TYPE_INT_RGB);
         Graphics2D g = img.createGraphics();
         paintBackground(g);
+        paintGlobalFrost(g);
         g.dispose();
         return img;
     }
@@ -312,6 +340,27 @@ public final class RetroFrame extends JFrame {
      * <p>切换动画只覆盖右下角，背景必须“看起来没动”，所以这里的缩放与压暗
      * 参数与 {@link MainFrame} 的 BackgroundPanel 保持一致。
      */
+    /** 全屏毛玻璃：背景快照 → 缩小模糊 → 拉回 + rgba(255,255,255,0.35)。 */
+    private void paintGlobalFrost(Graphics2D g) {
+        int w = getWidth();
+        int h = getHeight();
+        if (w <= 0 || h <= 0) {
+            return;
+        }
+        if (frostCache == null || frostCache.getWidth() != w || frostCache.getHeight() != h) {
+            BufferedImage base = new BufferedImage(w, h, BufferedImage.TYPE_INT_RGB);
+            Graphics2D bg = base.createGraphics();
+            paintBackground(bg);
+            bg.dispose();
+            frostCache = FrostedOverlay.blur(base, w, h, 10);
+        }
+        if (frostCache != null) {
+            g.drawImage(frostCache, 0, 0, null);
+        }
+        g.setColor(new Color(255, 255, 255, 89));
+        g.fillRect(0, 0, w, h);
+    }
+
     private void paintBackground(Graphics2D g) {
         int w = getWidth();
         int h = getHeight();

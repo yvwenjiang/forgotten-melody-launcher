@@ -186,9 +186,12 @@ OptiFabric）→ 生成继承加载器版本的版本 JSON，启动时 `--gameDi
 **「回到 2014」经典界面（可选）**：启动设置底部新增「回到 2014」按钮，切换到一个
 1280×720 无边框的 2014 风格主界面（全部用 JDK 8 自带 Swing/Java2D 绘制）：
 
-- 背景图按 cover 方式铺满（`bgskin.jpg`，可用 `retro-background.jpg` 覆盖），
-  左侧 40px 深蓝侧边栏、右上角 ✕、左下角红色等宽水印；
-- 右下角「启动游戏」200×90 + 「更新及下载」「设置」两个 120×38 按钮，下方版本下拉与「打开目录」；
+- 背景图按 cover 方式铺满（`bgskin.jpg`，可用 `retro-background.jpg` 覆盖）并叠一层
+  **全屏毛玻璃**（模糊 + `rgba(255,255,255,0.35)`），所有按钮都是亚克力面板；
+  右上角 ✕、左下角红色等宽水印（无侧边栏）；
+- 右下角「启动游戏」200×90 + 「更新及下载」「设置」两个 120×38 按钮；
+  下方版本下拉与「启动游戏」**同宽 200**、左边缘对齐，且**不显示下拉箭头按钮**，
+  右侧「打开目录」120 宽、右边缘与上面的按钮区对齐；
 - 进入后会询问「是否留在 2014？」：选「是」则写入 `ui_mode=retro`，以后启动直接进经典界面；
 - 「设置」打开**毛玻璃卡片**：原启动设置（目录/Java/内存/下载源/并发/隔离/缩放/CF Key）
   + 账号管理（列表、添加/微软登录、设为当前、删除）+「换新启动器」按钮；
@@ -382,9 +385,9 @@ Windows 上的 PowerShell 构建：
   `panic = "abort"` 下 `catch_unwind` 实际不生效（进程直接终止）。本实现的真正防护是
   「库代码内零 panic」——全程 `match` / `?` 显式错误处理，`unwrap`/`expect` 禁用；
   `catch_unwind` 仅作为 dev 构建（默认 unwind）下的额外兜底保留，并已在 `lib.rs` 注释中说明。
-- **体积（实测）**：单文件 `dist/windows/忘却的旋律.exe` **580333 B（567 KB）**
-  （内含 `launcher.exe.jar` 483565 B + Launch4j 头/图标）；Linux `launcher.jar` 317239 B +
-  `libmc_download.so` 419192 B + `run.sh` 233 B = **736664 B（719 KB）**。手段：
+- **体积（实测）**：单文件 `dist/windows/忘却的旋律.exe` **581629 B（568 KB）**
+  （内含 `launcher.exe.jar` 484861 B + Launch4j 头/图标）；Linux `launcher.jar` 318535 B +
+  `libmc_download.so` 419192 B + `run.sh` 233 B = **737960 B（721 KB）**。手段：
   - `scripts/packjar.py`：除 `Boot` 与 `OptiFineHeadless` 外的全部 class 拼成一条
     Deflate 流（`classes.bin`），避免每个 class 独立压缩常量池；`Boot` 在启动时解包并
     用自定义类加载器加载（约 330 KB → 240 KB）。

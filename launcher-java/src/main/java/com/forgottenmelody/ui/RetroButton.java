@@ -10,22 +10,22 @@ import java.awt.RenderingHints;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 
-/** 2014 界面的浅色圆角按钮（#F3F4F6 背景、#111827 文字）。 */
+/**
+ * 2014 界面的亚克力按钮。
+ *
+ * <p>底色为 {@code rgba(255,255,255,0.35)} 的半透明白，配 1px 白色描边与柔和投影，
+ * 叠在全屏毛玻璃层上就是「整页覆盖毛玻璃」的观感；文字仍是深色 #111827。
+ */
 final class RetroButton extends JButton {
 
-    private static final Color BG = new Color(0xF3, 0xF4, 0xF6);
-    private static final Color BG_HOVER = new Color(0xE0, 0xE3, 0xE8);
-    private static final Color BG_DOWN = new Color(0xCF, 0xD3, 0xD9);
-    private static final Color TEXT = new Color(0x11, 0x18, 0x27);
     private static final int ARC = 4;
+    private static final Color TEXT = new Color(0x11, 0x18, 0x27);
 
-    private final boolean big;
     private boolean hover;
     private boolean down;
 
     RetroButton(String text, boolean big, float fontSize) {
         super(text);
-        this.big = big;
         setFont(Theme.font(Font.BOLD, fontSize));
         setForeground(TEXT);
         setContentAreaFilled(false);
@@ -65,8 +65,18 @@ final class RetroButton extends JButton {
     protected void paintComponent(Graphics g) {
         Graphics2D g2 = (Graphics2D) g.create();
         g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-        g2.setColor(down ? BG_DOWN : hover ? BG_HOVER : BG);
-        g2.fillRoundRect(0, 0, getWidth() - 1, getHeight() - 1, ARC, ARC);
+        int w = getWidth();
+        int h = getHeight();
+        // 柔和投影，让半透明面板在亮背景上也有层次
+        g2.setColor(new Color(0, 0, 0, 38));
+        g2.fillRoundRect(1, 2, w - 2, h - 2, ARC, ARC);
+        // 亚克力底：rgba(255,255,255,0.35)，悬停/按下略微加深
+        int alpha = down ? 170 : hover ? 130 : 89;
+        g2.setColor(new Color(255, 255, 255, alpha));
+        g2.fillRoundRect(0, 0, w - 1, h - 2, ARC, ARC);
+        // 顶部高光 + 白色描边
+        g2.setColor(new Color(255, 255, 255, down ? 60 : 110));
+        g2.drawRoundRect(0, 0, w - 1, h - 2, ARC, ARC);
         g2.dispose();
         super.paintComponent(g);
     }
