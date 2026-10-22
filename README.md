@@ -163,6 +163,23 @@ OptiFabric）→ 生成继承加载器版本的版本 JSON，启动时 `--gameDi
 22 项启动命令无残留占位符。同时修复了派生版本（整合包/组合版本）找不到客户端 jar 的问题：
 现在会沿 `inheritsFrom` 复用父版本客户端，不再重复下载 20 MB。
 
+**多文件并发下载/安装**：`mc.BulkDownload` 用固定线程池（2–8 路）同时抓取多个文件，
+进度按**总字节数**汇总（界面显示的是整体百分比与总速度），任一文件失败立即取消其余任务；
+每个文件仍校验大小 / SHA-1 / jar 头。已接入：
+- 整合包（Modrinth 清单与 CurseForge 解析后的文件）改为并行下载；
+- 模组结果列表支持**多选**，一次安装多个模组，并自动并发下载；
+- 勾选「自动安装必需依赖」时，批量装完后统一跑一次依赖补全。
+实测 4 个模组（10.7 MB）11.1 s 完成，二次运行全命中缓存 38 ms；自建 4 文件
+`.mrpack` 并行下载成功。
+
+**乱码修复**：`util.Text` 统一「先严格 UTF-8、失败再试本地编码/GBK」：
+- 配置 `mclauncher.cfg` 与 `accounts.json` 兼容旧版 GBK 写入（不会再把中文账号名读成乱码）；
+- 游戏输出、Forge/NeoForge/OptiFine 安装器输出**逐行**解码，UTF-8 与系统代码页混用也不乱码；
+- HTTP 响应统一走同一解码兜底（个别镜像返回 GBK 也能正确解析）；
+- 字体候选扩展到 Noto/Source Han/文泉驿/SimHei/华文等，启动时用 `canDisplay('忘')`
+  验证并缓存，缺少中文字体的机器会给出控制台提示而不是静默显示方框；日志窗口改用
+  带中文字形的等宽字体。
+
 **1.7.x 下载卡住修复**：1.7.10 的 `twitch-platform` / `twitch-external-platform` 用
 `natives-windows-${arch}` 表示 32/64 位原生库，之前没有替换占位符，会去请求
 `...-natives-windows-${arch}.jar`（404）并反复重试，表现为「一直卡在下载」。
@@ -275,9 +292,9 @@ Linux/macOS（开发联调）：
   `panic = "abort"` 下 `catch_unwind` 实际不生效（进程直接终止）。本实现的真正防护是
   「库代码内零 panic」——全程 `match` / `?` 显式错误处理，`unwrap`/`expect` 禁用；
   `catch_unwind` 仅作为 dev 构建（默认 unwind）下的额外兜底保留，并已在 `lib.rs` 注释中说明。
-- **体积（实测）**：Windows `launcher.jar` 280248 B + `mc_download.dll` 315392 B + `run.bat`
-  70 B = **595710 B（582 KB）**；Linux `launcher.jar` 280248 B + `libmc_download.so`
-  416032 B = **696513 B（680 KB）**。手段：
+- **体积（实测）**：Windows `launcher.jar` 288433 B + `mc_download.dll` 315392 B + `run.bat`
+  70 B = **603895 B（590 KB）**；Linux `launcher.jar` 288433 B + `libmc_download.so`
+  416032 B = **704698 B（688 KB）**。手段：
   - `scripts/packjar.py`：除 `Boot` 与 `OptiFineHeadless` 外的全部 class 拼成一条
     Deflate 流（`classes.bin`），避免每个 class 独立压缩常量池；`Boot` 在启动时解包并
     用自定义类加载器加载（约 330 KB → 240 KB）。
@@ -410,7 +427,12 @@ Rust release profile 已启用 `opt-level="z"`、`lto=true`、`codegen-units=1`�
 - [x] 模组管理对话框：列出模组元数据、启用状态与计数，按钮可用性正确
 - [x] 打包 JAR：`Boot.verifyAll()` 定义全部 201 个类、`NativeCore.isAvailable()=true`、
   离屏渲染 945×582 正常、`OptiFineHeadless` 仍可被子进程直接启动
-- [x] 体积：Windows 合计 595710 B（582 KB）；Linux 合计 696513 B（680 KB，so 416032 B）
+- [x] 体积：Windows 合计 603895 B（590 KB）；Linux 合计 704698 B（688 KB，so 416032 B）
+- [x] 多文件并发：4 个模组（10.7 MB）11.1 s 完成、聚合进度到 100%，
+  二次运行命中缓存 38 ms；自建 4 文件 `.mrpack` 并行安装成功（5 个文件含 overrides）
+- [x] 模组多选安装：结果列表多选 3 项 → 一次并行装好 Fabric API / Sodium / Iris
+- [x] 编码兜底：UTF-8/GBK/BOM 三种配置文件均正确读取，GBK 与 UTF-8 游戏输出逐行解码正确
+- [x] 字体回退：解析到含中文字形的字体，等宽日志字体可显示中文
 - [x] 1.7.10 原生库占位符：`natives-windows-${arch}` → `-64`/`-32`
   （twitch-platform / twitch-external-platform 实测下载 463390 B / 7457619 B，解压 14 个 dll）
 - [x] Rust `resolve_arch` 单测（64/32/无占位符三种输入），cargo test 14 项

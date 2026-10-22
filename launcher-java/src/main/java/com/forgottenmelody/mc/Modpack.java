@@ -9,6 +9,7 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.util.ArrayList;
 import java.util.Enumeration;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -188,13 +189,8 @@ public final class Modpack {
 
         List<Object> files = Json.list(index.get("files"));
         if (files != null) {
-            long total = files.size();
-            long done = 0;
+            List<BulkDownload.Item> items = new ArrayList<BulkDownload.Item>();
             for (Object o : files) {
-                if (cancelled(cancel)) {
-                    throw new IOException("已取消安装");
-                }
-                done++;
                 Map<String, Object> fm = Json.obj(o);
                 if (fm == null) {
                     continue;
@@ -215,10 +211,21 @@ public final class Modpack {
                 String sha1 = hashes == null ? "" : Json.str(hashes.get("sha1"), "");
                 long size = Json.lng(fm.get("fileSize"), 0);
                 File dest = new File(result.instanceDir, path.replace('/', File.separatorChar));
-                downloadFile(String.valueOf(downloads.get(0)), dest, size, sha1, l, cancel);
+                BulkDownload.Item item = new BulkDownload.Item(String.valueOf(downloads.get(0)),
+                        dest, size, sha1);
+                item.label = path;
+                items.add(item);
+            }
+            status(l, "正在并行下载 " + items.size() + " 个文件…");
+            BulkDownload.fetch(items, downloadThreads(segments), new HttpUtil.ProgressCallback() {
+                @Override
+                public void onProgress(long done, long total) {
+                    progress(l, done, total);
+                }
+            }, cancel);
+            for (BulkDownload.Item item : items) {
                 result.files++;
-                result.bytes += dest.length();
-                progress(l, done, total);
+                result.bytes += item.dest.length();
             }
         }
         result.files += extractPrefix(zip, "overrides/", result.instanceDir, l);
@@ -374,6 +381,7 @@ public final class Modpack {
         writeVersionJson(gameDir, result.packId, result.loaderVersionId);
 
         if (files != null) {
+            List<BulkDownload.Item> items = new ArrayList<BulkDownload.Item>();
             long total = files.size();
             long done = 0;
             for (Object o : files) {
@@ -395,12 +403,24 @@ public final class Modpack {
                     log(l, "跳过（作者关闭了第三方下载）：project=" + projectId + " file=" + fileId);
                     continue;
                 }
-                String name = Modrinth.sanitize(ref.fileName);
-                File dest = new File(new File(result.instanceDir, "mods"), name);
-                downloadFile(ref.url, dest, ref.size, null, l, cancel);
-                result.files++;
-                result.bytes += dest.length();
+                File dest = new File(new File(result.instanceDir, "mods"),
+                        Modrinth.sanitize(ref.fileName));
+                BulkDownload.Item item = new BulkDownload.Item(ref.url, dest, ref.size, null);
+                item.label = ref.fileName;
+                item.checkJar = true;
+                items.add(item);
                 progress(l, done, total);
+            }
+            status(l, "正在并行下载 " + items.size() + " 个文件…");
+            BulkDownload.fetch(items, downloadThreads(segments), new HttpUtil.ProgressCallback() {
+                @Override
+                public void onProgress(long done2, long total2) {
+                    progress(l, done2, total2);
+                }
+            }, cancel);
+            for (BulkDownload.Item item : items) {
+                result.files++;
+                result.bytes += item.dest.length();
             }
         }
         String overrides = Json.str(manifest.get("overrides"), "overrides");
@@ -735,7 +755,8 @@ public final class Modpack {
             return;
         }
         File parent = dest.getParentFile();
-        if (parent != null && !parent.isDirectory() && !parent.mkdirs()) {
+        if (parent != null && !parent.isDirectory() && !parent.mkdirs()
+                && !parent.isDirectory()) {
             throw new IOException("无法创建目录：" + parent);
         }
         HttpUtil.downloadToFile(url, dest, null, cancel);
@@ -815,6 +836,11 @@ public final class Modpack {
                 }
             }
         }
+    }
+
+    /** 多文件并发数：按分段数缩放，限制在 2–8。 */
+    static int downloadThreads(int segments) {
+        return Math.max(2, Math.min(8, segments));
     }
 
     private static boolean cancelled(HttpUtil.CancelCheck cancel) {

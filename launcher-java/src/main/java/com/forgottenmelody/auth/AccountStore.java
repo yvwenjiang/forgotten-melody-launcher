@@ -194,6 +194,10 @@ public final class AccountStore {
     }
 
     private static String readFile(File f) throws IOException {
+        String text = com.forgottenmelody.util.Text.readOrNull(f);
+        if (text != null) {
+            return text;
+        }
         BufferedReader reader = new BufferedReader(
                 new InputStreamReader(new FileInputStream(f), StandardCharsets.UTF_8));
         try {

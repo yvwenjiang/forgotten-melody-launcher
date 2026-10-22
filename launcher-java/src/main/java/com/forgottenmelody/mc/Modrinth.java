@@ -273,7 +273,7 @@ public final class Modrinth {
         if (version == null || version.fileUrl == null || version.fileUrl.isEmpty()) {
             throw new IOException("该版本没有可下载的主文件");
         }
-        if (!destDir.isDirectory() && !destDir.mkdirs()) {
+        if (!destDir.isDirectory() && !destDir.mkdirs() && !destDir.isDirectory()) {
             throw new IOException("无法创建目录：" + destDir);
         }
         String name = targetName != null && !targetName.isEmpty() ? targetName
@@ -587,6 +587,38 @@ public final class Modrinth {
         return s.length() > 100 ? s.substring(0, 100) + "…" : s;
     }
 
+    /**
+     * 并发安装多个文件（批量安装模组用）。
+     *
+     * @param threads 并发数（1–8）
+     * @return 安装后的文件列表
+     */
+    public static List<File> installAll(List<Version> versions, File destDir, int threads,
+                                        HttpUtil.ProgressCallback progress,
+                                        HttpUtil.CancelCheck cancel) throws Exception {
+        List<BulkDownload.Item> items = new ArrayList<BulkDownload.Item>();
+        List<File> files = new ArrayList<File>();
+        if (versions == null) {
+            return files;
+        }
+        for (Version version : versions) {
+            if (version == null || version.fileUrl == null || version.fileUrl.isEmpty()) {
+                continue;
+            }
+            String name = version.fileName == null || version.fileName.isEmpty()
+                    ? version.id + ".jar" : version.fileName;
+            File dest = new File(destDir, sanitize(name));
+            BulkDownload.Item item = new BulkDownload.Item(version.fileUrl, dest, version.size,
+                    version.sha1);
+            item.checkJar = true;
+            item.label = name;
+            items.add(item);
+            files.add(dest);
+        }
+        BulkDownload.fetch(items, threads, progress, cancel);
+        return files;
+    }
+
     /** 选择最新版本（列表本身已按时间倒序）。 */
     public static Version newest(List<Version> versions) {
         return versions == null || versions.isEmpty() ? null : versions.get(0);
@@ -714,7 +746,7 @@ public final class Modrinth {
     }
 
     /** 文件名安全化：只保留常见字符，避免路径穿越。 */
-    static String sanitize(String name) {
+    public static String sanitize(String name) {
         String base = new File(name).getName();
         StringBuilder sb = new StringBuilder();
         for (int i = 0; i < base.length(); i++) {

@@ -1,0 +1,194 @@
+package com.forgottenmelody.mc;
+
+import com.forgottenmelody.download.HttpUtil;
+import com.forgottenmelody.util.Digest;
+
+import java.io.File;
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
+
+/**
+ * 多文件并发下载。
+ *
+ * <p>整合包/批量安装模组时，文件数量多但每个都不大，逐个下载会把时间浪费在等网络上。
+ * 这里用固定线程池并发抓取（默认 4–8 路），进度按**总字节数**汇总，
+ * 因此界面上的百分比/速度是整体进度而不是单个文件。
+ *
+ * <p>任一文件失败会立刻取消其余任务并抛出第一个异常，避免留下半成品；
+ * 每个文件都校验大小与 SHA-1（可选校验 jar 头）。
+ */
+public final class BulkDownload {
+
+    /** 一个待下载文件。 */
+    public static final class Item {
+        public String url;
+        public File dest;
+        public long size;
+        public String sha1;
+        public String label;
+        /** 是否额外校验 zip/jar 文件头（模组文件用）。 */
+        public boolean checkJar;
+
+        public Item(String url, File dest, long size, String sha1) {
+            this.url = url;
+            this.dest = dest;
+            this.size = size;
+            this.sha1 = sha1;
+        }
+    }
+
+    private BulkDownload() {
+    }
+
+    /**
+     * 并发下载全部文件。
+     *
+     * @param threads 并发数（会被限制在 1–8）
+     * @return 实际写入/复用的文件数
+     */
+    public static int fetch(final List<Item> items, int threads,
+                            final HttpUtil.ProgressCallback progress,
+                            final HttpUtil.CancelCheck cancel) throws Exception {
+        if (items == null || items.isEmpty()) {
+            return 0;
+        }
+        final AtomicLong totalBytes = new AtomicLong();
+        final List<Item> pending = new ArrayList<Item>();
+        for (Item item : items) {
+            if (item == null || item.url == null || item.url.isEmpty() || item.dest == null) {
+                continue;
+            }
+            if (isComplete(item)) {
+                totalBytes.addAndGet(item.size > 0 ? item.size : 0);
+                continue;
+            }
+            pending.add(item);
+            totalBytes.addAndGet(item.size > 0 ? item.size : 0);
+        }
+        if (pending.isEmpty()) {
+            if (progress != null) {
+                progress.onProgress(1, 1);
+            }
+            return items.size();
+        }
+
+        int workers = Math.max(1, Math.min(8, threads));
+        workers = Math.min(workers, pending.size());
+        final ExecutorService pool = Executors.newFixedThreadPool(workers, new java.util.concurrent.ThreadFactory() {
+            @Override
+            public Thread newThread(Runnable r) {
+                Thread t = new Thread(r, "bulk-download");
+                t.setDaemon(true);
+                return t;
+            }
+        });
+        final AtomicLong downloaded = new AtomicLong(0);
+        final AtomicBoolean cancelled = new AtomicBoolean(false);
+        final AtomicReference<Exception> failure = new AtomicReference<Exception>();
+        final CountDownLatch latch = new CountDownLatch(pending.size());
+        final long total = totalBytes.get();
+
+        for (final Item item : pending) {
+            pool.execute(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        if (cancelled.get() || (cancel != null && cancel.isCancelled())) {
+                            return;
+                        }
+                        final AtomicLong last = new AtomicLong(0);
+                        HttpUtil.ProgressCallback perFile = new HttpUtil.ProgressCallback() {
+                            @Override
+                            public void onProgress(long done, long fileTotal) {
+                                long delta = done - last.getAndSet(done);
+                                if (delta > 0) {
+                                    downloaded.addAndGet(delta);
+                                }
+                                if (progress != null) {
+                                    progress.onProgress(downloaded.get(),
+                                            total > 0 ? total : Math.max(downloaded.get(), 1));
+                                }
+                            }
+                        };
+                        HttpUtil.CancelCheck combined = new HttpUtil.CancelCheck() {
+                            @Override
+                            public boolean isCancelled() {
+                                return cancelled.get() || (cancel != null && cancel.isCancelled());
+                            }
+                        };
+                        File parent = item.dest.getParentFile();
+                        // 多线程可能同时创建同一目录：mkdirs 返回 false 时再确认一次，
+                        // 否则会把并发的正常情况误判成失败。
+                        if (parent != null && !parent.isDirectory() && !parent.mkdirs()
+                                && !parent.isDirectory()) {
+                            throw new IOException("无法创建目录：" + parent);
+                        }
+                        HttpUtil.downloadToFile(item.url, item.dest, perFile, combined);
+                        if (item.size > 0 && item.dest.length() != item.size) {
+                            item.dest.delete();
+                            throw new IOException("文件大小不符：" + item.dest.getName());
+                        }
+                        if (item.sha1 != null && !item.sha1.isEmpty()
+                                && !Digest.sha1Matches(item.dest, item.sha1)) {
+                            item.dest.delete();
+                            throw new IOException("SHA-1 校验失败：" + item.dest.getName());
+                        }
+                        if (item.checkJar && !Mods.looksLikeJar(item.dest)) {
+                            item.dest.delete();
+                            throw new IOException("不是有效的 jar：" + item.dest.getName());
+                        }
+                    } catch (Exception e) {
+                        if (failure.compareAndSet(null, e)) {
+                            cancelled.set(true);
+                        }
+                    } finally {
+                        latch.countDown();
+                    }
+                }
+            });
+        }
+        pool.shutdown();
+        while (!latch.await(200, TimeUnit.MILLISECONDS)) {
+            if (cancel != null && cancel.isCancelled() && failure.get() == null) {
+                cancelled.set(true);
+            }
+        }
+        pool.awaitTermination(5, TimeUnit.SECONDS);
+        Exception error = failure.get();
+        if (error != null) {
+            if (cancel != null && cancel.isCancelled()) {
+                throw new IOException("已取消下载");
+            }
+            throw error;
+        }
+        if (cancel != null && cancel.isCancelled()) {
+            throw new IOException("已取消下载");
+        }
+        if (progress != null) {
+            progress.onProgress(Math.max(total, downloaded.get()), Math.max(total, downloaded.get()));
+        }
+        return items.size();
+    }
+
+    /** 已存在且大小/哈希都正确时跳过下载。 */
+    static boolean isComplete(Item item) {
+        if (item.dest == null || !item.dest.isFile()) {
+            return false;
+        }
+        if (item.size > 0 && item.dest.length() != item.size) {
+            return false;
+        }
+        if (item.sha1 != null && !item.sha1.isEmpty() && !Digest.sha1Matches(item.dest, item.sha1)) {
+            return false;
+        }
+        return !(item.checkJar && !Mods.looksLikeJar(item.dest));
+    }
+}

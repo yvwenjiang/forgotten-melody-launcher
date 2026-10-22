@@ -506,21 +506,36 @@ public final class ModLoaders {
         ProcessBuilder pb = new ProcessBuilder(cmd);
         pb.directory(gameDir);
         pb.redirectErrorStream(true);
-        Process p = pb.start();
-        BufferedReader r = new BufferedReader(new InputStreamReader(p.getInputStream(), StandardCharsets.UTF_8));
+        final Process p = pb.start();
         try {
-            String line;
-            while ((line = r.readLine()) != null) {
-                if (cancel != null && cancel.isCancelled()) {
-                    p.destroy();
-                    throw new IOException("已取消安装");
-                }
-                if (!line.trim().isEmpty()) {
-                    l.onLog("[installer] " + line);
-                }
+            // 安装器输出在 Windows 上是系统代码页（GBK），Linux 上是 UTF-8：
+            // 逐行自适应解码，避免日志乱码。
+            java.io.InputStream in = p.getInputStream();
+            final java.util.concurrent.atomic.AtomicBoolean aborted =
+                    new java.util.concurrent.atomic.AtomicBoolean(false);
+            try {
+                com.forgottenmelody.util.Text.pumpLines(in,
+                        new com.forgottenmelody.util.Text.LineSink() {
+                            @Override
+                            public void line(String text) {
+                                if (cancel != null && cancel.isCancelled()) {
+                                    aborted.set(true);
+                                    p.destroy();
+                                    return;
+                                }
+                                if (!text.trim().isEmpty()) {
+                                    l.onLog("[installer] " + text);
+                                }
+                            }
+                        });
+            } finally {
+                in.close();
+            }
+            if (aborted.get()) {
+                throw new IOException("已取消安装");
             }
         } finally {
-            r.close();
+            // 让进程退出后由 waitFor 收尾。
         }
         return p.waitFor();
     }

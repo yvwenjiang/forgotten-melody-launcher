@@ -395,24 +395,24 @@ public final class OptiFine {
         Thread reader = new Thread(new Runnable() {
             @Override
             public void run() {
-                BufferedReader r = null;
+                java.io.InputStream in = p.getInputStream();
                 try {
-                    r = new BufferedReader(new InputStreamReader(p.getInputStream(), StandardCharsets.UTF_8));
-                    String line;
-                    while ((line = r.readLine()) != null) {
-                        if (!line.trim().isEmpty()) {
-                            l.onLog("[optifine] " + line);
-                        }
-                    }
+                    com.forgottenmelody.util.Text.pumpLines(in,
+                            new com.forgottenmelody.util.Text.LineSink() {
+                                @Override
+                                public void line(String text) {
+                                    if (!text.trim().isEmpty()) {
+                                        l.onLog("[optifine] " + text);
+                                    }
+                                }
+                            });
                 } catch (IOException ignored) {
                     // 进程结束时流关闭是正常情况。
                 } finally {
-                    if (r != null) {
-                        try {
-                            r.close();
-                        } catch (IOException ignored) {
-                            // 忽略。
-                        }
+                    try {
+                        in.close();
+                    } catch (IOException ignored) {
+                        // 忽略。
                     }
                 }
             }

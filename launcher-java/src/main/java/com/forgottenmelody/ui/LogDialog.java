@@ -26,7 +26,7 @@ public final class LogDialog extends JDialog {
 
         final JTextArea area = new JTextArea(content == null ? "" : content);
         area.setEditable(false);
-        area.setFont(new Font("Monospaced", Font.PLAIN, 12));
+        area.setFont(Theme.mono(12f));
         area.setForeground(new java.awt.Color(0xD8, 0xD2, 0xC8));
         area.setBackground(new java.awt.Color(0x1F, 0x1C, 0x1A));
         area.setBorder(BorderFactory.createEmptyBorder(8, 10, 8, 10));

@@ -1149,26 +1149,40 @@ public final class MinecraftLauncher {
         final LaunchHandle handle = new LaunchHandle(p, sb.toString(), gameDirectory(cfg));
         l.onStatus("游戏已启动");
 
-        final BufferedReader br = new BufferedReader(
-                new InputStreamReader(p.getInputStream(), outputCharset()));
+        final InputStream gameOut = p.getInputStream();
         Thread reader = new Thread(new Runnable() {
             @Override
             public void run() {
+                // 逐行解码：UTF-8 与系统代码页（GBK）混用的机器上都不会乱码。
+                java.io.ByteArrayOutputStream line = new java.io.ByteArrayOutputStream();
                 try {
-                    String line;
-                    while ((line = br.readLine()) != null) {
-                        handle.append(line);
-                        l.onLog(line);
+                    int b;
+                    while ((b = gameOut.read()) >= 0) {
+                        if (b == '\n') {
+                            emit(line.toByteArray());
+                            line.reset();
+                        } else if (b != '\r') {
+                            line.write(b);
+                        }
+                    }
+                    if (line.size() > 0) {
+                        emit(line.toByteArray());
                     }
                 } catch (IOException e) {
                     handle.append("（游戏输出流已关闭）");
                 } finally {
                     try {
-                        br.close();
+                        gameOut.close();
                     } catch (IOException ignored) {
                         // 忽略。
                     }
                 }
+            }
+
+            private void emit(byte[] bytes) {
+                String text = com.forgottenmelody.util.Text.decodeLine(bytes, 0, bytes.length);
+                handle.append(text);
+                l.onLog(text);
             }
         }, "game-log-reader");
         reader.setDaemon(true);
@@ -1191,28 +1205,6 @@ public final class MinecraftLauncher {
         waiter.setDaemon(true);
         waiter.start();
         return handle;
-    }
-
-    /**
-     * 游戏输出编码：Windows 上 Minecraft 走系统代码页（中文系统为 GBK），
-     * 直接按 UTF-8 读会出现乱码，导致日志无法定位启动问题。
-     */
-    private static Charset outputCharset() {
-        if (!isWindows()) {
-            return StandardCharsets.UTF_8;
-        }
-        String name = System.getProperty("sun.stdout.encoding");
-        if (name == null || name.trim().isEmpty()) {
-            name = System.getProperty("native.encoding");
-        }
-        if (name == null || name.trim().isEmpty()) {
-            name = "GBK";
-        }
-        try {
-            return Charset.forName(name.trim());
-        } catch (Exception e) {
-            return Charset.defaultCharset();
-        }
     }
 
     /** 游戏进程句柄：保留最后若干行日志，可随时结束进程。 */

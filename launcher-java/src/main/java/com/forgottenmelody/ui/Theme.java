@@ -35,23 +35,67 @@ public final class Theme {
     public static final Color STATUS_BUSY = new Color(0xE3, 0xB3, 0x4C);
     public static final Color STATUS_ERROR = new Color(0xE0, 0x6C, 0x5F);
 
+    /**
+     * 字体候选：从各平台常见中文字体一路退到逻辑字体。
+     *
+     * <p>「个别机器乱码」很多是没有装默认中文字体（尤其是精简版 Windows、
+     * 只装 Noto 的 Linux 发行版），Swing 退回一个不含 CJK 字形的字体后就显示成方框。
+     * 这里逐个用 {@code canDisplay('忘')} 验证，并把结果缓存下来。
+     */
     private static final String[] FONT_FAMILIES = {
-            "Microsoft YaHei UI", "微软雅黑", "PingFang SC", "Noto Sans CJK SC",
-            "Source Han Sans SC", "WenQuanYi Micro Hei", "SansSerif"};
+            "Microsoft YaHei UI", "Microsoft YaHei", "微软雅黑", "SimHei", "SimSun",
+            "Microsoft JhengHei", "PingFang SC", "PingFang HK", "Hiragino Sans GB",
+            "Noto Sans CJK SC", "Noto Sans CJK TC", "Noto Sans SC",
+            "Source Han Sans SC", "Source Han Sans CN", "Source Han Sans",
+            "WenQuanYi Micro Hei", "WenQuanYi Zen Hei", "Droid Sans Fallback",
+            "AR PL UMing CN", "AR PL UKai CN", "SansSerif"};
+
+    private static final String[] MONO_FAMILIES = {
+            "Sarasa Mono SC", "Noto Sans Mono CJK SC", "Noto Sans Mono CJK",
+            "Microsoft YaHei Mono", "Consolas", "DejaVu Sans Mono", "Monospaced"};
+
+    private static volatile String baseFamily;
+    private static volatile String monoFamily;
 
     private Theme() {
     }
 
-    public static Font font(int style, float size) {
-        for (String family : FONT_FAMILIES) {
-            Font f = new Font(family, style, Math.round(size));
-            if (!"SansSerif".equals(f.getFamily()) || "SansSerif".equals(family)) {
-                if (f.canDisplay('忘')) {
-                    return f.deriveFont(style, size);
-                }
+    private static boolean canShowCjk(Font font) {
+        return font != null && font.canDisplay('忘') && font.canDisplay('试')
+                && font.canDisplay('（');
+    }
+
+    private static String resolveFamily(String[] families) {
+        for (String family : families) {
+            Font f = new Font(family, Font.PLAIN, 12);
+            if (canShowCjk(f)) {
+                return family;
             }
         }
-        return new Font("SansSerif", style, Math.round(size)).deriveFont(style, size);
+        // 全部候选都不含中文字形：用逻辑字体交给系统做 fallback，
+        // 并在控制台提示一次（不影响启动）。
+        System.err.println("警告：没有找到包含中文字形的字体，界面可能显示为方框。"
+                + "请安装 Noto Sans CJK / 微软雅黑 等中文字体。");
+        return Font.SANS_SERIF;
+    }
+
+    public static Font font(int style, float size) {
+        String family = baseFamily;
+        if (family == null) {
+            family = resolveFamily(FONT_FAMILIES);
+            baseFamily = family;
+        }
+        return new Font(family, style, Math.round(size)).deriveFont(style, size);
+    }
+
+    /** 等宽字体（日志窗口用）：优先带中文字形的等宽字体。 */
+    public static Font mono(float size) {
+        String family = monoFamily;
+        if (family == null) {
+            family = resolveFamily(MONO_FAMILIES);
+            monoFamily = family;
+        }
+        return new Font(family, Font.PLAIN, Math.round(size)).deriveFont(Font.PLAIN, size);
     }
 
     public static JLabel label(String text, float size, Color color) {

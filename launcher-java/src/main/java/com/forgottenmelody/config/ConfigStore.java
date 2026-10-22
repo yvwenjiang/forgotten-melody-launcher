@@ -42,12 +42,14 @@ public final class ConfigStore {
         if (!file.isFile()) {
             return;
         }
-        BufferedReader reader = null;
-        try {
-            reader = new BufferedReader(new InputStreamReader(new FileInputStream(file), StandardCharsets.UTF_8));
+        // 老版本/其他启动器写出的配置可能是 GBK，Text.read 会先试 UTF-8 再退回本地编码。
+        String text = com.forgottenmelody.util.Text.readOrNull(file);
+        if (text == null) {
+            return;
+        }
+        {
             String section = "";
-            String line;
-            while ((line = reader.readLine()) != null) {
+            for (String line : text.split("\r?\n")) {
                 String trimmed = line.trim();
                 if (trimmed.isEmpty() || trimmed.startsWith(";") || trimmed.startsWith("#")) {
                     continue;
@@ -64,16 +66,6 @@ public final class ConfigStore {
                     String key = trimmed.substring(0, eq).trim();
                     String value = trimmed.substring(eq + 1).trim();
                     sections.get(section).put(key, value);
-                }
-            }
-        } catch (IOException ignored) {
-            // 配置损坏时回退默认值。
-        } finally {
-            if (reader != null) {
-                try {
-                    reader.close();
-                } catch (IOException ignored) {
-                    // 忽略关闭异常。
                 }
             }
         }

@@ -2,6 +2,7 @@ package com.forgottenmelody.ui;
 
 import com.forgottenmelody.config.ConfigStore;
 import com.forgottenmelody.download.HttpUtil;
+import com.forgottenmelody.mc.BulkDownload;
 import com.forgottenmelody.mc.CurseForge;
 import com.forgottenmelody.mc.DownloadSources;
 import com.forgottenmelody.mc.Modpack;
@@ -322,7 +323,7 @@ public final class ModsDialog extends JDialog {
         p.add(top, BorderLayout.NORTH);
 
         Skin.styleList(resultList);
-        resultList.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
+        resultList.setSelectionMode(ListSelectionModel.MULTIPLE_INTERVAL_SELECTION);
         resultList.setCellRenderer(new ProjectRenderer());
         JScrollPane scroll = new JScrollPane(resultList);
         scroll.setBorder(BorderFactory.createLineBorder(Skin.LINE));
@@ -699,18 +700,19 @@ public final class ModsDialog extends JDialog {
     }
 
     private void installSelected() {
-        final Modrinth.Project project = resultList.getSelectedValue();
-        if (project == null || busy) {
+        final List<Modrinth.Project> selected = resultList.getSelectedValuesList();
+        if (selected.isEmpty() || busy) {
             return;
         }
-        final boolean cf = "curseforge".equals(project.source);
+        final boolean cf = "curseforge".equals(selected.get(0).source);
         final boolean filter = filterToggle.isSelected();
-        final String loader = filter ? Mods.loaderOf(gameDir, versionId) : Mods.loaderOf(gameDir, versionId);
-        final String mc = filter ? Mods.mcVersionOf(gameDir, versionId) : Mods.mcVersionOf(gameDir, versionId);
+        final String loader = Mods.loaderOf(gameDir, versionId);
+        final String mc = Mods.mcVersionOf(gameDir, versionId);
         final File dir = modsDir();
         final Modrinth.Version chosen = (Modrinth.Version) versionCombo.getSelectedItem();
         final boolean deps = withDeps.isSelected();
-        setBusy(true, "正在准备 " + project.title + " …");
+        final int threads = Math.max(2, Math.min(8, config.getSegmentCount()));
+        setBusy(true, "正在准备 " + selected.size() + " 个模组…");
         speed.reset();
         new Thread(new Runnable() {
             @Override
@@ -725,31 +727,53 @@ public final class ModsDialog extends JDialog {
                     List<File> files;
                     if (cf) {
                         String key = requireCurseForgeKey();
-                        Modrinth.Version target = chosen;
-                        if (target == null) {
-                            List<Modrinth.Version> versions = CurseForge.files(key, project.cfId,
-                                    loader, mc);
-                            target = Modrinth.newest(versions);
+                        List<Modrinth.Version> targets = new ArrayList<Modrinth.Version>();
+                        for (Modrinth.Project project : selected) {
+                            Modrinth.Version target = selected.size() == 1 ? chosen : null;
+                            if (target == null) {
+                                List<Modrinth.Version> versions = CurseForge.files(key,
+                                        project.cfId, loader, mc);
+                                target = Modrinth.newest(versions);
+                            }
+                            if (target != null) {
+                                targets.add(target);
+                            }
                         }
-                        if (target == null) {
-                            throw new Exception("该模组没有适配当前版本的文件");
+                        if (targets.isEmpty()) {
+                            throw new Exception("选中的模组没有适配当前版本的文件");
                         }
-                        files = installCurseForge(key, target, dir, deps, pc);
+                        // CurseForge 需要先解析出下载地址，再统一并发下载。
+                        List<BulkDownload.Item> items = new ArrayList<BulkDownload.Item>();
+                        java.util.Set<Long> visited = new java.util.HashSet<Long>();
+                        for (Modrinth.Version target : targets) {
+                            collectCurseForgeItems(key, target, dir, deps, visited, items);
+                        }
+                        status("正在并行下载 " + items.size() + " 个文件…");
+                        BulkDownload.fetch(items, threads, pc, NEVER);
+                        files = new ArrayList<File>();
+                        for (BulkDownload.Item item : items) {
+                            files.add(item.dest);
+                        }
                     } else {
-                        Modrinth.Version target = chosen;
-                        if (target == null) {
-                            List<Modrinth.Version> versions = Modrinth.versions(project.slug,
-                                    loader, mc);
-                            target = Modrinth.newest(versions);
+                        List<Modrinth.Version> targets = new ArrayList<Modrinth.Version>();
+                        for (Modrinth.Project project : selected) {
+                            Modrinth.Version target = selected.size() == 1 ? chosen : null;
+                            if (target == null) {
+                                target = Modrinth.newest(Modrinth.versions(project.slug, loader, mc));
+                            }
+                            if (target != null) {
+                                targets.add(target);
+                            }
                         }
-                        if (target == null) {
-                            throw new Exception("该模组没有适配 " + (mc == null ? "当前版本" : mc) + " 的文件");
+                        if (targets.isEmpty()) {
+                            throw new Exception("选中的模组没有适配 " + (mc == null ? "当前版本" : mc) + " 的文件");
                         }
-                        final Modrinth.Version version = target;
-                        status("正在下载 " + version.fileName + " …");
+                        status("正在并行下载 " + targets.size() + " 个文件…");
+                        files = Modrinth.installAll(targets, dir, threads, pc, NEVER);
                         if (deps) {
-                            files = Modrinth.installWithDependencies(version, dir, loader, mc,
-                                    new Modrinth.Listener() {
+                            status("正在补齐依赖…");
+                            Modrinth.Completion completion = Modrinth.completeDependencies(dir,
+                                    loader, mc, new Modrinth.Listener() {
                                         @Override
                                         public void onLog(String line) {
                                             appendPack(line);
@@ -760,9 +784,7 @@ public final class ModsDialog extends JDialog {
                                             status(s);
                                         }
                                     }, pc, NEVER);
-                        } else {
-                            files = new ArrayList<File>();
-                            files.add(Modrinth.install(version, dir, null, pc, NEVER));
+                            files.addAll(completion.installed);
                         }
                     }
                     changed = true;
@@ -800,8 +822,62 @@ public final class ModsDialog extends JDialog {
             throws Exception {
         List<File> out = new ArrayList<File>();
         java.util.Set<Long> visited = new java.util.HashSet<Long>();
-        installCurseForgeRecursive(key, target, dir, withDeps, pc, out, visited);
+        installCurseForgeInto(key, target, dir, withDeps, pc, out, visited);
         return out;
+    }
+
+    /** 递归收集 CurseForge 待下载文件（含 required 依赖），供并发下载使用。 */
+    private void collectCurseForgeItems(String key, Modrinth.Version target, File dir,
+                                        boolean withDeps, java.util.Set<Long> visited,
+                                        List<BulkDownload.Item> items) throws Exception {
+        if (target == null || !visited.add(target.cfFileId) || items.size() >= 20) {
+            return;
+        }
+        String url = CurseForge.downloadUrl(key, target.cfModId, target.cfFileId);
+        if (url == null || url.isEmpty()) {
+            appendPack("跳过（作者关闭了第三方下载）：" + target.fileName);
+            return;
+        }
+        File dest = new File(dir, Modrinth.sanitize(target.fileName == null
+                ? target.cfFileId + ".jar" : target.fileName));
+        BulkDownload.Item item = new BulkDownload.Item(url, dest, target.size, null);
+        item.checkJar = true;
+        item.label = target.fileName;
+        items.add(item);
+        appendPack("已加入下载队列：" + item.label);
+        if (!withDeps) {
+            return;
+        }
+        for (String[] dep : target.dependencies) {
+            if (!"required".equals(dep[1])) {
+                continue;
+            }
+            long depMod;
+            try {
+                depMod = Long.parseLong(dep[0]);
+            } catch (NumberFormatException e) {
+                continue;
+            }
+            if (visited.contains(depMod)) {
+                continue;
+            }
+            List<Modrinth.Version> depFiles = CurseForge.files(key, depMod,
+                    Mods.loaderOf(gameDir, versionId), Mods.mcVersionOf(gameDir, versionId));
+            Modrinth.Version depVersion = Modrinth.newest(depFiles);
+            if (depVersion == null) {
+                appendPack("依赖没有匹配文件，已跳过：" + dep[0]);
+                continue;
+            }
+            collectCurseForgeItems(key, depVersion, dir, true, visited, items);
+        }
+    }
+
+    /** 同 {@link #installCurseForge}，但复用外部的文件列表与已访问集合（批量安装用）。 */
+    private void installCurseForgeInto(String key, Modrinth.Version target, File dir,
+                                       boolean withDeps, HttpUtil.ProgressCallback pc,
+                                       List<File> out, java.util.Set<Long> visited)
+            throws Exception {
+        installCurseForgeRecursive(key, target, dir, withDeps, pc, out, visited);
     }
 
     private void installCurseForgeRecursive(String key, Modrinth.Version target, File dir,

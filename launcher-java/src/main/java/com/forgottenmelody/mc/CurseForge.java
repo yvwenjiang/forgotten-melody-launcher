@@ -258,7 +258,7 @@ public final class CurseForge {
         if (url == null || url.isEmpty()) {
             throw new IOException("CurseForge 没有返回下载地址（作者可能关闭了第三方下载）");
         }
-        if (!destDir.isDirectory() && !destDir.mkdirs()) {
+        if (!destDir.isDirectory() && !destDir.mkdirs() && !destDir.isDirectory()) {
             throw new IOException("无法创建目录：" + destDir);
         }
         File dest = new File(destDir, Modrinth.sanitize(fileName == null ? fileId + ".jar" : fileName));
