@@ -895,8 +895,94 @@ public final class MainFrame extends JFrame {
         }
     }
 
+    // ---------------------------------------------------------------- 供 2014 界面调用
+
+    /** 已安装版本列表（主界面下拉框的当前内容）。 */
+    java.util.List<String> localVersions() {
+        java.util.List<String> list = new java.util.ArrayList<String>();
+        for (int i = 0; i < versionCombo.getItemCount(); i++) {
+            String id = normalizeVersion(versionCombo.getItemAt(i));
+            if (id != null) {
+                list.add(id);
+            }
+        }
+        return list;
+    }
+
+    /** 2014 界面里选择版本：同步到主界面下拉框与配置。 */
+    void selectVersion(String id) {
+        if (id == null) {
+            return;
+        }
+        for (int i = 0; i < versionCombo.getItemCount(); i++) {
+            if (id.equals(normalizeVersion(versionCombo.getItemAt(i)))) {
+                versionCombo.setSelectedIndex(i);
+                return;
+            }
+        }
+    }
+
+    String currentVersion() {
+        return selectedVersion();
+    }
+
+    boolean isGameRunning() {
+        MinecraftLauncher.LaunchHandle handle = activeGame;
+        return handle != null && handle.isRunning();
+    }
+
+    /** 2014 界面点「启动游戏」：复用主界面的启动流程（含兼容性检查/结束进程）。 */
+    void launchFromRetro() {
+        doLaunch();
+    }
+
+    void openVersionsFromRetro() {
+        openVersions();
+    }
+
+    void openModsFromRetro() {
+        openMods();
+    }
+
+    void openAccountsFromRetro() {
+        openAccounts();
+    }
+
+    void openGameDirFromRetro() {
+        openGameDir();
+    }
+
+    void openDownloadToolsFromRetro() {
+        new DownloadDialog(this, config).setVisible(true);
+    }
+
+    /** 2014 界面的设置面板保存后：重新读取目录/账号/版本。 */
+    void reloadFromConfig() {
+        loadConfig();
+        refreshAccounts();
+        refreshInstalledVersions();
+        updateLaunchHint();
+    }
+
+    ConfigStore configStore() {
+        return config;
+    }
+
+    AccountStore accountStore() {
+        return accounts;
+    }
+
+    File gameDirectory() {
+        return gameDir;
+    }
+
+    Account currentAccount() {
+        return current;
+    }
+
     private void openSettings() {
         SettingsDialog dialog = new SettingsDialog(this, config, gameDir);
+        dialog.setRetroAction(() -> RetroTransition.switchToRetro(this));
         dialog.setVisible(true);
         if (dialog.isSaved()) {
             gameDir = dialog.getGameDir();
@@ -990,7 +1076,7 @@ public final class MainFrame extends JFrame {
         }
     }
 
-    private void shutdown() {
+    void shutdown() {
         workers.shutdownNow();
     }
 

@@ -36,9 +36,11 @@ javac --release 8 -cp "$CLASSES" -d "$STAGE" "$ROOT/tools/PackedCheck.java"
 (cd "$STAGE" && java --enable-native-access=ALL-UNNAMED -cp selftest.jar:. PackedCheck)
 
 echo "== [6/6] 离屏渲染（主界面 + 对话框） =="
-javac --release 8 -cp "$CLASSES:$STAGE" -d "$STAGE" "$ROOT/tools/UiShot3.java" "$ROOT/tools/DialogShot.java"
+javac --release 8 -cp "$CLASSES:$STAGE" -d "$STAGE" "$ROOT/tools/UiShot3.java" \
+    "$ROOT/tools/DialogShot.java" "$ROOT/tools/RetroShot.java"
 java -cp "$CLASSES:$STAGE" UiShot3
 java --enable-native-access=ALL-UNNAMED -cp "$CLASSES:$STAGE" DialogShot
+java -cp "$CLASSES:$STAGE" RetroShot "$ROOT/build/selftest-home"
 
 echo
 echo "全部自测通过 ✓"

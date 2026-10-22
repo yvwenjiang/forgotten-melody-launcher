@@ -144,7 +144,8 @@ public final class AccountStore {
         return (a.type == Account.Type.MICROSOFT ? "microsoft" : "offline") + "/" + a.name;
     }
 
-    private synchronized void save() {
+    /** 立即写盘（切换当前账号等操作后调用）。 */
+    public synchronized void save() {
         File dir = file.getParentFile();
         if (dir != null && !dir.isDirectory() && !dir.mkdirs()) {
             return;

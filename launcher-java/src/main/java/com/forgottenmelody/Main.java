@@ -2,6 +2,7 @@ package com.forgottenmelody;
 
 import com.forgottenmelody.config.ConfigStore;
 import com.forgottenmelody.ui.MainFrame;
+import com.forgottenmelody.ui.RetroFrame;
 import com.forgottenmelody.ui.Skin;
 import com.forgottenmelody.ui.UiScale;
 
@@ -18,14 +19,22 @@ public final class Main {
 
     public static void main(String[] args) {
         // 必须最先执行：Linux 上 Swing 不会自动跟随桌面缩放（HiDPI 屏幕下界面会只有一半大）。
-        UiScale.apply(new ConfigStore());
+        final ConfigStore config = new ConfigStore();
+        UiScale.apply(config);
         installLookAndFeel();
         Skin.installDefaults();
         SwingUtilities.invokeLater(new Runnable() {
             @Override
             public void run() {
-                MainFrame frame = new MainFrame();
-                frame.setVisible(true);
+                if ("retro".equals(config.getUiMode())) {
+                    // 上次选择了「留在 2014」：直接打开经典界面，现代主界面只作为控制器。
+                    MainFrame modern = new MainFrame();
+                    RetroFrame retro = new RetroFrame(modern);
+                    retro.setVisible(true);
+                } else {
+                    MainFrame frame = new MainFrame();
+                    frame.setVisible(true);
+                }
             }
         });
     }

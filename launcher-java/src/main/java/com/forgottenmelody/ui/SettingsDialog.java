@@ -32,6 +32,9 @@ import java.io.File;
 /** 启动设置：游戏目录、Java、内存、下载源与分段并发。 */
 public final class SettingsDialog extends JDialog {
 
+    /** 点「回到 2014」时的回调（由主界面注入，切换界面用）。 */
+    private Runnable retroAction;
+
     private final ConfigStore config;
     private final javax.swing.JTextField dirField;
     private final JComboBox<JavaRuntime> javaCombo = new JComboBox<JavaRuntime>();
@@ -314,6 +317,15 @@ public final class SettingsDialog extends JDialog {
         cancel.addActionListener(e -> dispose());
         JButton save = Skin.button("保存", true);
         save.addActionListener(e -> save());
+        javax.swing.JButton retro = Skin.button("回到 2014", false);
+        retro.setToolTipText("切换到 2014 年风格的经典界面");
+        retro.addActionListener(e -> {
+            dispose();
+            if (retroAction != null) {
+                retroAction.run();
+            }
+        });
+        buttons.add(retro);
         buttons.add(cancel);
         buttons.add(save);
         root.add(buttons, BorderLayout.SOUTH);
@@ -346,6 +358,11 @@ public final class SettingsDialog extends JDialog {
         gameDir = dir;
         saved = true;
         dispose();
+    }
+
+    /** 由主界面注入「回到 2014」的动作。 */
+    public void setRetroAction(Runnable action) {
+        this.retroAction = action;
     }
 
     public boolean isSaved() {

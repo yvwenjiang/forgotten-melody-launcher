@@ -199,6 +199,16 @@ public final class ConfigStore {
         put(SEC_LAUNCHER, "download_source", id == null ? "official" : id);
     }
 
+    /** 界面模式：modern（默认）/ retro（2014 复刻界面）。 */
+    public String getUiMode() {
+        String value = get(SEC_LAUNCHER, "ui_mode", "modern");
+        return "retro".equalsIgnoreCase(value == null ? "" : value.trim()) ? "retro" : "modern";
+    }
+
+    public void setUiMode(String mode) {
+        put(SEC_LAUNCHER, "ui_mode", mode == null || mode.trim().isEmpty() ? "modern" : mode.trim());
+    }
+
     /** 版本隔离模式：full（默认）/ version / off。 */
     public String getIsolation() {
         String value = get(SEC_LAUNCHER, "isolation", "full");
