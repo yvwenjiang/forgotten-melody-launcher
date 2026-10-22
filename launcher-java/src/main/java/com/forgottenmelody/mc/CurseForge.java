@@ -3,8 +3,11 @@ package com.forgottenmelody.mc;
 import com.forgottenmelody.download.HttpUtil;
 import com.forgottenmelody.util.Json;
 
+import java.io.File;
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -35,8 +38,182 @@ public final class CurseForge {
         }
     }
 
+    /** 加载器对应的 CurseForge modLoaderType。 */
+    public static int loaderType(String loader) {
+        if (loader == null) {
+            return 0;
+        }
+        if ("forge".equalsIgnoreCase(loader)) {
+            return 1;
+        }
+        if ("fabric".equalsIgnoreCase(loader)) {
+            return 4;
+        }
+        if ("quilt".equalsIgnoreCase(loader)) {
+            return 5;
+        }
+        if ("neoforge".equalsIgnoreCase(loader)) {
+            return 6;
+        }
+        return 0;
+    }
+
+    /** classId：6 = 模组。 */
+    public static final int CLASS_MODS = 6;
+
     private CurseForge() {
     }
+
+    /** 搜索模组，结果转成统一的 {@link Modrinth.Project} 结构（source=curseforge）。 */
+    public static List<Modrinth.Project> search(String apiKey, String query, String loader,
+                                                String mcVersion, String sort, int offset,
+                                                int limit) throws IOException {
+        StringBuilder url = new StringBuilder(API).append("/mods/search?gameId=")
+                .append(MINECRAFT_GAME_ID).append("&classId=").append(CLASS_MODS)
+                .append("&pageSize=").append(Math.max(1, Math.min(50, limit)))
+                .append("&index=").append(Math.max(0, offset))
+                .append("&sortField=").append(sortField(sort))
+                .append("&sortOrder=desc");
+        if (query != null && !query.trim().isEmpty()) {
+            url.append("&searchFilter=").append(Modrinth.encode(query.trim()));
+        }
+        if (mcVersion != null && !mcVersion.isEmpty()) {
+            url.append("&gameVersion=").append(Modrinth.encode(mcVersion));
+        }
+        int loaderType = loaderType(loader);
+        if (loaderType > 0) {
+            url.append("&modLoaderType=").append(loaderType);
+        }
+        String body = HttpUtil.getString(url.toString(), headers(apiKey));
+        Map<String, Object> root = Json.obj(Json.parse(body));
+        List<Object> data = root == null ? null : Json.list(root.get("data"));
+        List<Modrinth.Project> out = new ArrayList<Modrinth.Project>();
+        if (data == null) {
+            return out;
+        }
+        for (Object o : data) {
+            Map<String, Object> m = Json.obj(o);
+            if (m == null) {
+                continue;
+            }
+            Modrinth.Project p = new Modrinth.Project();
+            p.source = "curseforge";
+            p.cfId = Json.lng(m.get("id"), 0);
+            p.id = String.valueOf(p.cfId);
+            p.slug = p.id;
+            p.title = Json.str(m.get("name"), p.id);
+            p.description = Json.str(m.get("summary"), "");
+            p.downloads = Json.lng(m.get("downloadCount"), 0);
+            p.projectType = "mod";
+            Map<String, Object> logo = Json.obj(m.get("logo"));
+            p.iconUrl = logo == null ? null : Json.str(logo.get("thumbnailUrl"));
+            out.add(p);
+        }
+        return out;
+    }
+
+    /** 某个项目适配当前环境的文件（新→旧），转成统一的 Version 结构。 */
+    public static List<Modrinth.Version> files(String apiKey, long modId, String loader,
+                                               String mcVersion) throws IOException {
+        StringBuilder url = new StringBuilder(API).append("/mods/").append(modId).append("/files?")
+                .append("pageSize=50");
+        if (mcVersion != null && !mcVersion.isEmpty()) {
+            url.append("&gameVersion=").append(Modrinth.encode(mcVersion));
+        }
+        int loaderType = loaderType(loader);
+        if (loaderType > 0) {
+            url.append("&modLoaderType=").append(loaderType);
+        }
+        String body = HttpUtil.getString(url.toString(), headers(apiKey));
+        Map<String, Object> root = Json.obj(Json.parse(body));
+        List<Object> data = root == null ? null : Json.list(root.get("data"));
+        List<Modrinth.Version> out = new ArrayList<Modrinth.Version>();
+        if (data == null) {
+            return out;
+        }
+        for (Object o : data) {
+            Map<String, Object> m = Json.obj(o);
+            if (m == null) {
+                continue;
+            }
+            Modrinth.Version v = new Modrinth.Version();
+            v.cfModId = modId;
+            v.cfFileId = Json.lng(m.get("id"), 0);
+            v.id = String.valueOf(v.cfFileId);
+            v.name = Json.str(m.get("displayName"), "");
+            v.versionNumber = v.name;
+            v.fileName = Json.str(m.get("fileName"), v.id + ".jar");
+            v.size = Json.lng(m.get("fileLength"), 0);
+            v.fileUrl = Json.str(m.get("downloadUrl"), "");
+            List<Object> deps = Json.list(m.get("dependencies"));
+            if (deps != null) {
+                for (Object d : deps) {
+                    Map<String, Object> dm = Json.obj(d);
+                    if (dm == null) {
+                        continue;
+                    }
+                    long depMod = Json.lng(dm.get("modId"), 0);
+                    long relation = Json.lng(dm.get("relationType"), 0);
+                    if (depMod > 0 && relation == 3) {
+                        v.dependencies.add(new String[]{String.valueOf(depMod), "required", ""});
+                    }
+                }
+            }
+            out.add(v);
+        }
+        return out;
+    }
+
+    /** 项目简介（HTML 粗清洗成纯文本）。 */
+    public static String description(String apiKey, long modId) throws IOException {
+        String body = HttpUtil.getString(API + "/mods/" + modId + "/description", headers(apiKey));
+        Map<String, Object> root = Json.obj(Json.parse(body));
+        String html = root == null ? "" : Json.str(root.get("data"), "");
+        return stripHtml(html);
+    }
+
+    /** 解析下载地址（downloadUrl 为空时走 /download-url 端点）。 */
+    public static String downloadUrl(String apiKey, long modId, long fileId) throws IOException {
+        FileRef ref = resolve(apiKey, modId, fileId);
+        if (ref != null && ref.url != null && !ref.url.isEmpty()) {
+            return ref.url;
+        }
+        String body = HttpUtil.getString(API + "/mods/" + modId + "/files/" + fileId
+                + "/download-url", headers(apiKey));
+        Map<String, Object> root = Json.obj(Json.parse(body));
+        return root == null ? null : Json.str(root.get("data"));
+    }
+
+    private static int sortField(String sort) {
+        if (sort == null) {
+            return 2;
+        }
+        if ("downloads".equalsIgnoreCase(sort)) {
+            return 6;
+        }
+        if ("updated".equalsIgnoreCase(sort)) {
+            return 3;
+        }
+        if ("newest".equalsIgnoreCase(sort)) {
+            return 11;
+        }
+        return 2;
+    }
+
+    /** 去标签的极简 HTML 转文本。 */
+    public static String stripHtml(String html) {
+        if (html == null) {
+            return "";
+        }
+        String text = html.replaceAll("(?i)<br\\s*/?>", "\n")
+                .replaceAll("(?i)</p>", "\n")
+                .replaceAll("(?i)<li>", "· ")
+                .replaceAll("<[^>]+>", "")
+                .replace("&nbsp;", " ").replace("&amp;", "&").replace("&lt;", "<")
+                .replace("&gt;", ">").replace("&quot;", "\"").replace("&#39;", "'");
+        return text.replaceAll("\\n{3,}", "\n\n").trim();
+    }
+
 
     /** 校验 Key 是否可用（失败抛异常，消息可直接展示）。 */
     public static void verifyKey(String apiKey) throws IOException {
@@ -71,6 +248,30 @@ public final class CurseForge {
         ref.fileName = Json.str(data.get("fileName"), String.valueOf(fileId));
         ref.size = Json.lng(data.get("fileLength"), 0);
         return ref.usable() ? ref : null;
+    }
+
+    /** 下载一个文件（依赖由调用方处理）。 */
+    public static File download(String apiKey, long modId, long fileId, String fileName, long size,
+                                File destDir, HttpUtil.ProgressCallback progress,
+                                HttpUtil.CancelCheck cancel) throws IOException {
+        String url = downloadUrl(apiKey, modId, fileId);
+        if (url == null || url.isEmpty()) {
+            throw new IOException("CurseForge 没有返回下载地址（作者可能关闭了第三方下载）");
+        }
+        if (!destDir.isDirectory() && !destDir.mkdirs()) {
+            throw new IOException("无法创建目录：" + destDir);
+        }
+        File dest = new File(destDir, Modrinth.sanitize(fileName == null ? fileId + ".jar" : fileName));
+        HttpUtil.downloadToFile(url, dest, progress, cancel);
+        if (size > 0 && dest.length() != size) {
+            dest.delete();
+            throw new IOException("文件大小不符：" + dest.getName());
+        }
+        if (!Mods.looksLikeJar(dest)) {
+            dest.delete();
+            throw new IOException("下载的文件不是有效的 jar");
+        }
+        return dest;
     }
 
     private static Map<String, String> headers(String apiKey) {

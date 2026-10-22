@@ -267,6 +267,158 @@ public final class JavaRuntime {
         return all;
     }
 
+    /** 深度搜索进度回调。 */
+    public interface SearchListener {
+        void onProgress(int scanned, String current);
+    }
+
+    /**
+     * 深度搜索本机 Java：递归扫描常见安装根目录、用户目录与（Windows）各盘符。
+     *
+     * <p>「自动检测」只覆盖标准位置；某些启动器/IDE 会把 JDK 解压到
+     * {@code ~/.gradle/jdks}、{@code ~/AppData/Roaming/PrismLauncher/java}、
+     * {@code /opt/xxx/jdk} 之类的地方，普通检测找不到。这里按目录树扫描
+     * {@code bin/java} 与 JDK 的 {@code release} 文件，命中后用 {@link #probe} 验证。
+     *
+     * @return 本次新发现的 Java（已并入缓存）
+     */
+    public static List<JavaRuntime> deepSearch(SearchListener listener) {
+        List<String> roots = new ArrayList<String>();
+        String home = System.getProperty("user.home", "");
+        if (MinecraftLauncher.isWindows()) {
+            for (String env : new String[]{"ProgramFiles", "ProgramFiles(x86)", "ProgramData",
+                    "LOCALAPPDATA", "APPDATA"}) {
+                String base = System.getenv(env);
+                if (base != null && !base.isEmpty()) {
+                    roots.add(base);
+                }
+            }
+            roots.add(new File(home, "scoop/apps").getAbsolutePath());
+            roots.add(new File(home, ".jdks").getAbsolutePath());
+            roots.add(new File(home, "AppData/Roaming").getAbsolutePath());
+            for (char c = 'C'; c <= 'Z'; c++) {
+                File drive = new File(c + ":\\");
+                if (drive.isDirectory()) {
+                    roots.add(drive.getAbsolutePath());
+                }
+            }
+        } else if (System.getProperty("os.name", "").toLowerCase().contains("mac")) {
+            roots.add("/Library/Java/JavaVirtualMachines");
+            roots.add(new File(home, "Library/Java/JavaVirtualMachines").getAbsolutePath());
+            roots.add("/Applications");
+            roots.add("/opt");
+        } else {
+            roots.add("/usr/lib/jvm");
+            roots.add("/usr/lib64/jvm");
+            roots.add("/usr/java");
+            roots.add("/opt");
+            roots.add("/usr/local");
+            roots.add("/snap");
+            roots.add(new File(home, ".sdkman/candidates/java").getAbsolutePath());
+            roots.add(new File(home, ".gradle/jdks").getAbsolutePath());
+            roots.add(new File(home, ".jdks").getAbsolutePath());
+            roots.add(new File(home, ".local/share/JetBrains/Toolbox/apps").getAbsolutePath());
+            roots.add(new File(home, ".var/app").getAbsolutePath());
+        }
+        roots.add(home);
+
+        List<JavaRuntime> found = new ArrayList<JavaRuntime>();
+        java.util.Set<String> visitedDirs = new java.util.HashSet<String>();
+        int[] scanned = {0};
+        for (String root : roots) {
+            scan(new File(root), 0, 6, visitedDirs, scanned, found, listener);
+        }
+        // 排序：新版本在前，便于下拉框阅读
+        Collections.sort(found, new Comparator<JavaRuntime>() {
+            @Override
+            public int compare(JavaRuntime a, JavaRuntime b) {
+                if (a.major != b.major) {
+                    return Integer.compare(b.major, a.major);
+                }
+                return a.path.compareToIgnoreCase(b.path);
+            }
+        });
+        return found;
+    }
+
+    private static void scan(File dir, int depth, int maxDepth, java.util.Set<String> visited,
+                            int[] scanned, List<JavaRuntime> found, SearchListener listener) {
+        if (dir == null || depth > maxDepth) {
+            return;
+        }
+        String path;
+        try {
+            path = dir.getCanonicalPath();
+        } catch (Exception e) {
+            return;
+        }
+        if (!visited.add(path)) {
+            return;
+        }
+        String name = dir.getName().toLowerCase();
+        String plain = name.startsWith(".") ? name.substring(1) : name;
+        // 跳过明显无关或巨大的目录，避免扫描整块盘（缓存/包管理器目录尤其费时）
+        if (depth > 0 && (name.equals(".git") || name.equals(".cache") || name.equals(".npm")
+                || name.equals(".cargo") || name.equals(".rustup") || name.equals(".m2")
+                || name.equals(".nuget") || name.equals(".gradle/caches")
+                || plain.equals("node_modules") || plain.equals("proc") || plain.equals("sys")
+                || plain.equals("dev") || plain.equals("$recycle.bin") || plain.equals("system32")
+                || plain.equals("winsxs") || plain.equals("windows") || plain.equals("steamapps")
+                || plain.equals("cache") || plain.equals("temp") || plain.equals("tmp")
+                || plain.equals("__pycache__") || plain.equals("site-packages")
+                || plain.equals("venv") || plain.equals("target") || plain.equals("obj"))) {
+            return;
+        }
+        if (!dir.isDirectory()) {
+            return;
+        }
+        scanned[0]++;
+        if (listener != null && scanned[0] % 40 == 0) {
+            listener.onProgress(scanned[0], dir.getAbsolutePath());
+        }
+        File java = new File(new File(dir, "bin"), javaName());
+        if (java.isFile()) {
+            JavaRuntime rt = probe(java.getAbsolutePath());
+            if (rt != null && rt.major > 0 && !containsPath(found, rt.path)) {
+                synchronized (CACHE) {
+                    CACHE.put(rt.path, rt);
+                }
+                found.add(rt);
+            }
+        }
+        File release = new File(dir, "release");
+        if (release.isFile()) {
+            File bin = new File(new File(dir, "bin"), javaName());
+            if (bin.isFile()) {
+                JavaRuntime rt = probe(bin.getAbsolutePath());
+                if (rt != null && rt.major > 0 && !containsPath(found, rt.path)) {
+                    synchronized (CACHE) {
+                        CACHE.put(rt.path, rt);
+                    }
+                    found.add(rt);
+                }
+            }
+        }
+        File[] children = dir.listFiles();
+        if (children == null) {
+            return;
+        }
+        for (File child : children) {
+            if (child.isDirectory()) {
+                scan(child, depth + 1, maxDepth, visited, scanned, found, listener);
+            }
+        }
+    }
+
+    private static boolean containsPath(List<JavaRuntime> list, String path) {
+        for (JavaRuntime rt : list) {
+            if (rt.path.equalsIgnoreCase(path)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /** 清空缓存（设置页“重新检测”）。 */
     public static synchronized void clearCache() {
         CACHE.clear();

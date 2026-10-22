@@ -48,6 +48,7 @@ public final class Modrinth {
 
     /** 搜索结果中的项目。 */
     public static final class Project {
+        public String id;
         public String slug;
         public String title;
         public String description;
@@ -55,6 +56,11 @@ public final class Modrinth {
         public long downloads;
         public String iconUrl;
         public String projectType;
+        public String body;
+        /** 结果来源：{@code modrinth} 或 {@code curseforge}。 */
+        public String source = "modrinth";
+        /** CurseForge 的数字 mod ID（Modrinth 结果为 0）。 */
+        public long cfId;
 
         @Override
         public String toString() {
@@ -77,6 +83,9 @@ public final class Modrinth {
         /** 依赖项：{project_id, dependency_type}。 */
         public final List<String[]> dependencies = new ArrayList<String[]>();
         public String versionType = "release";
+        /** CurseForge 文件信息（仅 source=curseforge 时使用）。 */
+        public long cfModId;
+        public long cfFileId;
 
         @Override
         public String toString() {
@@ -123,6 +132,84 @@ public final class Modrinth {
         return list.isEmpty() ? null : list.get(0);
     }
 
+    /** 按版本 ID 取单个版本（依赖里可能指定确切版本）。 */
+    public static Version version(String versionId) throws IOException {
+        if (versionId == null || versionId.isEmpty()) {
+            return null;
+        }
+        String body = get(API + "/version/" + encode(versionId));
+        List<Version> list = parseVersions("[" + body + "]");
+        return list.isEmpty() ? null : list.get(0);
+    }
+
+    /** 由「模组 ID / slug / 项目 ID」定位项目；找不到返回 null。 */
+    public static Project findProject(String idOrSlug) {
+        if (idOrSlug == null || idOrSlug.isEmpty()) {
+            return null;
+        }
+        // 模组 ID 与 Modrinth slug 的写法并不统一（mezz_config ↔ mezzconfig），
+        // 因此先按原样查 ID/slug，再用几种常见变体试探。
+        String[] variants = {
+                idOrSlug,
+                idOrSlug.replace('_', '-'),
+                idOrSlug.replace("-", ""),
+                idOrSlug.replace("_", ""),
+        };
+        for (String variant : variants) {
+            try {
+                Project direct = project(variant);
+                if (direct != null) {
+                    return direct;
+                }
+            } catch (IOException ignored) {
+                // 继续尝试下一个变体。
+            }
+        }
+        String normalized = normalize(idOrSlug);
+        for (String variant : variants) {
+            try {
+                for (Project p : search(variant, null, null, Sort.RELEVANCE, 8, 0)) {
+                    if (normalize(p.slug).equals(normalized)
+                            || normalize(p.title).equals(normalized)) {
+                        return p;
+                    }
+                }
+            } catch (IOException ignored) {
+                // 网络问题：视为未找到。
+            }
+        }
+        return null;
+    }
+
+    private static String normalize(String text) {
+        return text == null ? "" : text.toLowerCase().replace("-", "").replace("_", "")
+                .replace(" ", "");
+    }
+
+    /**
+     * 取某个项目对当前环境可用的最新文件；依次放宽条件：
+     * 加载器 + 版本 → 仅版本 → 仅加载器 → 不限。
+     */
+    public static Version newestFor(String projectIdOrSlug, String loader, String mcVersion) {
+        String[][] attempts = {
+                {loader, mcVersion},
+                {null, mcVersion},
+                {loader, null},
+                {null, null},
+        };
+        for (String[] attempt : attempts) {
+            try {
+                Version v = newest(versions(projectIdOrSlug, attempt[0], attempt[1]));
+                if (v != null) {
+                    return v;
+                }
+            } catch (IOException ignored) {
+                // 继续放宽。
+            }
+        }
+        return null;
+    }
+
     /** 单个项目的全部版本（不限加载器/版本，用于界面展示）。 */
     public static List<Version> allVersions(String slugOrId) throws IOException {
         return parseVersions(get(API + "/project/" + encode(slugOrId) + "/version"));
@@ -164,12 +251,14 @@ public final class Modrinth {
             return null;
         }
         Project p = new Project();
+        p.id = Json.str(m.get("id"), slugOrId);
         p.slug = Json.str(m.get("slug"), slugOrId);
         p.title = Json.str(m.get("title"), p.slug);
         p.description = Json.str(m.get("description"), "");
         p.downloads = Json.lng(m.get("downloads"), 0);
         p.iconUrl = Json.str(m.get("icon_url"));
         p.projectType = Json.str(m.get("project_type"), "mod");
+        p.body = Json.str(m.get("body"));
         return p;
     }
 
@@ -251,7 +340,7 @@ public final class Modrinth {
                                          HttpUtil.ProgressCallback progress,
                                          HttpUtil.CancelCheck cancel, List<File> installed,
                                          java.util.Set<String> visited, int depth) throws IOException {
-        if (version == null || depth > 3 || installed.size() >= 20) {
+        if (version == null || depth > 4 || installed.size() >= 30) {
             return;
         }
         if (cancel != null && cancel.isCancelled()) {
@@ -267,12 +356,23 @@ public final class Modrinth {
         if (listener != null) {
             listener.onLog("已安装：" + file.getName());
         }
+
+        // 1) Modrinth API 声明的项目级依赖（可能带确切 version_id）
         for (String[] dep : version.dependencies) {
             if (!"required".equals(dep[1]) || dep[0].isEmpty()) {
                 continue;
             }
+            if (cancel != null && cancel.isCancelled()) {
+                throw new IOException("已取消安装");
+            }
             try {
-                Version depVersion = newest(versions(dep[0], loader, mcVersion));
+                Version depVersion = dep.length > 2 && !dep[2].isEmpty()
+                        ? version(dep[2]) : null;
+                if (depVersion == null) {
+                    Project depProject = findProject(dep[0]);
+                    String slug = depProject == null ? dep[0] : depProject.slug;
+                    depVersion = newestFor(slug, loader, mcVersion);
+                }
                 if (depVersion == null) {
                     if (listener != null) {
                         listener.onLog("依赖没有匹配当前版本的文件，已跳过：" + dep[0]);
@@ -287,6 +387,45 @@ public final class Modrinth {
             } catch (IOException e) {
                 if (listener != null) {
                     listener.onLog("依赖安装失败（" + dep[0] + "）：" + e.getMessage());
+                }
+            }
+        }
+
+        // 2) jar 内声明的加载器级依赖（Fabric API 等 API 不返回的关键前置）
+        Dependencies.Declared declared = Dependencies.read(file);
+        for (String modId : declared.mods.keySet()) {
+            if (cancel != null && cancel.isCancelled()) {
+                throw new IOException("已取消安装");
+            }
+            Project depProject = findProject(modId);
+            if (depProject == null) {
+                if (listener != null) {
+                    listener.onLog("未在 Modrinth 找到依赖项目：" + modId);
+                }
+                continue;
+            }
+            String depKey = depProject.id == null || depProject.id.isEmpty()
+                    ? depProject.slug : depProject.id;
+            if (visited.contains(depKey)) {
+                continue;
+            }
+            visited.add(depKey);
+            Version depVersion = newestFor(depProject.slug, loader, mcVersion);
+            if (depVersion == null) {
+                if (listener != null) {
+                    listener.onLog("依赖 " + depProject.title + " 没有匹配当前版本的文件");
+                }
+                continue;
+            }
+            if (listener != null) {
+                listener.onStatus("正在安装前置 " + depProject.title + " …");
+            }
+            try {
+                installRecursive(depVersion, destDir, loader, mcVersion, listener, progress,
+                        cancel, installed, visited, depth + 1);
+            } catch (IOException e) {
+                if (listener != null) {
+                    listener.onLog("前置安装失败（" + depProject.title + "）：" + e.getMessage());
                 }
             }
         }
@@ -378,7 +517,8 @@ public final class Modrinth {
                 continue;
             }
             Project p = new Project();
-            p.slug = Json.str(m.get("slug"), Json.str(m.get("project_id"), ""));
+            p.id = Json.str(m.get("project_id"), "");
+            p.slug = Json.str(m.get("slug"), p.id);
             p.title = Json.str(m.get("title"), p.slug);
             p.description = Json.str(m.get("description"), "");
             p.author = Json.str(m.get("author"), "");
@@ -443,8 +583,10 @@ public final class Modrinth {
                     }
                     String projectId = Json.str(dm.get("project_id"), "");
                     String type = Json.str(dm.get("dependency_type"), "required");
+                    String versionId = Json.str(dm.get("version_id"));
                     if (!projectId.isEmpty()) {
-                        v.dependencies.add(new String[]{projectId, type});
+                        v.dependencies.add(new String[]{projectId, type,
+                                versionId == null ? "" : versionId});
                     }
                 }
             }

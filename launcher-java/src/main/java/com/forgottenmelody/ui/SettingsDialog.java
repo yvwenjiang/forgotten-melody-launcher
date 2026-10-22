@@ -34,6 +34,7 @@ public final class SettingsDialog extends JDialog {
     private final ConfigStore config;
     private final javax.swing.JTextField dirField;
     private final JComboBox<JavaRuntime> javaCombo = new JComboBox<JavaRuntime>();
+    private final JLabel statusLabel = Theme.label(" ", 10.5f, Skin.MUTED);
     private String chosenJava;
     private boolean javaReloading;
     private final JSpinner memorySpinner;
@@ -149,8 +150,43 @@ public final class SettingsDialog extends JDialog {
             String keep = selectedJavaPath();
             reloadJava(keep);
         });
+        JButton javaDeep = Skin.button("深度搜索", false);
+        javaDeep.setToolTipText("递归扫描常见目录与用户目录（JDK 放在非标准位置时使用）");
+        javaDeep.addActionListener(e -> {
+            javaDeep.setEnabled(false);
+            javaDeep.setText("搜索中…");
+            statusLabel.setText("正在深度搜索 Java…");
+            new Thread(new Runnable() {
+                @Override
+                public void run() {
+                    final java.util.List<JavaRuntime> found = JavaRuntime.deepSearch(
+                            new JavaRuntime.SearchListener() {
+                                @Override
+                                public void onProgress(final int scanned, final String current) {
+                                    SwingUtilities.invokeLater(new Runnable() {
+                                        @Override
+                                        public void run() {
+                                            statusLabel.setText("已扫描 " + scanned + " 个目录…");
+                                        }
+                                    });
+                                }
+                            });
+                    SwingUtilities.invokeLater(new Runnable() {
+                        @Override
+                        public void run() {
+                            javaDeep.setText("深度搜索");
+                            javaDeep.setEnabled(true);
+                            reloadJava(selectedJavaPath());
+                            statusLabel.setText(found.isEmpty() ? "深度搜索完成，没有发现新的 Java"
+                                    : "深度搜索发现 " + found.size() + " 个 Java");
+                        }
+                    });
+                }
+            }, "java-deep-search").start();
+        });
         javaButtons.add(javaBrowse);
         javaButtons.add(javaAuto);
+        javaButtons.add(javaDeep);
         form.add(javaButtons, c);
 
         c.gridx = 0;
@@ -223,6 +259,11 @@ public final class SettingsDialog extends JDialog {
         form.add(note, c);
 
         root.add(form, BorderLayout.CENTER);
+
+        JPanel bottom = new JPanel(new BorderLayout(0, 6));
+        bottom.setOpaque(false);
+        statusLabel.setText(" ");
+        bottom.add(statusLabel, BorderLayout.NORTH);
 
         JPanel buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
         buttons.setOpaque(false);

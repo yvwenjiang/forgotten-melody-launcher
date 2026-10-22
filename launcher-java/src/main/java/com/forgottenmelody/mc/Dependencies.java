@@ -1,0 +1,239 @@
+package com.forgottenmelody.mc;
+
+import com.forgottenmelody.util.Json;
+
+import java.io.File;
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipFile;
+
+/**
+ * 读取模组 jar 内部声明的依赖。
+ *
+ * <p>Modrinth 的 API 只列出「项目级依赖」，很多加载器层面的前置（最典型的是
+ * Fabric API：JEI 的 {@code fabric.mod.json} 里写着 {@code fabric-api >=0.92}，
+ * 但 Modrinth API 不把它列进 dependencies）不会被返回。此时只能靠读 jar 元数据：
+ *
+ * <ul>
+ *   <li>Fabric：{@code fabric.mod.json} 的 {@code depends}</li>
+ *   <li>Quilt：{@code quilt.mod.json} 的 {@code quilt_loader.depends}</li>
+ *   <li>Forge / NeoForge：{@code META-INF/mods.toml} / {@code neoforge.mods.toml}
+ *       中 {@code mandatory=true} 的依赖项</li>
+ * </ul>
+ *
+ * <p>结果里会过滤掉游戏/加载器/Java 这类不是「可安装模组」的 ID。
+ */
+public final class Dependencies {
+
+    /** 一个模组 ID 到版本范围的映射（顺序保持可读）。 */
+    public static final class Declared {
+        public final Map<String, String> mods = new LinkedHashMap<String, String>();
+        public final String loader;
+
+        Declared(String loader) {
+            this.loader = loader;
+        }
+
+        public boolean isEmpty() {
+            return mods.isEmpty();
+        }
+    }
+
+    private Dependencies() {
+    }
+
+    /** 解析 jar 内声明的依赖；无法识别时返回空结果。 */
+    public static Declared read(File jar) {
+        ZipFile zip = null;
+        try {
+            zip = new ZipFile(jar);
+            Declared fabric = fabric(zip, "fabric.mod.json", "Fabric");
+            if (fabric != null) {
+                return fabric;
+            }
+            Declared quilt = quilt(zip);
+            if (quilt != null) {
+                return quilt;
+            }
+            Declared neo = toml(zip, "META-INF/neoforge.mods.toml", "NeoForge");
+            if (neo != null) {
+                return neo;
+            }
+            Declared forge = toml(zip, "META-INF/mods.toml", "Forge");
+            if (forge != null) {
+                return forge;
+            }
+        } catch (Exception ignored) {
+            // 损坏的 jar：没有依赖信息。
+        } finally {
+            if (zip != null) {
+                try {
+                    zip.close();
+                } catch (IOException ignored) {
+                    // 忽略。
+                }
+            }
+        }
+        return new Declared("");
+    }
+
+    /** 该模组 ID 是否是可安装的依赖（过滤掉 minecraft/fabricloader/java 等）。 */
+    static boolean installable(String id) {
+        if (id == null || id.isEmpty()) {
+            return false;
+        }
+        String lower = id.toLowerCase();
+        // 这些是「环境/加载器」而不是可安装的模组；fabric-api 仍是模组，需要保留。
+        String[] skip = {"minecraft", "java", "fabricloader", "fabric-loader", "quilt_loader",
+                "quilt-loader", "forge", "neoforge", "javafml", "lowcodefml", "mixinextras"};
+        for (String s : skip) {
+            if (lower.equals(s)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    // ---------------------------------------------------------------- 解析
+
+    private static Declared fabric(ZipFile zip, String entry, String loader) {
+        String text = readText(zip, entry);
+        if (text == null) {
+            return null;
+        }
+        Map<String, Object> m = Json.obj(Json.parse(text));
+        if (m == null) {
+            return null;
+        }
+        Declared declared = new Declared(loader);
+        collect(declared, Json.obj(m.get("depends")));
+        return declared;
+    }
+
+    private static Declared quilt(ZipFile zip) {
+        String text = readText(zip, "quilt.mod.json");
+        if (text == null) {
+            return null;
+        }
+        Map<String, Object> root = Json.obj(Json.parse(text));
+        Map<String, Object> loader = root == null ? null : Json.obj(root.get("quilt_loader"));
+        Declared declared = new Declared("Quilt");
+        if (loader != null) {
+            collect(declared, Json.obj(loader.get("depends")));
+        }
+        return declared;
+    }
+
+    /** 极简 mods.toml 解析：只取 [[dependencies.<modid>]] 中 mandatory=true 的 modId。 */
+    private static Declared toml(ZipFile zip, String entry, String loader) {
+        String text = readText(zip, entry);
+        if (text == null) {
+            return null;
+        }
+        Declared declared = new Declared(loader);
+        String currentMod = null;
+        String pendingModId = null;
+        boolean mandatory = false;
+        String pendingRange = "";
+        for (String raw : text.split("\n")) {
+            String line = raw.trim();
+            if (line.startsWith("[[")) {
+                flush(declared, pendingModId, mandatory, pendingRange);
+                pendingModId = null;
+                mandatory = false;
+                pendingRange = "";
+                if (line.replace(" ", "").startsWith("[[dependencies.")) {
+                    int dot = line.indexOf("dependencies.");
+                    int end = line.indexOf(']', dot);
+                    currentMod = end > dot ? line.substring(dot + 13, end).trim() : null;
+                } else {
+                    currentMod = null;
+                }
+                continue;
+            }
+            if (currentMod == null || line.isEmpty() || line.startsWith("#")) {
+                continue;
+            }
+            int eq = line.indexOf('=');
+            if (eq <= 0) {
+                continue;
+            }
+            String key = line.substring(0, eq).trim();
+            String value = line.substring(eq + 1).trim();
+            if ("modId".equals(key)) {
+                pendingModId = unquote(value);
+            } else if ("mandatory".equals(key)) {
+                mandatory = "true".equalsIgnoreCase(unquote(value));
+            } else if ("versionRange".equals(key)) {
+                pendingRange = unquote(value);
+            }
+        }
+        flush(declared, pendingModId, mandatory, pendingRange);
+        return declared;
+    }
+
+    private static void flush(Declared declared, String modId, boolean mandatory, String range) {
+        if (!mandatory || !installable(modId) || declared.mods.containsKey(modId)) {
+            return;
+        }
+        declared.mods.put(modId, range == null ? "" : range);
+    }
+
+    private static void collect(Declared declared, Map<String, Object> depends) {
+        if (depends == null) {
+            return;
+        }
+        for (Map.Entry<String, Object> e : depends.entrySet()) {
+            if (!installable(e.getKey())) {
+                continue;
+            }
+            String range = e.getValue() instanceof String ? (String) e.getValue() : "";
+            declared.mods.put(e.getKey(), range);
+        }
+    }
+
+    private static String readText(ZipFile zip, String name) {
+        ZipEntry entry = zip.getEntry(name);
+        if (entry == null || entry.getSize() > 512 * 1024) {
+            return null;
+        }
+        InputStream in = null;
+        try {
+            in = zip.getInputStream(entry);
+            java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = in.read(buf)) > 0) {
+                out.write(buf, 0, n);
+            }
+            return new String(out.toByteArray(), StandardCharsets.UTF_8);
+        } catch (Exception e) {
+            return null;
+        } finally {
+            if (in != null) {
+                try {
+                    in.close();
+                } catch (IOException ignored) {
+                    // 忽略。
+                }
+            }
+        }
+    }
+
+    private static String unquote(String value) {
+        String v = value;
+        int hash = v.indexOf('#');
+        if (hash > 0) {
+            v = v.substring(0, hash).trim();
+        }
+        if (v.length() >= 2 && (v.startsWith("\"") && v.endsWith("\"")
+                || v.startsWith("'") && v.endsWith("'"))) {
+            return v.substring(1, v.length() - 1);
+        }
+        return v;
+    }
+}

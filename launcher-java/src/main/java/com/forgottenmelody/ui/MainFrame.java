@@ -295,7 +295,7 @@ public final class MainFrame extends JFrame {
         right.setOpaque(false);
         FlatButton tools = new FlatButton("下载工具", Glyphs.DOWNLOAD, false);
         tools.addActionListener(e -> new DownloadDialog(this, config).setVisible(true));
-        FlatButton mods = new FlatButton("模组", Glyphs.VERSIONS, false);
+        FlatButton mods = new FlatButton("模组和整合包", Glyphs.VERSIONS, false);
         mods.setToolTipText("模组管理 / 下载模组 / 安装整合包");
         mods.addActionListener(e -> openMods());
         FlatButton log = new FlatButton("运行日志", null, false);

@@ -114,13 +114,21 @@ Java 主版本/位数、内存与 Forge/OptiFine 常见组合；错误项（如�
 `~/.forgotten-melody/cache/manifest_<源>.json` 缓存；避免一次 `Connection reset`
 就让整个 26.x 安装失败。
 
-**模组中心（主界面底部「模组」）**：三个页签。
+**模组和整合包（主界面底部「模组和整合包」）**：三个页签。
 
-> 下载与更新走 Modrinth 公开 API：支持**排序**（相关性/下载量/最近更新/最新发布）与
-> **分页加载更多**；选中条目后可**指定文件版本**（默认最新适配版）；可勾选
-> **自动安装必需依赖**（如 Iris → Sodium，递归 3 层、上限 20 个文件）；
-> 「检查更新」用本地 jar 的 SHA-1 反查 Modrinth，按项目当前版本/加载器比对，
-> 列出「旧 → 新」后可多选一键更新（旧文件自动删除）。
+> - **来源**：Modrinth（公开 API，无需 Key）与 CurseForge（需在「整合包」页签填 API Key）。
+> - **过滤可关闭**：勾选「按当前版本过滤」时只显示适配当前加载器 + Minecraft 版本的模组；
+>   关闭后按全站搜索，便于先逛再决定版本。
+> - **排序 + 分页**：相关性 / 下载量 / 最近更新 / 最新发布，支持「加载更多」并去重。
+> - **推荐与简介**：页签打开即按下载量展示热门推荐；选中条目后异步加载项目简介
+>   （Markdown/HTML 转纯文本）并列出可用文件版本，可指定版本安装。
+> - **依赖自动补齐**：除 Modrinth/CurseForge 声明的项目依赖外，还会**读取 jar 内元数据**
+>   （Fabric `depends`、Quilt、`mods.toml` 的 mandatory 依赖）解析前置。例：
+>   JEI 的 `fabric.mod.json` 声明 `fabric-api >=0.92`，而 API 不返回该依赖，
+>   现在会自动装上 Fabric API 与 MezzConfig（递归 4 层、上限 30 个文件）。
+> - **检查更新**：用本地 jar 的 SHA-1 反查（Modrinth `/version_file/{hash}`），
+>   比对项目当前版本，列出「旧 → 新」后可多选一键更新并删除旧文件。
+> - **下载速度**：进度区实时显示 `1.8 MB/s · 剩余 12 秒`（滑动窗口平滑）。
 
 - **已安装模组**：读取 `mods/` 下所有 `.jar`，从 jar 内解析元数据
   （Fabric `fabric.mod.json`、Quilt `quilt.mod.json`、Forge `META-INF/mods.toml`、
@@ -141,6 +149,11 @@ Java 主版本/位数、内存与 Forge/OptiFine 常见组合；错误项（如�
   指向加载器版本）→ 文件解压/下载到 `instances/<包名>-<版本>/`
   （`--gameDir` 指向它）。因此多个整合包的 `mods/`、`config/`、存档互不干扰。
   CurseForge 缺 Key 时给出申请地址与填写位置，不会装出半成品。
+
+**Java 深度搜索**：设置页「深度搜索」会递归扫描 `Program Files`、各盘符、`~/.gradle/jdks`、
+`~/.sdkman`、`~/.jdks`、`JetBrains Toolbox`、`/opt`、`/usr/local` 等位置（跳过缓存/包管理器目录），
+按 `bin/java` 与 JDK 的 `release` 文件识别，实测能发现普通检测漏掉的 `~/tools/jdk17`
+（10 秒内完成，带扫描进度）。
 
 **启动与结束游戏**：`MinecraftLauncher.launch()` 返回 `LaunchHandle`，主界面在游戏运行时把
 「启动游戏」切换为「结束游戏」，点击确认后先 `destroy()`、3 秒未退出再 `destroyForcibly()`。
@@ -233,9 +246,9 @@ Linux/macOS（开发联调）：
   `panic = "abort"` 下 `catch_unwind` 实际不生效（进程直接终止）。本实现的真正防护是
   「库代码内零 panic」——全程 `match` / `?` 显式错误处理，`unwrap`/`expect` 禁用；
   `catch_unwind` 仅作为 dev 构建（默认 unwind）下的额外兜底保留，并已在 `lib.rs` 注释中说明。
-- **体积（实测）**：Windows `launcher.jar` 238265 B + `mc_download.dll` 313856 B + `run.bat`
-  70 B = **552191 B（539 KB）**；Linux `launcher.jar` 238265 B + `libmc_download.so`
-  414248 B = **652513 B（637 KB）**（原 731 KB，-11%）。手段：
+- **体积（实测）**：Windows `launcher.jar` 266632 B + `mc_download.dll` 313856 B + `run.bat`
+  70 B = **580558 B（567 KB）**；Linux `launcher.jar` 266632 B + `libmc_download.so`
+  414248 B = **665113 B（650 KB）**（原 731 KB，-11%）。手段：
   - `scripts/packjar.py`：除 `Boot` 与 `OptiFineHeadless` 外的全部 class 拼成一条
     Deflate 流（`classes.bin`），避免每个 class 独立压缩常量池；`Boot` 在启动时解包并
     用自定义类加载器加载（约 330 KB → 240 KB）。
@@ -368,11 +381,17 @@ Rust release profile 已启用 `opt-level="z"`、`lto=true`、`codegen-units=1`�
 - [x] 模组管理对话框：列出模组元数据、启用状态与计数，按钮可用性正确
 - [x] 打包 JAR：`Boot.verifyAll()` 定义全部 201 个类、`NativeCore.isAvailable()=true`、
   离屏渲染 945×582 正常、`OptiFineHeadless` 仍可被子进程直接启动
-- [x] 体积：Windows 合计 552191 B（539 KB）；Linux 合计 652513 B（637 KB，so 414248 B）
+- [x] 体积：Windows 合计 580558 B（567 KB）；Linux 合计 665113 B（650 KB，so 414248 B）
 - [x] 排序 + 分页搜索：`index=downloads` 两页各 5 条且无重复（Fabric API / FerriteCore …）
 - [x] 依赖安装：Iris 1.7.6 自动补装 Sodium 0.5.13（1 个 required 依赖）
 - [x] 更新检查：把 Iris 降到 1.6.4 后，按 SHA-1 反查识别出
   「Iris Shaders：1.6.4+1.20 → 1.7.6+1.20.1」
+- [x] JEI（Fabric 1.20.1）安装自动补齐 **Fabric API + MezzConfig**（依赖来自 jar 内
+  `fabric.mod.json`，Modrinth API 并不返回 Fabric API）
+- [x] 来源切换：Modrinth 推荐 20 条；切到 CurseForge 且未填 Key 时给出申请提示而非报错崩溃
+- [x] 过滤开关：关闭「按当前版本过滤」后搜索 `jei` 返回全站 20 条（含 Quilt/Forge 变体）
+- [x] 推荐 + 简介：打开页签自动加载热门推荐；选中 Fabric API 后异步加载简介与 28 个可用文件
+- [x] Java 深度搜索：发现普通检测漏掉的 `~/tools/jdk17`（917 ms，扫描 8000+ 目录）
 - [x] 整合包格式：Modrinth `.mrpack`、MultiMC（`mmc-pack.json` + `minecraft/mods`）、
   纯压缩包（`mods/`）、CurseForge（`manifest.json` 缺 Key 时给出申请提示）
   四种均按预期识别并安装，实例目录与版本 JSON 正确生成
