@@ -63,7 +63,10 @@ public final class AccountStore {
                     }
                     String uuid = Json.str(m.get("uuid"), "");
                     String token = Json.str(m.get("token"), "");
-                    accounts.add(new Account(Account.Type.from(type), name, uuid, token));
+                    Account account = new Account(Account.Type.from(type), name, uuid, token);
+                    account.xuid = Json.str(m.get("xuid"), "");
+                    account.clientId = Json.str(m.get("clientId"), "");
+                    accounts.add(account);
                 }
             }
         } catch (Exception ignored) {
@@ -175,7 +178,9 @@ public final class AccountStore {
             sb.append("{\"type\":\"").append(a.type == Account.Type.MICROSOFT ? "microsoft" : "offline")
                     .append("\",\"name\":\"").append(esc(a.name))
                     .append("\",\"uuid\":\"").append(esc(a.uuid))
-                    .append("\",\"token\":\"").append(esc(a.accessToken)).append("\"}");
+                    .append("\",\"token\":\"").append(esc(a.accessToken))
+                    .append("\",\"xuid\":\"").append(esc(a.xuid))
+                    .append("\",\"clientId\":\"").append(esc(a.clientId)).append("\"}");
         }
         return sb.append("]}").toString();
     }

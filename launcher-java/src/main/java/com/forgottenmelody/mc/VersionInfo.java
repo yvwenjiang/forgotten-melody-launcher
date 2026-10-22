@@ -58,10 +58,11 @@ public final class VersionInfo {
         public long size;
     }
 
-    /** 平台规则：allow/disallow + os 名（可选）。 */
+    /** 平台规则：allow/disallow + os 名 / 架构（可选）。 */
     public static final class Rule {
         public boolean allow;
         public String osName;
+        public String arch;
     }
 
     public static VersionInfo parse(String json) {
@@ -226,6 +227,7 @@ public final class VersionInfo {
                 Map<String, Object> os = Json.obj(rule.get("os"));
                 if (os != null) {
                     parsed.osName = Json.str(os.get("name"));
+                    parsed.arch = Json.str(os.get("arch"));
                 }
                 lib.rules.add(parsed);
             }

@@ -17,10 +17,10 @@ forgotten-melody/
 │       ├── auth/              # Account / AccountStore（正版+离线账号管理）/ MicrosoftAuth（微软设备码）
 │       ├── config/ConfigStore.java      # 原版 INI 配置 mclauncher.cfg（含下载源）
 │       ├── download/          # NativeBridge / NativeCore（JNI）/ DownloadTask / FileDownloader / HttpUtil
-│       ├── mc/                # 版本/启动/加载器/下载源 + JavaRuntime / Compatibility / OptiFine
+│       ├── mc/                # 版本/启动/加载器/下载源 + JavaRuntime / Compatibility / OptiFine / VersionIntegrity
 │       ├── util/Json.java     # 零依赖 JSON 解析器
 │       └── ui/                # 重制版界面：Theme / Skin / Glyphs / MainFrame / 各对话框
-│                              # 含 VersionsDialog 实例设置、OptiFine 入口与启动/结束切换
+│                              # 含 VersionsDialog（实例设置 / 校验修复 / OptiFine）与结束游戏
 ├── native-rust/               # Rust JNI 下载核心（cdylib → mc_download.dll）
 │   ├── Cargo.toml             # nyquest 0.4 + jni 0.21；release 体积优化
 │   └── src/
@@ -43,7 +43,7 @@ forgotten-melody/
 │   ├── NativeCoreTest.java    # Rust 安装流水线 E2E
 │   ├── PrepareNativeTest.java # 原生链路真实启动验证
 │   ├── UiShot3.java           # 主界面离屏渲染
-│   ├── DialogShot.java        # 对话框离屏渲染
+│   ├── DialogShot.java        # 对话框离屏渲染（版本/账户/设置/下载）
 │   ├── ComboInstallTest.java  # 「基础版本 + 加载器」组合安装 E2E
 │   └── ScanCheck.java         # 本地已安装版本扫描/排序检查
 ├── assets/original/           # 从原版 EXE 提取的图标/皮肤/横幅
@@ -84,6 +84,27 @@ Java 主版本/位数、内存与 Forge/OptiFine 常见组合；错误项（如�
 来自 BMCLAPI 镜像（`/optifine/<mc>`），选择版本后先确保基础 Minecraft 版本已下载，再通过
 无界面入口反射调用 `optifine.Installer.doInstall(File)`，安装到当前游戏目录而不是固定的
 `~/.minecraft`。安装完成后生成 `versions/<mc>-OptiFine_<type>_<patch>/` 并自动切换。
+
+**已安装版本校验与修复**：`mc.VersionIntegrity` 按版本 JSON 声明的清单核对磁盘文件——
+版本 JSON（含 `inheritsFrom` 父版本）、客户端 jar、当前系统/位数可用的运行库、
+资源索引与每个资源对象、旧版 natives 目录；普通校验只比大小（毫秒级），
+深度校验额外算 SHA-1。版本管理新增「校验/修复」：修复会删除损坏文件并通过正常下载
+链路补齐（缺版本 JSON 时重新拉取），修复后自动复检。
+
+**「未完成安装」可见**：只把 jar 拷进 `versions/<id>/` 而没有 `<id>.json` 的目录
+（下载中断的典型结果）以前完全不会出现在列表里。现在 `scanIncompleteVersions()`
+会把它们以「⚠ 未完成安装」列在版本管理中，可直接「校验/修复」补齐后启动；
+主界面状态栏也会提示待修复数量。
+
+**26.x / 1.20.5+ 启动修复**：新版本 JSON 的 `game` 参数包含 `--clientId ${clientid}`、
+`--xuid ${auth_xuid}`，之前会以字面量传给游戏。现在 `AuthResult` 携带 `xuid`/`clientId`
+（微软登录时从 XSTS `DisplayClaims.xui[0].xid` 取得并随账号持久化），令牌表补齐这两个
+字段与 `quickPlay*` 占位符，启动前还会检查是否残留 `${...}` 并写入日志。
+同时按 `os.arch` 规则筛选参数/运行库（例如只对 32 位生效的 `-Xss1M` 不再被误加）。
+
+**版本清单抗抖动**：清单拉取失败会重试 3 次（间隔递增），仍失败时使用
+`~/.forgotten-melody/cache/manifest_<源>.json` 缓存；避免一次 `Connection reset`
+就让整个 26.x 安装失败。
 
 **启动与结束游戏**：`MinecraftLauncher.launch()` 返回 `LaunchHandle`，主界面在游戏运行时把
 「启动游戏」切换为「结束游戏」，点击确认后先 `destroy()`、3 秒未退出再 `destroyForcibly()`。
@@ -280,6 +301,14 @@ Rust release profile 已启用 `opt-level="z"`、`lto=true`、`codegen-units=1`�
 - [x] `LaunchHandle` 进程测试：正常退出回调退出码 3、`stop()` 结束 30 秒进程并回调 143；
   读取游戏输出、保留最近 500 行、写入 `logs/mclauncher-game.log`
 - [x] 实例级 Java 设置：`[version_java]` 读写、实例设置对话框异步检测与兼容性预览
+- [x] 完整性校验：`26.1.1`（4814 文件）通过；`versions/26.1.1` 只有 jar 时识别为
+  「版本 JSON 缺失」；`1.12.2` 识别出缺失的 `lwjgl-platform` 占位构件
+- [x] 一键修复：`~/.minecraft` 的 `26.1.1` / `26.1.2` 补齐版本 JSON 后复检通过，
+  `/tmp/combo3` 的 `1.12.2` 补齐占位构件后复检通过
+- [x] 「未完成安装」列表：`scanIncompleteVersions` 列出只有 jar 的目录，主界面提示待修复数量
+- [x] 26.x 启动参数：`--clientId` / `--xuid` 正确替换，无残留 `${...}`；
+  `os.arch` 规则使 `-Xss1M` 不再出现在 64 位命令中
+- [x] 26.1.1 原生链路安装端到端（/tmp/v26）：4814 个文件、34 项启动命令
 
 登录诊断窗口（开发用，不随发行包分发）：
 

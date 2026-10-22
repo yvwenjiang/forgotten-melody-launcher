@@ -72,6 +72,7 @@ public final class VersionsDialog extends JDialog {
     private final JButton deleteButton = Skin.button("删除所选版本", false);
     private final JButton refreshButton = Skin.button("重新扫描", false);
     private final JButton instanceButton = Skin.button("实例设置", false);
+    private final JButton verifyButton = Skin.button("校验/修复", false);
     private final JButton installButton = Skin.button("下载并安装", true);
 
     private final JComboBox<String> mcCombo = new JComboBox<String>();
@@ -81,6 +82,8 @@ public final class VersionsDialog extends JDialog {
     private final JComboBox<String> loaderVersion = new JComboBox<String>();
     private final JLabel loaderHint = Skin.muted(" ", 10.5f);
     private final List<OptiFine.Release> optiReleases = new ArrayList<OptiFine.Release>();
+    /** 目录存在但缺少版本 JSON 的版本（未完成安装）。 */
+    private final java.util.Set<String> incomplete = new java.util.HashSet<String>();
 
     private final List<String> remote = new ArrayList<String>();
     private final AtomicBoolean cancel = new AtomicBoolean(false);
@@ -140,6 +143,7 @@ public final class VersionsDialog extends JDialog {
         deleteButton.addActionListener(e -> deleteSelected());
         refreshButton.addActionListener(e -> scanInstalled(null));
         instanceButton.addActionListener(e -> openInstanceSettings());
+        verifyButton.addActionListener(e -> openVerify());
         installButton.addActionListener(e -> install());
         loaderCombo.addActionListener(e -> onLoaderChanged());
         mcCombo.addActionListener(e -> onLoaderChanged());
@@ -197,8 +201,10 @@ public final class VersionsDialog extends JDialog {
         below.setOpaque(false);
         deleteButton.setEnabled(false);
         instanceButton.setEnabled(false);
+        verifyButton.setEnabled(false);
         below.add(deleteButton);
         below.add(instanceButton);
+        below.add(verifyButton);
         below.add(refreshButton);
         p.add(below, BorderLayout.SOUTH);
         return p;
@@ -296,11 +302,23 @@ public final class VersionsDialog extends JDialog {
 
     private void scanInstalled(String select) {
         List<String> installed = MinecraftLauncher.scanLocalVersions(gameDir);
+        List<String> broken = MinecraftLauncher.scanIncompleteVersions(gameDir);
+        incomplete.clear();
+        incomplete.addAll(broken);
         installedModel.clear();
         for (String id : installed) {
             installedModel.addElement(id);
         }
-        countLabel.setText(installed.size() + " 个已安装版本");
+        for (String id : broken) {
+            if (!installedModel.contains(id)) {
+                installedModel.addElement(id);
+            }
+        }
+        if (broken.isEmpty()) {
+            countLabel.setText(installed.size() + " 个已安装版本");
+        } else {
+            countLabel.setText(installed.size() + " 个已安装 · " + broken.size() + " 个待修复");
+        }
         applyFilter();
         if (select != null) {
             for (int i = 0; i < installedModel.size(); i++) {
@@ -310,10 +328,17 @@ public final class VersionsDialog extends JDialog {
                     break;
                 }
             }
-            selectedVersion = select;
-            statusLabel.setText("已安装：" + select);
-        } else if (installed.isEmpty()) {
+            selectedVersion = incomplete.contains(select) ? selectedVersion : select;
+            statusLabel.setText(incomplete.contains(select)
+                    ? select + " · 未完成安装，可点「校验/修复」补齐"
+                    : "已安装：" + select);
+        } else if (installed.isEmpty() && broken.isEmpty()) {
             statusLabel.setText("还没有安装任何版本，可在右侧下载");
+        } else if (installed.isEmpty()) {
+            statusLabel.setText("有 " + broken.size() + " 个版本未完成安装，点「校验/修复」补齐");
+        } else if (!broken.isEmpty()) {
+            statusLabel.setText("已安装 " + installed.size() + " 个 · "
+                    + broken.size() + " 个待修复");
         } else if (installedModel.size() > 0 && list.getSelectedIndex() < 0) {
             statusLabel.setText("已安装 " + installed.size() + " 个版本");
         }
@@ -357,17 +382,26 @@ public final class VersionsDialog extends JDialog {
     private void onSelection() {
         String id = list.getSelectedValue();
         boolean selected = id != null && !busy;
+        boolean broken = id != null && incomplete.contains(id);
         deleteButton.setEnabled(selected);
-        instanceButton.setEnabled(selected);
+        instanceButton.setEnabled(selected && !broken);
+        verifyButton.setEnabled(selected);
         if (id != null) {
-            statusLabel.setText(id + " · 已安装（" + tagOf(id) + "）");
-            if (!busy) {
+            if (broken) {
+                statusLabel.setText(id + " · 未完成安装（缺少版本 JSON），点「校验/修复」补齐");
+            } else {
+                statusLabel.setText(id + " · 已安装（" + tagOf(id) + "）");
+            }
+            if (!busy && !broken) {
                 selectedVersion = id;
             }
         }
     }
 
-    private static String tagOf(String id) {
+    private String tagOf(String id) {
+        if (incomplete.contains(id)) {
+            return "未完成安装";
+        }
         String lower = id.toLowerCase();
         if (lower.contains("neoforge")) {
             return "NeoForge";
@@ -666,6 +700,21 @@ public final class VersionsDialog extends JDialog {
         return null;
     }
 
+    /** 校验已安装版本是否损坏，并提供修复。 */
+    private void openVerify() {
+        String id = list.getSelectedValue();
+        if (id == null) {
+            return;
+        }
+        VerifyDialog dialog = new VerifyDialog(this, config, gameDir, id);
+        dialog.setVisible(true);
+        if (dialog.isChanged()) {
+            // 修复可能补齐了缺失的版本 JSON，重新扫描后才能启动。
+            changed = true;
+            scanInstalled(id);
+        }
+    }
+
     private void openInstanceSettings() {
         String id = list.getSelectedValue();
         if (id == null) {
@@ -831,6 +880,7 @@ public final class VersionsDialog extends JDialog {
             loaderCombo.setEnabled(!value);
             mcCombo.setEnabled(!value);
             instanceButton.setEnabled(!value && list.getSelectedValue() != null);
+            verifyButton.setEnabled(!value && list.getSelectedValue() != null);
             loaderVersion.setEnabled(!value && hasLoader);
             loaderVersion.setVisible(hasLoader);
             if (value) {
@@ -901,11 +951,13 @@ public final class VersionsDialog extends JDialog {
         public Component getListCellRendererComponent(JList<? extends String> list, String value,
                                                       int index, boolean selected,
                                                       boolean cellHasFocus) {
-            String kind = tagOf(value);
-            name.setText(value);
-            name.setForeground(Skin.TEXT);
+            boolean broken = value != null && incomplete.contains(value);
+            String kind = broken ? "未完成安装" : tagOf(value);
+            name.setText(broken ? "⚠ " + value : value);
+            name.setForeground(broken ? Theme.STATUS_ERROR : Skin.TEXT);
             tag.setText(kind);
-            tag.setForeground("原版".equals(kind) ? Skin.MUTED : Theme.ACCENT_DARK);
+            tag.setForeground(broken ? Theme.STATUS_ERROR
+                    : "原版".equals(kind) ? Skin.MUTED : Theme.ACCENT_DARK);
             setBackground(selected ? new Color(0xEF, 0xE2, 0xD8) : Skin.FIELD);
             return this;
         }

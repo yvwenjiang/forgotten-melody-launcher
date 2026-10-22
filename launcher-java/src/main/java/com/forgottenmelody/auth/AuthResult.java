@@ -15,6 +15,11 @@ public final class AuthResult {
     public final String userType;
     public final Map<String, String> userProperties;
 
+    /** 微软账号的 XUID（1.20.5+ 的 {@code --xuid} 需要）；离线账号为空。 */
+    public String xuid = "";
+    /** 登录使用的微软客户端 ID（{@code --clientId}）；离线账号为空。 */
+    public String clientId = "";
+
     public AuthResult(String accessToken, String clientToken, String uuid, String playerName,
                       String userType, Map<String, String> userProperties) {
         this.accessToken = accessToken;

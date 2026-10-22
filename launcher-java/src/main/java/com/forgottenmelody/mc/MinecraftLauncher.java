@@ -91,6 +91,33 @@ public final class MinecraftLauncher {
     }
 
     /** 扫描本地已安装版本（含 Forge 安装器生成的版本），按发布时间从新到旧排序。 */
+    /**
+     * 扫描「目录存在但缺少 {@code <id>.json}」的版本（下载中断、手动复制 jar 的常见结果）。
+     *
+     * <p>这类目录不能启动，但也不该被静默忽略：版本管理会把它们标成「未完成安装」，
+     * 用户可以用「校验/修复」补齐版本 JSON 与缺失文件。
+     */
+    public static List<String> scanIncompleteVersions(File gameDir) {
+        List<String> result = new ArrayList<String>();
+        File versionsDir = new File(gameDir, "versions");
+        File[] dirs = versionsDir.listFiles();
+        if (dirs == null) {
+            return result;
+        }
+        for (File d : dirs) {
+            if (!d.isDirectory() || new File(d, d.getName() + ".json").isFile()) {
+                continue;
+            }
+            File[] files = d.listFiles();
+            if (files == null || files.length == 0) {
+                continue;
+            }
+            result.add(d.getName());
+        }
+        java.util.Collections.sort(result);
+        return result;
+    }
+
     public static List<String> scanLocalVersions(File gameDir) {
         List<String> result = new ArrayList<String>();
         final Map<String, String> released = new LinkedHashMap<String, String>();
@@ -440,6 +467,19 @@ public final class MinecraftLauncher {
                 File jar = new File(libDir, path);
                 downloadIfNeeded(url, official, jar, size, segments, l, cancel);
                 extractNatives(jar, nativesDir, l);
+                // 部分旧版库（如 lwjgl-platform）同时声明了一个占位主构件，
+                // 官方启动器会下载它；补上以免完整性校验误报。
+                if (lib.artifactPath != null || lib.artifactUrl != null) {
+                    String mainPath = lib.artifactPath != null ? lib.artifactPath : mavenPath(lib, null);
+                    String mainOfficial = lib.artifactUrl != null ? lib.artifactUrl
+                            : mavenUrl(lib, null, DownloadSources.OFFICIAL);
+                    String mainUrl = lib.artifactUrl != null ? source.rewrite(lib.artifactUrl)
+                            : mavenUrl(lib, null, source);
+                    if (mainPath != null) {
+                        downloadIfNeeded(mainUrl, mainOfficial, new File(libDir, mainPath),
+                                lib.artifactSize, segments, l, cancel);
+                    }
+                }
             } else if (modernNatives) {
                 String path = lib.artifactPath != null ? lib.artifactPath : mavenPath(lib, nameClassifier);
                 String official = lib.artifactUrl != null ? lib.artifactUrl : mavenUrl(lib, nameClassifier, DownloadSources.OFFICIAL);
@@ -549,8 +589,10 @@ public final class MinecraftLauncher {
         // 与官方启动器一致：最后一个匹配的规则决定 allow/disallow；
         // 例如 {allow} + {disallow osx} 在 osx 上被禁用、其余平台启用。
         boolean allowed = false;
+        String arch = osArch();
         for (VersionInfo.Rule r : lib.rules) {
-            boolean osMatches = r.osName == null || r.osName.equals(os);
+            boolean osMatches = (r.osName == null || r.osName.equals(os))
+                    && (r.arch == null || r.arch.equals(arch));
             if (osMatches) {
                 allowed = r.allow;
             }
@@ -802,6 +844,13 @@ public final class MinecraftLauncher {
         t.put("library_directory", new File(cfg.gameDir, "libraries").getAbsolutePath());
         t.put("resolution_width", "854");
         t.put("resolution_height", "480");
+        // 1.20.5+ / 26.x 新增的启动参数占位符，缺失会导致游戏拿到字面量 ${...}。
+        t.put("clientid", a == null || a.clientId == null ? "" : a.clientId);
+        t.put("auth_xuid", a == null || a.xuid == null ? "" : a.xuid);
+        t.put("quickPlayPath", "");
+        t.put("quickPlaySingleplayer", "");
+        t.put("quickPlayMultiplayer", "");
+        t.put("quickPlayRealms", "");
         return t;
     }
 
@@ -875,6 +924,11 @@ public final class MinecraftLauncher {
         if (osC != null) {
             String name = Json.str(osC.get("name"));
             if (name != null && !name.equals(osName())) {
+                return false;
+            }
+            // 26.x 起大量参数带 arch 规则（如 x86 才加 -Xss1M），必须按位数判定。
+            String arch = Json.str(osC.get("arch"));
+            if (arch != null && !arch.equals(osArch())) {
                 return false;
             }
         }
@@ -954,6 +1008,22 @@ public final class MinecraftLauncher {
         return sb.toString();
     }
 
+    /** 规则里的 arch 取值：x86 / x86_64 / arm64。 */
+    static String osArch() {
+        String arch = System.getProperty("os.arch", "").toLowerCase();
+        if (arch.contains("aarch64") || arch.contains("arm64")) {
+            return "arm64";
+        }
+        if (arch.equals("x86") || arch.equals("i386") || arch.equals("i486")
+                || arch.equals("i586") || arch.equals("i686") || arch.equals("x86_32")) {
+            return "x86";
+        }
+        if (arch.contains("arm")) {
+            return "arm32";
+        }
+        return "x86_64";
+    }
+
     private static String javaExecutable(String configured) {
         String path;
         if (configured != null && !configured.trim().isEmpty()) {
@@ -979,6 +1049,11 @@ public final class MinecraftLauncher {
         StringBuilder sb = new StringBuilder();
         for (String a : cmd) {
             sb.append(a).append(' ');
+        }
+        for (String arg : cmd) {
+            if (arg.contains("${")) {
+                l.onLog("注意：启动参数存在未解析占位符：" + arg);
+            }
         }
         l.onLog("启动命令：");
         l.onLog(sb.toString());

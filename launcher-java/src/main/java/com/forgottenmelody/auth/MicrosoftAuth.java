@@ -201,6 +201,7 @@ public final class MicrosoftAuth {
         // 4. XSTS 授权
         String xstsToken;
         String uhs;
+        String xuid = "";
         step(steps, "xsts", "请求 XSTS 授权");
         try {
             String xstsBody = "{\"Properties\":{\"SandboxId\":\"RETAIL\",\"UserTokens\":[\""
@@ -210,6 +211,7 @@ public final class MicrosoftAuth {
             Map<String, Object> xsts = obj(xstsResp);
             xstsToken = Json.str(xsts.get("Token"));
             uhs = xuiUhs(xsts);
+            xuid = xuiXid(xsts);
         } catch (IOException e) {
             throw new AuthException(xstsErrorMessage(e.getMessage()));
         }
@@ -253,8 +255,11 @@ public final class MicrosoftAuth {
             throw new AuthException("玩家档案格式错误");
         }
         step(steps, "profile-ok", name + " / " + uuid);
-        return new AuthResult(mcToken, "", uuid, name, "msa",
+        AuthResult result = new AuthResult(mcToken, "", uuid, name, "msa",
                 new LinkedHashMap<String, String>());
+        result.xuid = xuid == null ? "" : xuid;
+        result.clientId = CLIENT_ID;
+        return result;
     }
 
     /**
@@ -301,6 +306,21 @@ public final class MicrosoftAuth {
         }
         Map<String, Object> first = Json.obj(xui.get(0));
         return first == null ? null : Json.str(first.get("uhs"));
+    }
+
+    /** 提取 XSTS 的 XUID（{@code DisplayClaims.xui[0].xid}）。 */
+    private static String xuiXid(Map<String, Object> xsts) {
+        Map<String, Object> display = Json.obj(xsts.get("DisplayClaims"));
+        if (display == null) {
+            return "";
+        }
+        List<Object> xui = Json.list(display.get("xui"));
+        if (xui == null || xui.isEmpty()) {
+            return "";
+        }
+        Map<String, Object> first = Json.obj(xui.get(0));
+        String xid = first == null ? null : Json.str(first.get("xid"));
+        return xid == null ? "" : xid;
     }
 
     /** 提取 XSTS 的 XErr 并转成中文提示。 */

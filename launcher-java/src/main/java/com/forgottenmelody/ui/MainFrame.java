@@ -548,6 +548,7 @@ public final class MainFrame extends JFrame {
             @Override
             public void run() {
                 final List<String> local = MinecraftLauncher.scanLocalVersions(dir);
+                final List<String> broken = MinecraftLauncher.scanIncompleteVersions(dir);
                 SwingUtilities.invokeLater(new Runnable() {
                     @Override
                     public void run() {
@@ -567,10 +568,18 @@ public final class MainFrame extends JFrame {
                                 config.save();
                             }
                         }
+                        if (!broken.isEmpty()) {
+                            log("发现 " + broken.size() + " 个未完成安装的版本：" + broken
+                                    + "（可在「切换版本 → 校验/修复」补齐）");
+                        }
                         versionsButton.setHint(local.isEmpty()
-                                ? "尚未安装任何版本" : local.size() + " 个版本已安装");
+                                ? "尚未安装任何版本" : local.size() + " 个版本已安装"
+                                        + (broken.isEmpty() ? "" : " · " + broken.size() + " 个待修复"));
                         updateLaunchHint();
-                        if (local.isEmpty()) {
+                        if (local.isEmpty() && !broken.isEmpty()) {
+                            setStatus("有 " + broken.size() + " 个版本未完成安装，请打开「切换版本」校验修复",
+                                    Theme.STATUS_BUSY);
+                        } else if (local.isEmpty()) {
                             setStatus("未找到已安装版本，请打开「切换版本」下载",
                                     Theme.STATUS_BUSY);
                         } else {

@@ -168,6 +168,31 @@ pub fn install(opts: &InstallOptions, rep: &dyn Reporter) -> Result<InstallResul
             push_task_raw(&mut tasks, dest.clone(), entry_size, entry_sha1, mirror, official,
                 lib.name.clone());
             native_jars.push(dest);
+            // 旧版库有时还声明一个占位主构件（如 lwjgl-platform 的 22 字节 jar），
+            // 官方启动器会下载它；补上以免完整性校验把正常安装判成损坏。
+            if let Some(artifact) = lib.artifact.clone() {
+                let main_path = if artifact.path.is_empty() {
+                    lib.maven_path(None)
+                } else {
+                    Some(artifact.path.clone())
+                };
+                if let Some(main_path) = main_path {
+                    let main_official = if artifact.url.is_empty() {
+                        lib.maven_url(None, &SourceConfig::official()).unwrap_or_default()
+                    } else {
+                        artifact.url.clone()
+                    };
+                    let main_mirror = if artifact.url.is_empty() {
+                        lib.maven_url(None, &opts.source).unwrap_or_default()
+                    } else {
+                        opts.source.rewrite(&artifact.url)
+                    };
+                    if !main_official.is_empty() {
+                        push_task_raw(&mut tasks, lib_dir.join(main_path), artifact.size,
+                            artifact.sha1.clone(), main_mirror, main_official, lib.name.clone());
+                    }
+                }
+            }
         } else if modern_natives {
             let classifier = name_classifier.unwrap_or_default();
             let artifact = lib.artifact.clone();

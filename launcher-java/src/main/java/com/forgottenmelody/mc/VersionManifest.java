@@ -4,6 +4,10 @@ import com.forgottenmelody.download.HttpUtil;
 import com.forgottenmelody.download.NativeCore;
 import com.forgottenmelody.util.Json;
 
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -63,7 +67,7 @@ public final class VersionManifest {
                 // 回退到 Java 实现
             }
         }
-        String text = HttpUtil.getString(source.versionManifestUrl());
+        String text = loadManifestText(source);
         Object root = Json.parse(text);
         Map<String, Object> m = Json.obj(root);
         if (m == null) {
@@ -91,6 +95,88 @@ public final class VersionManifest {
             result.add(new Entry(id, type, url));
         }
         return result;
+    }
+
+    /**
+     * 拉取清单正文：先直连（带 3 次重试），失败后回退到本地缓存。
+     *
+     * <p>Mojang / BMCLAPI 的清单地址偶尔会 `Connection reset` 或读超时，
+     * 只因为一次抖动就让整个版本安装失败体验很差；清单本身变化很慢，
+     * 因此成功时写一份缓存，网络不可用时用缓存继续解析版本 JSON 地址。
+     */
+    private static String loadManifestText(DownloadSource source) throws Exception {
+        IOException last = null;
+        for (int attempt = 0; attempt < 3; attempt++) {
+            try {
+                String text = HttpUtil.getString(source.versionManifestUrl());
+                saveCache(source, text);
+                return text;
+            } catch (IOException e) {
+                last = e;
+                if (attempt < 2) {
+                    try {
+                        Thread.sleep(600L + attempt * 900L);
+                    } catch (InterruptedException ie) {
+                        Thread.currentThread().interrupt();
+                        break;
+                    }
+                }
+            }
+        }
+        String cached = readCache(source);
+        if (cached != null) {
+            return cached;
+        }
+        throw last == null ? new IOException("版本清单下载失败") : last;
+    }
+
+    private static File cacheFile(DownloadSource source) {
+        File dir = new File(new File(System.getProperty("user.home"), ".forgotten-melody"), "cache");
+        return new File(dir, "manifest_" + source.id + ".json");
+    }
+
+    private static void saveCache(DownloadSource source, String text) {
+        File file = cacheFile(source);
+        File dir = file.getParentFile();
+        if (dir != null && !dir.isDirectory() && !dir.mkdirs()) {
+            return;
+        }
+        try {
+            FileOutputStream out = new FileOutputStream(file);
+            try {
+                out.write(text.getBytes("UTF-8"));
+            } finally {
+                out.close();
+            }
+        } catch (IOException ignored) {
+            // 缓存失败不影响本次解析。
+        }
+    }
+
+    private static String readCache(DownloadSource source) {
+        File file = cacheFile(source);
+        if (!file.isFile() || file.length() < 1024) {
+            return null;
+        }
+        try {
+            FileInputStream in = new FileInputStream(file);
+            try {
+                byte[] buf = new byte[(int) file.length()];
+                int off = 0;
+                while (off < buf.length) {
+                    int n = in.read(buf, off, buf.length - off);
+                    if (n < 0) {
+                        break;
+                    }
+                    off += n;
+                }
+                return new String(buf, 0, off, "UTF-8");
+            } finally {
+                in.close();
+            }
+        } catch (Exception e) {
+            return null;
+        }
     }
 
     /** 优先使用 Rust 核心拉取清单；失败返回 null 以便回退。 */

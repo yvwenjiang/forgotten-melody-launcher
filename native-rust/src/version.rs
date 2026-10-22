@@ -117,6 +117,21 @@ impl Platform {
     }
 }
 
+/// 规则里的 arch 取值：x86 / x86_64 / arm64。
+pub fn arch_name() -> String {
+    let arch = std::env::consts::ARCH;
+    if arch.contains("aarch64") || arch.contains("arm64") {
+        return "arm64".to_string();
+    }
+    if arch == "x86" || arch.starts_with("i6") {
+        return "x86".to_string();
+    }
+    if arch.starts_with("arm") {
+        return "arm32".to_string();
+    }
+    "x86_64".to_string()
+}
+
 /// 单个可下载文件。
 #[derive(Clone, Debug)]
 pub struct Download {
@@ -189,19 +204,26 @@ impl Library {
 
     /// 与官方启动器一致：最后一条匹配规则决定 allow/disallow。
     pub fn applies(&self, os: &str) -> bool {
+        self.applies_with_arch(os, &arch_name())
+    }
+
+    /// 同上，但显式指定架构（便于测试）。
+    pub fn applies_with_arch(&self, os: &str, arch: &str) -> bool {
         if self.rules.is_empty() {
             return true;
         }
         let mut allowed = false;
         for rule in &self.rules {
             let action = rule.str_or("action", "allow");
-            let os_name = rule
-                .get("os")
-                .and_then(|o| o.get("name"))
-                .and_then(|n| n.as_str());
+            let os_obj = rule.get("os");
+            let os_name = os_obj.and_then(|o| o.get("name")).and_then(|n| n.as_str());
+            let os_arch = os_obj.and_then(|o| o.get("arch")).and_then(|n| n.as_str());
             let matches = match os_name {
                 None => true,
                 Some(name) => name == os,
+            } && match os_arch {
+                None => true,
+                Some(a) => a == arch,
             };
             // 只处理 os 规则；features 规则在库判定中视为启用。
             if matches {
@@ -544,6 +566,18 @@ mod tests {
             .filter_map(|v| v.as_str())
             .collect();
         assert_eq!(game, vec!["--username", "${auth_player_name}"]);
+    }
+
+    #[test]
+    fn arch_rules_are_honoured() {
+        let lib = Library {
+            name: "org.lwjgl:lwjgl:3.4.1".into(),
+            rules: vec![Value::parse(r#"{"action":"allow","os":{"arch":"x86"}}"#).expect("rule")],
+            ..Library::default()
+        };
+        assert!(lib.applies_with_arch("linux", "x86"));
+        assert!(!lib.applies_with_arch("linux", "x86_64"));
+        assert!(!lib.applies_with_arch("linux", "arm64"));
     }
 
     #[test]

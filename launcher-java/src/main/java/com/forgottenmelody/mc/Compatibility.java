@@ -150,9 +150,15 @@ public final class Compatibility {
         }
 
         // 客户端 jar：本版本目录或继承父版本目录至少有一个 jar。
-        if (!hasClientJar(gameDir, versionId, info, 0)) {
-            r.issues.add(new Issue(true, "客户端 jar 缺失，请重新下载该版本（或检查 versions/"
-                    + versionId + "/ 目录）。"));
+        File clientJar = findClientJar(gameDir, versionId, info, 0);
+        long expectedSize = expectedClientSize(gameDir, versionId, info, 0);
+        if (clientJar == null) {
+            r.issues.add(new Issue(true, "客户端 jar 缺失，请在版本管理中「校验/修复」重新下载"
+                    + "（versions/" + versionId + "/）。"));
+        } else if (expectedSize > 0 && clientJar.length() != expectedSize) {
+            r.issues.add(new Issue(true, "客户端 jar 大小与清单不符（期望 " + expectedSize
+                    + "，实际 " + clientJar.length() + "），文件可能不完整或已损坏；"
+                    + "请在版本管理中「校验/修复」重新下载。", true));
         }
 
         if (java == null) {
@@ -339,23 +345,40 @@ public final class Compatibility {
         }
     }
 
-    private static boolean hasClientJar(File gameDir, String id, VersionInfo vi, int depth) {
+    /** 找到实际使用的客户端 jar（子版本优先，其次沿 inheritsFrom 向上）。 */
+    private static File findClientJar(File gameDir, String id, VersionInfo vi, int depth) {
         File dir = new File(new File(gameDir, "versions"), id);
         File[] files = dir.listFiles();
         if (files != null) {
             for (File f : files) {
                 if (f.isFile() && f.getName().toLowerCase().endsWith(".jar")
                         && !f.getName().toLowerCase().contains("natives")) {
-                    return true;
+                    return f;
                 }
             }
         }
         if (vi != null && vi.inheritsFrom != null && !vi.inheritsFrom.isEmpty() && depth < 8) {
             VersionInfo parent = readVersion(new File(new File(new File(gameDir, "versions"),
                     vi.inheritsFrom), vi.inheritsFrom + ".json"));
-            return hasClientJar(gameDir, vi.inheritsFrom, parent, depth + 1);
+            return findClientJar(gameDir, vi.inheritsFrom, parent, depth + 1);
         }
-        return false;
+        return null;
+    }
+
+    /** 清单声明的客户端 jar 大小；子版本没有 client 构件时取父版本。 */
+    private static long expectedClientSize(File gameDir, String id, VersionInfo vi, int depth) {
+        if (vi == null) {
+            return 0;
+        }
+        if (vi.clientSize > 0) {
+            return vi.clientSize;
+        }
+        if (vi.inheritsFrom != null && !vi.inheritsFrom.isEmpty() && depth < 8) {
+            VersionInfo parent = readVersion(new File(new File(new File(gameDir, "versions"),
+                    vi.inheritsFrom), vi.inheritsFrom + ".json"));
+            return expectedClientSize(gameDir, vi.inheritsFrom, parent, depth + 1);
+        }
+        return 0;
     }
 
     private static boolean needsNatives(VersionInfo vi) {

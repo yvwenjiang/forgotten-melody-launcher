@@ -32,6 +32,8 @@ public final class Account {
     public final String name;         // 离线：玩家名；正版：Minecraft 档案名
     public final String uuid;         // 离线：派生 UUID；正版：Mojang UUID（无连字符）
     public final String accessToken;  // 离线：空；正版：Minecraft 服务令牌
+    public String xuid = "";          // 正版：XUID（1.20.5+ 启动参数使用）
+    public String clientId = "";      // 正版：登录用的微软客户端 ID
 
     public Account(Type type, String name, String uuid, String accessToken) {
         this.type = type == null ? Type.OFFLINE : type;
@@ -51,14 +53,21 @@ public final class Account {
 
     /** 由微软登录结果创建正版账号。 */
     public static Account microsoft(AuthResult result) {
-        return new Account(Type.MICROSOFT, result.playerName, result.uuid, result.accessToken);
+        Account account = new Account(Type.MICROSOFT, result.playerName, result.uuid,
+                result.accessToken);
+        account.xuid = result.xuid == null ? "" : result.xuid;
+        account.clientId = result.clientId == null ? "" : result.clientId;
+        return account;
     }
 
     /** 转成启动游戏所需的 {@link AuthResult}。 */
     public AuthResult toAuthResult() {
         String userType = type == Type.MICROSOFT ? "msa" : "mojang";
-        return new AuthResult(accessToken, "", uuid, name, userType,
+        AuthResult result = new AuthResult(accessToken, "", uuid, name, userType,
                 new LinkedHashMap<String, String>());
+        result.xuid = xuid == null ? "" : xuid;
+        result.clientId = clientId == null ? "" : clientId;
+        return result;
     }
 
     /** 是否代表同一个账号（同类型 + 同名），用于更新而非重复添加。 */
