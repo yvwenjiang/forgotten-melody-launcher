@@ -16,7 +16,13 @@ import java.awt.RenderingHints;
  */
 final class RetroComboUI extends BasicComboBoxUI {
 
-    private static final int ARC = 4;
+    /** 直角边框。 */
+    private static final int ARC = 0;
+
+    @Override
+    protected javax.swing.plaf.basic.ComboPopup createPopup() {
+        return RetroComboPopup.create(comboBox);
+    }
 
     @Override
     protected JButton createArrowButton() {

@@ -51,8 +51,6 @@ public final class RetroFrame extends JFrame {
     private final JLabel watermark;
     private final RetroButton launchButton;
     private final JComponent backgroundLayer;
-    private final JComponent frostLayer;
-    private BufferedImage frostCache;
     private final JLabel closeLabel;
     private final JPanel actionPanel;
     private final JLabel openDirLabel;
@@ -85,19 +83,6 @@ public final class RetroFrame extends JFrame {
         bg.setBounds(0, 0, getWidth(), getHeight());
         backgroundLayer = bg;
         layers.add(bg, Integer.valueOf(0));
-
-        // 全屏毛玻璃层：2014 界面的所有按钮/面板都叠在它上面，
-        // 因此整页看起来是「亚克力材质」。
-        JComponent frost = new JComponent() {
-            @Override
-            protected void paintComponent(Graphics g) {
-                paintGlobalFrost((Graphics2D) g);
-            }
-        };
-        frost.setOpaque(false);
-        frost.setBounds(0, 0, getWidth(), getHeight());
-        frostLayer = frost;
-        layers.add(frost, Integer.valueOf(50));
 
         ui.setOpaque(false);
         ui.setBounds(0, 0, getWidth(), getHeight());
@@ -179,7 +164,7 @@ public final class RetroFrame extends JFrame {
         ui.add(versionCombo);
 
         JLabel openDir = new JLabel("打开目录");
-        openDir.setFont(Theme.font(Font.PLAIN, 14f));
+        openDir.setFont(Theme.font(Font.BOLD, 18f));
         openDir.setForeground(Color.WHITE);
         openDirLabel = openDir;
         openDir.setHorizontalAlignment(JLabel.RIGHT);
@@ -258,7 +243,6 @@ public final class RetroFrame extends JFrame {
             return;
         }
         backgroundLayer.setBounds(0, 0, w, h);
-        frostLayer.setBounds(0, 0, w, h);
         ui.setBounds(0, 0, w, h);
         frosted.setBounds(0, 0, w, h);
         if (closeLabel != null) {
@@ -337,7 +321,6 @@ public final class RetroFrame extends JFrame {
                 BufferedImage.TYPE_INT_RGB);
         Graphics2D g = img.createGraphics();
         paintBackground(g);
-        paintGlobalFrost(g);
         g.dispose();
         return img;
     }
@@ -348,28 +331,6 @@ public final class RetroFrame extends JFrame {
      * <p>切换动画只覆盖右下角，背景必须“看起来没动”，所以这里的缩放与压暗
      * 参数与 {@link MainFrame} 的 BackgroundPanel 保持一致。
      */
-    /** 全屏毛玻璃：背景快照 → 缩小模糊 → 拉回 + rgba(255,255,255,0.35)。 */
-    private void paintGlobalFrost(Graphics2D g) {
-        int w = getWidth();
-        int h = getHeight();
-        if (w <= 0 || h <= 0) {
-            return;
-        }
-        if (frostCache == null || frostCache.getWidth() != w || frostCache.getHeight() != h) {
-            BufferedImage base = new BufferedImage(w, h, BufferedImage.TYPE_INT_RGB);
-            Graphics2D bg = base.createGraphics();
-            paintBackground(bg);
-            bg.dispose();
-            frostCache = FrostedOverlay.blur(base, w, h, 6);
-        }
-        if (frostCache != null) {
-            g.drawImage(frostCache, 0, 0, null);
-        }
-        // 更轻的毛玻璃：只提亮一点，保留背景细节
-        g.setColor(new Color(255, 255, 255, 40));
-        g.fillRect(0, 0, w, h);
-    }
-
     private void paintBackground(Graphics2D g) {
         int w = getWidth();
         int h = getHeight();

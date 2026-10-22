@@ -18,7 +18,8 @@ import java.awt.event.MouseEvent;
  */
 final class RetroButton extends JButton {
 
-    private static final int ARC = 4;
+    /** 直角边框：2014 界面不使用圆角。 */
+    private static final int ARC = 0;
     private static final Color TEXT = new Color(0x11, 0x18, 0x27);
 
     private boolean hover;

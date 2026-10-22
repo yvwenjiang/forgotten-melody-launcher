@@ -187,9 +187,10 @@ OptiFabric）→ 生成继承加载器版本的版本 JSON，启动时 `--gameDi
 1280×720 无边框的 2014 风格主界面（全部用 JDK 8 自带 Swing/Java2D 绘制）：
 
 - 背景图按 cover 方式铺满（`bgskin.jpg`，可用 `retro-background.jpg` 覆盖），
-  叠一层**轻量全屏毛玻璃**（6px 模糊 + `rgba(255,255,255,0.16)`，保留背景细节）；
-  按钮/下拉为亚克力面板（`rgba(255,255,255,0.46)`，悬停 0.59 / 按下 0.73）；
-  右上角 ✕、左下角红色等宽水印（无侧边栏）；
+  **背景本身不再加毛玻璃**（只保留与新版一致的压暗渐变，画面保持清晰）；
+  按钮/下拉各自使用**直角**亚克力面板（`rgba(255,255,255,0.46)`，悬停 0.59 / 按下 0.73），
+  版本下拉的弹出列表也是亚克力底 + 白色直角边（列表文字同样落在玻璃面上）；
+  右上角 ✕、左下角红色等宽水印（无侧边栏），「打开目录」为 18px 白色粗体带阴影；
 - 右下角「启动游戏」200×90 + 「更新及下载」「设置」两个 120×38 按钮；
   下方版本下拉与「启动游戏」**同宽 200**、左边缘对齐（间距 10px，更紧凑），
   且**不显示下拉箭头按钮**；右侧「打开目录」120 宽、右边缘与上面的按钮区对齐；
@@ -387,9 +388,9 @@ Windows 上的 PowerShell 构建：
   `panic = "abort"` 下 `catch_unwind` 实际不生效（进程直接终止）。本实现的真正防护是
   「库代码内零 panic」——全程 `match` / `?` 显式错误处理，`unwrap`/`expect` 禁用；
   `catch_unwind` 仅作为 dev 构建（默认 unwind）下的额外兜底保留，并已在 `lib.rs` 注释中说明。
-- **体积（实测）**：单文件 `dist/windows/忘却的旋律.exe` **582631 B（569 KB）**
-  （内含 `launcher.exe.jar` + Launch4j 头/图标）；Linux `launcher.jar` 319537 B +
-  `libmc_download.so` 419192 B + `run.sh` 233 B = **738962 B（722 KB）**。手段：
+- **体积（实测）**：单文件 `dist/windows/忘却的旋律.exe` **582997 B（569 KB）**
+  （内含 `launcher.exe.jar` + Launch4j 头/图标）；Linux `launcher.jar` 319903 B +
+  `libmc_download.so` 419192 B + `run.sh` 233 B = **739328 B（722 KB）**。手段：
   - `scripts/packjar.py`：除 `Boot` 与 `OptiFineHeadless` 外的全部 class 拼成一条
     Deflate 流（`classes.bin`），避免每个 class 独立压缩常量池；`Boot` 在启动时解包并
     用自定义类加载器加载（约 330 KB → 240 KB）。
