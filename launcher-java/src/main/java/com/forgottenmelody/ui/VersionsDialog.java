@@ -781,6 +781,7 @@ public final class VersionsDialog extends JDialog {
         JavaRuntime installerJava = JavaRuntime.forVersion(config.getJavaPath(),
                 Compatibility.requiredJava(gameDir, mc));
         cfg.javaPath = installerJava == null ? config.getJavaPath() : installerJava.path;
+        cfg.java64 = installerJava == null || installerJava.x64;
         cfg.versionId = mc;
         cfg.versionType = config.getVersionType();
         cfg.memoryMB = config.getMemoryMb();

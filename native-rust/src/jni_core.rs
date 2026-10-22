@@ -173,6 +173,7 @@ pub extern "system" fn Java_com_forgottenmelody_download_NativeCore_nativeInstal
                         source: SourceConfig::from_json(&source_json),
                         platform: Platform {
                             os: cfg.str_or("platformOs", &Platform::current().os),
+                            arch: cfg.str_or("arch", &Platform::current().arch),
                         },
                         concurrency: cfg.i64_or("concurrency", 8).clamp(1, 64) as usize,
                         verify_sha1: cfg.bool_or("verifySha1", true),

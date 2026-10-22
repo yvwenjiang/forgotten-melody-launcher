@@ -60,6 +60,8 @@ public final class MinecraftLauncher {
         public int segments = 4;
         public AuthResult auth;
         public DownloadSource source = DownloadSources.OFFICIAL;
+        /** 运行游戏的 Java 是否为 64 位（老版本 natives 的 ${arch} 占位符需要）。 */
+        public boolean java64 = true;
     }
 
     private MinecraftLauncher() {
@@ -311,6 +313,7 @@ public final class MinecraftLauncher {
         m.put("concurrency", Integer.valueOf(Math.max(1, cfg.segments)));
         m.put("verifySha1", Boolean.TRUE);
         m.put("platformOs", osName());
+        m.put("arch", cfg.java64 ? "x86_64" : "x86");
         m.put("source", cfg.source.toJson());
         return Json.stringify(m);
     }
@@ -338,7 +341,8 @@ public final class MinecraftLauncher {
         if (clientJar != null) {
             classpath.add(clientJar);
         }
-        classpath.addAll(downloadLibraries(gameDir, vi, nativesDir, listener, cancel, cfg.source, cfg.segments));
+        classpath.addAll(downloadLibraries(gameDir, vi, nativesDir, listener, cancel, cfg.source,
+                cfg.segments, cfg.java64));
 
         // 4. 资源文件
         File assetsRoot = downloadAssets(gameDir, vi, listener, cancel, cfg.source, cfg.segments);
@@ -491,7 +495,7 @@ public final class MinecraftLauncher {
 
     private static List<File> downloadLibraries(File gameDir, VersionInfo vi, File nativesDir,
                                                 Listener l, HttpUtil.CancelCheck cancel, DownloadSource source,
-                                                int segments)
+                                                int segments, boolean x64)
             throws Exception {
         File libDir = new File(gameDir, "libraries");
         List<File> classpath = new ArrayList<File>();
@@ -506,8 +510,15 @@ public final class MinecraftLauncher {
             boolean modernNatives = nameClassifier != null && nameClassifier.startsWith("natives-");
             if (!lib.natives.isEmpty()) {
                 // 旧版 natives：classifiers 形式（1.6–1.18）。
-                String classifierKey = lib.natives.get(os);
+                // 1.7.10 的 twitch-platform 等用 ${arch} 表示 32/64 位，必须先替换，
+                // 否则会去下载一个不存在的 `${arch}` 文件名并无限重试。
+                String classifierKey = nativeClassifierName(lib.natives.get(os), x64);
                 if (classifierKey == null) {
+                    continue;
+                }
+                if (classifierKey.contains("${")) {
+                    // 未知占位符：跳过而不是去下载一个不存在的文件名（会一直重试）。
+                    l.onLog("跳过无法解析的原生库分类器：" + classifierKey + "（" + lib.name + "）");
                     continue;
                 }
                 VersionInfo.Download d = lib.classifiers.get(classifierKey);
@@ -574,6 +585,14 @@ public final class MinecraftLauncher {
             }
         }
         throw last;
+    }
+
+    /** 把 natives 分类器里的 {@code ${arch}} / {@code ${arch32}} 换成实际位数。 */
+    static String nativeClassifierName(String raw, boolean x64) {
+        if (raw == null) {
+            return null;
+        }
+        return raw.replace("${arch}", x64 ? "64" : "32").replace("${arch32}", "32");
     }
 
     private static String classifierFromName(String name) {

@@ -444,11 +444,7 @@ public final class VersionIntegrity {
     }
 
     private static String nativeClassifier(VersionInfo.Library lib, String os) {
-        String key = lib.natives.get(os);
-        if (key == null) {
-            return null;
-        }
-        return key.replace("${arch}", "64").replace("${arch32}", "32");
+        return MinecraftLauncher.nativeClassifierName(lib.natives.get(os), true);
     }
 
     private static String mavenPath(VersionInfo.Library lib, String classifier) {

@@ -657,6 +657,7 @@ public final class MainFrame extends JFrame {
         final MinecraftLauncher.Config cfg = new MinecraftLauncher.Config();
         cfg.gameDir = gameDir;
         cfg.javaPath = java == null ? config.getJavaPath() : java.path;
+        cfg.java64 = java == null || java.x64;
         cfg.versionId = version;
         cfg.instanceDir = instanceDirOf(version);
         cfg.versionType = config.getVersionType();

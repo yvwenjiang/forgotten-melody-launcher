@@ -137,7 +137,11 @@ pub fn install(opts: &InstallOptions, rep: &dyn Reporter) -> Result<InstallResul
             .map(|c| c.starts_with("natives-"))
             .unwrap_or(false);
 
-        if let Some(classifier_key) = lib.native_classifier(&opts.platform.os) {
+        if let Some(classifier_key) = lib.native_classifier(&opts.platform) {
+            if classifier_key.contains("${") {
+                rep.log(&format!("跳过无法解析的原生库分类器：{}（{}）", classifier_key, lib.name));
+                continue;
+            }
             // 旧式 natives（1.6–1.18）：classifiers 形式。
             let entry = lib
                 .classifiers

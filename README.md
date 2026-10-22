@@ -163,6 +163,12 @@ OptiFabric）→ 生成继承加载器版本的版本 JSON，启动时 `--gameDi
 22 项启动命令无残留占位符。同时修复了派生版本（整合包/组合版本）找不到客户端 jar 的问题：
 现在会沿 `inheritsFrom` 复用父版本客户端，不再重复下载 20 MB。
 
+**1.7.x 下载卡住修复**：1.7.10 的 `twitch-platform` / `twitch-external-platform` 用
+`natives-windows-${arch}` 表示 32/64 位原生库，之前没有替换占位符，会去请求
+`...-natives-windows-${arch}.jar`（404）并反复重试，表现为「一直卡在下载」。
+现在按运行游戏的 Java 位数替换为 `-64` / `-32`（Java 与 Rust 两条链路都修），
+无法解析的占位符会跳过并写日志，而不是无限重试。
+
 **报错分析**：`mc.LogAnalyzer` 把常见日志模式翻译成中文结论 + 建议（Java 版本过低、
 内存不足、缺 Fabric API、模组依赖缺失/冲突、Mixin 不兼容、客户端 jar 缺失、原生库缺失、
 显卡/OpenGL、JVM 崩溃、端口占用、配置损坏、重复模组、下载失败）。「运行日志」窗口新增
@@ -269,9 +275,9 @@ Linux/macOS（开发联调）：
   `panic = "abort"` 下 `catch_unwind` 实际不生效（进程直接终止）。本实现的真正防护是
   「库代码内零 panic」——全程 `match` / `?` 显式错误处理，`unwrap`/`expect` 禁用；
   `catch_unwind` 仅作为 dev 构建（默认 unwind）下的额外兜底保留，并已在 `lib.rs` 注释中说明。
-- **体积（实测）**：Windows `launcher.jar` 279911 B + `mc_download.dll` 313856 B + `run.bat`
-  70 B = **593837 B（580 KB）**；Linux `launcher.jar` 279911 B + `libmc_download.so`
-  414248 B = **694392 B（678 KB）**（原 731 KB）。手段：
+- **体积（实测）**：Windows `launcher.jar` 280248 B + `mc_download.dll` 315392 B + `run.bat`
+  70 B = **595710 B（582 KB）**；Linux `launcher.jar` 280248 B + `libmc_download.so`
+  416032 B = **696513 B（680 KB）**。手段：
   - `scripts/packjar.py`：除 `Boot` 与 `OptiFineHeadless` 外的全部 class 拼成一条
     Deflate 流（`classes.bin`），避免每个 class 独立压缩常量池；`Boot` 在启动时解包并
     用自定义类加载器加载（约 330 KB → 240 KB）。
@@ -404,7 +410,10 @@ Rust release profile 已启用 `opt-level="z"`、`lto=true`、`codegen-units=1`�
 - [x] 模组管理对话框：列出模组元数据、启用状态与计数，按钮可用性正确
 - [x] 打包 JAR：`Boot.verifyAll()` 定义全部 201 个类、`NativeCore.isAvailable()=true`、
   离屏渲染 945×582 正常、`OptiFineHeadless` 仍可被子进程直接启动
-- [x] 体积：Windows 合计 593837 B（580 KB）；Linux 合计 694392 B（678 KB，so 414248 B）
+- [x] 体积：Windows 合计 595710 B（582 KB）；Linux 合计 696513 B（680 KB，so 416032 B）
+- [x] 1.7.10 原生库占位符：`natives-windows-${arch}` → `-64`/`-32`
+  （twitch-platform / twitch-external-platform 实测下载 463390 B / 7457619 B，解压 14 个 dll）
+- [x] Rust `resolve_arch` 单测（64/32/无占位符三种输入），cargo test 14 项
 - [x] 已安装实例依赖补全：只放 JEI 一个 jar → 点「补全依赖」自动补装
   Fabric API + MezzConfig，`unresolved=[]`
 - [x] 加载器 + OptiFine 组合安装：Forge 1.12.2 + HD_U_G5 → 生成

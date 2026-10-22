@@ -99,6 +99,8 @@ fn map_host(url: &str, host: &str, target_base: &str) -> Option<String> {
 #[derive(Clone, Debug)]
 pub struct Platform {
     pub os: String,
+    /// 目标架构：`x86_64` / `x86` / `arm64`，用于替换老版本 natives 里的 `${arch}`。
+    pub arch: String,
 }
 
 impl Platform {
@@ -113,6 +115,7 @@ impl Platform {
         };
         Platform {
             os: name.to_string(),
+            arch: std::env::consts::ARCH.to_string(),
         }
     }
 }
@@ -152,13 +155,21 @@ pub struct Library {
     pub rules: Vec<Value>,
 }
 
+/// 替换老版本 natives 里的 `${arch}`（1.7.10 的 twitch-platform 等）。
+pub fn resolve_arch(classifier: &str, platform: &Platform) -> String {
+    let is64 = platform.arch.contains("64");
+    classifier
+        .replace("${arch}", if is64 { "64" } else { "32" })
+        .replace("${arch32}", "32")
+}
+
 impl Library {
     /// 旧式 natives 分类器（`natives.windows = "natives-windows"`）。
-    pub fn native_classifier(&self, os: &str) -> Option<String> {
+    pub fn native_classifier(&self, platform: &Platform) -> Option<String> {
         self.natives
             .iter()
-            .find(|(k, _)| k == os)
-            .map(|(_, v)| v.clone())
+            .find(|(k, _)| *k == platform.os)
+            .map(|(_, v)| resolve_arch(v, platform))
     }
 
     /// 新版 natives：name 第 4 段为 `natives-*`。
@@ -566,6 +577,27 @@ mod tests {
             .filter_map(|v| v.as_str())
             .collect();
         assert_eq!(game, vec!["--username", "${auth_player_name}"]);
+    }
+
+    #[test]
+    fn old_natives_arch_placeholder() {
+        let platform = Platform {
+            os: "windows".into(),
+            arch: "x86_64".into(),
+        };
+        assert_eq!(
+            resolve_arch("natives-windows-${arch}", &platform),
+            "natives-windows-64"
+        );
+        let platform32 = Platform {
+            os: "windows".into(),
+            arch: "x86".into(),
+        };
+        assert_eq!(
+            resolve_arch("natives-windows-${arch}", &platform32),
+            "natives-windows-32"
+        );
+        assert_eq!(resolve_arch("natives-linux", &platform), "natives-linux");
     }
 
     #[test]
