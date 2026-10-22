@@ -30,6 +30,8 @@ public final class BulkDownload {
     /** 一个待下载文件。 */
     public static final class Item {
         public String url;
+        /** 备用地址（镜像失败时回退官方）；为空表示不重试。 */
+        public String fallbackUrl;
         public File dest;
         public long size;
         public String sha1;
@@ -131,7 +133,21 @@ public final class BulkDownload {
                                 && !parent.isDirectory()) {
                             throw new IOException("无法创建目录：" + parent);
                         }
-                        HttpUtil.downloadToFile(item.url, item.dest, perFile, combined);
+                        try {
+                            HttpUtil.downloadToFile(item.url, item.dest, perFile, combined);
+                        } catch (IOException first) {
+                            if (item.fallbackUrl == null || item.fallbackUrl.isEmpty()
+                                    || item.fallbackUrl.equals(item.url)) {
+                                throw first;
+                            }
+                            if (combined.isCancelled()) {
+                                throw first;
+                            }
+                            if (item.dest.isFile()) {
+                                item.dest.delete();
+                            }
+                            HttpUtil.downloadToFile(item.fallbackUrl, item.dest, perFile, combined);
+                        }
                         if (item.size > 0 && item.dest.length() != item.size) {
                             item.dest.delete();
                             throw new IOException("文件大小不符：" + item.dest.getName());

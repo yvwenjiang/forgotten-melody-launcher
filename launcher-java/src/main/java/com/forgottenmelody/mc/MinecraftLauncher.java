@@ -498,64 +498,134 @@ public final class MinecraftLauncher {
                                                 int segments, boolean x64)
             throws Exception {
         File libDir = new File(gameDir, "libraries");
-        List<File> classpath = new ArrayList<File>();
         String os = osName();
+        int threads = Math.max(4, Math.min(16, segments > 1 ? segments : 8));
+
+        // 第一遍：规划所有需要下载的文件（旧版本每个 jar 都要串行下载，慢网络上非常耗时）。
+        java.util.List<BulkDownload.Item> items = new java.util.ArrayList<BulkDownload.Item>();
+        if (findClientJar(new File(gameDir, "versions"), vi.id, 0) == null
+                && vi.clientUrl != null && !vi.clientUrl.isEmpty()) {
+            // 客户端 jar 已在 prepareJava 里单独处理，这里不重复。
+        }
         for (VersionInfo.Library lib : vi.libraries) {
             if (!libraryApplies(lib, os)) {
                 continue;
             }
-            // 新版 natives：classifier 直接位于 name 第 4 段（如 lwjgl:...:3.3.1:natives-linux），
-            // 构件本身即 natives jar（downloads.artifact），需解压而非加入 classpath。
             String nameClassifier = classifierFromName(lib.name);
             boolean modernNatives = nameClassifier != null && nameClassifier.startsWith("natives-");
             if (!lib.natives.isEmpty()) {
-                // 旧版 natives：classifiers 形式（1.6–1.18）。
-                // 1.7.10 的 twitch-platform 等用 ${arch} 表示 32/64 位，必须先替换，
-                // 否则会去下载一个不存在的 `${arch}` 文件名并无限重试。
                 String classifierKey = nativeClassifierName(lib.natives.get(os), x64);
-                if (classifierKey == null) {
-                    continue;
-                }
-                if (classifierKey.contains("${")) {
-                    // 未知占位符：跳过而不是去下载一个不存在的文件名（会一直重试）。
-                    l.onLog("跳过无法解析的原生库分类器：" + classifierKey + "（" + lib.name + "）");
+                if (classifierKey == null || classifierKey.contains("${")) {
                     continue;
                 }
                 VersionInfo.Download d = lib.classifiers.get(classifierKey);
                 String path = (d != null && d.path != null) ? d.path : mavenPath(lib, classifierKey);
-                String official = (d != null && d.url != null) ? d.url : mavenUrl(lib, classifierKey, DownloadSources.OFFICIAL);
-                String url = (d != null && d.url != null) ? source.rewrite(d.url) : mavenUrl(lib, classifierKey, source);
-                long size = d != null ? d.size : 0;
-                File jar = new File(libDir, path);
-                downloadIfNeeded(url, official, jar, size, segments, l, cancel);
-                extractNatives(jar, nativesDir, l);
-                // 部分旧版库（如 lwjgl-platform）同时声明了一个占位主构件，
-                // 官方启动器会下载它；补上以免完整性校验误报。
+                String official = (d != null && d.url != null) ? d.url
+                        : mavenUrl(lib, classifierKey, DownloadSources.OFFICIAL);
+                String url = (d != null && d.url != null) ? source.rewrite(d.url)
+                        : mavenUrl(lib, classifierKey, source);
+                if (path == null) {
+                    continue;
+                }
+                BulkDownload.Item item = new BulkDownload.Item(url, new File(libDir, path),
+                        d != null ? d.size : 0, d != null ? d.sha1 : null);
+                item.fallbackUrl = official;
+                item.label = path;
+                items.add(item);
+                // 旧版库的占位主构件（如 lwjgl-platform 22 字节 jar）
                 if (lib.artifactPath != null || lib.artifactUrl != null) {
                     String mainPath = lib.artifactPath != null ? lib.artifactPath : mavenPath(lib, null);
-                    String mainOfficial = lib.artifactUrl != null ? lib.artifactUrl
-                            : mavenUrl(lib, null, DownloadSources.OFFICIAL);
-                    String mainUrl = lib.artifactUrl != null ? source.rewrite(lib.artifactUrl)
-                            : mavenUrl(lib, null, source);
                     if (mainPath != null) {
-                        downloadIfNeeded(mainUrl, mainOfficial, new File(libDir, mainPath),
-                                lib.artifactSize, segments, l, cancel);
+                        String mainOfficial = lib.artifactUrl != null ? lib.artifactUrl
+                                : mavenUrl(lib, null, DownloadSources.OFFICIAL);
+                        String mainUrl = lib.artifactUrl != null ? source.rewrite(lib.artifactUrl)
+                                : mavenUrl(lib, null, source);
+                        BulkDownload.Item main = new BulkDownload.Item(mainUrl,
+                                new File(libDir, mainPath), lib.artifactSize, lib.artifactSha1);
+                        main.fallbackUrl = mainOfficial;
+                        main.label = mainPath;
+                        items.add(main);
                     }
                 }
             } else if (modernNatives) {
                 String path = lib.artifactPath != null ? lib.artifactPath : mavenPath(lib, nameClassifier);
-                String official = lib.artifactUrl != null ? lib.artifactUrl : mavenUrl(lib, nameClassifier, DownloadSources.OFFICIAL);
-                String url = lib.artifactUrl != null ? source.rewrite(lib.artifactUrl) : mavenUrl(lib, nameClassifier, source);
-                File jar = new File(libDir, path);
-                downloadIfNeeded(url, official, jar, lib.artifactSize, segments, l, cancel);
-                extractNatives(jar, nativesDir, l);
+                String official = lib.artifactUrl != null ? lib.artifactUrl
+                        : mavenUrl(lib, nameClassifier, DownloadSources.OFFICIAL);
+                String url = lib.artifactUrl != null ? source.rewrite(lib.artifactUrl)
+                        : mavenUrl(lib, nameClassifier, source);
+                if (path == null) {
+                    continue;
+                }
+                BulkDownload.Item item = new BulkDownload.Item(url, new File(libDir, path),
+                        lib.artifactSize, lib.artifactSha1);
+                item.fallbackUrl = official;
+                item.label = path;
+                items.add(item);
             } else {
                 String path = lib.artifactPath != null ? lib.artifactPath : mavenPath(lib, null);
-                String official = lib.artifactUrl != null ? lib.artifactUrl : mavenUrl(lib, null, DownloadSources.OFFICIAL);
-                String url = lib.artifactUrl != null ? source.rewrite(lib.artifactUrl) : mavenUrl(lib, null, source);
+                String official = lib.artifactUrl != null ? lib.artifactUrl
+                        : mavenUrl(lib, null, DownloadSources.OFFICIAL);
+                String url = lib.artifactUrl != null ? source.rewrite(lib.artifactUrl)
+                        : mavenUrl(lib, null, source);
+                if (path == null) {
+                    continue;
+                }
+                BulkDownload.Item item = new BulkDownload.Item(url, new File(libDir, path),
+                        lib.artifactSize, lib.artifactSha1);
+                item.fallbackUrl = official;
+                item.label = path;
+                items.add(item);
+            }
+        }
+        if (!items.isEmpty()) {
+            BulkDownload.fetch(items, threads, new HttpUtil.ProgressCallback() {
+                @Override
+                public void onProgress(long done, long total) {
+                    l.onProgress(done, total);
+                }
+            }, cancel);
+        }
+
+        // 第二遍：组装 classpath 并解压原生库（不再联网）。
+        List<File> classpath = new ArrayList<File>();
+        for (VersionInfo.Library lib : vi.libraries) {
+            if (!libraryApplies(lib, os)) {
+                continue;
+            }
+            String nameClassifier = classifierFromName(lib.name);
+            boolean modernNatives = nameClassifier != null && nameClassifier.startsWith("natives-");
+            if (!lib.natives.isEmpty()) {
+                String classifierKey = nativeClassifierName(lib.natives.get(os), x64);
+                if (classifierKey == null || classifierKey.contains("${")) {
+                    continue;
+                }
+                VersionInfo.Download d = lib.classifiers.get(classifierKey);
+                String path = (d != null && d.path != null) ? d.path : mavenPath(lib, classifierKey);
+                if (path == null) {
+                    continue;
+                }
                 File jar = new File(libDir, path);
-                downloadIfNeeded(url, official, jar, lib.artifactSize, segments, l, cancel);
-                classpath.add(jar);
+                if (jar.isFile()) {
+                    extractNatives(jar, nativesDir, l);
+                }
+            } else if (modernNatives) {
+                String path = lib.artifactPath != null ? lib.artifactPath : mavenPath(lib, nameClassifier);
+                if (path == null) {
+                    continue;
+                }
+                File jar = new File(libDir, path);
+                if (jar.isFile()) {
+                    extractNatives(jar, nativesDir, l);
+                }
+            } else {
+                String path = lib.artifactPath != null ? lib.artifactPath : mavenPath(lib, null);
+                if (path == null) {
+                    continue;
+                }
+                File jar = new File(libDir, path);
+                if (jar.isFile()) {
+                    classpath.add(jar);
+                }
             }
         }
         return classpath;
@@ -767,33 +837,58 @@ public final class MinecraftLauncher {
         }
         long total = objects.size();
         if (legacy) {
-            // legacy 资源需要按 key 复制到虚拟目录，顺序处理即可（数量很少）。
-            long done = 0;
+            // 旧版（1.6–1.12 的 legacy 索引）对象数量与新版相当，但之前是逐个串行下载，
+            // 在慢网络上会拖到好几分钟。这里同样并发下载对象，再串行做本地虚拟目录复制。
+            final Map<String, Long> legacyRels = new java.util.LinkedHashMap<String, Long>();
+            final Map<String, String> hashByKey = new java.util.LinkedHashMap<String, String>();
             for (Map.Entry<String, Object> e : objects.entrySet()) {
-                if (cancel != null && cancel.isCancelled()) {
-                    throw new IOException("已取消");
-                }
-                String key = e.getKey();
                 Map<String, Object> o = Json.obj(e.getValue());
                 String hash = o == null ? null : Json.str(o.get("hash"));
                 if (hash == null || hash.length() < 2) {
-                    done++;
                     continue;
                 }
                 long size = o == null ? 0 : Json.lng(o.get("size"), 0);
                 String rel = hash.substring(0, 2) + "/" + hash;
-                File objFile = new File(objectsDir, rel);
-                if (!objFile.isFile() || (size > 0 && objFile.length() != size)) {
-                    downloadAssetObject(rel, objFile, size, source, cancel);
+                if (!legacyRels.containsKey(rel)) {
+                    legacyRels.put(rel, size);
                 }
+                hashByKey.put(e.getKey(), hash);
+            }
+            java.util.List<BulkDownload.Item> items = new java.util.ArrayList<BulkDownload.Item>();
+            for (Map.Entry<String, Long> e : legacyRels.entrySet()) {
+                String rel = e.getKey();
+                String official = RESOURCES_BASE + rel;
+                BulkDownload.Item item = new BulkDownload.Item(source.rewrite(official),
+                        new File(objectsDir, rel), e.getValue(),
+                        rel.substring(rel.indexOf('/') + 1));
+                item.fallbackUrl = official;
+                item.label = rel;
+                items.add(item);
+            }
+            BulkDownload.fetch(items, Math.max(4, Math.min(16, segments > 1 ? segments : 8)),
+                    new HttpUtil.ProgressCallback() {
+                        @Override
+                        public void onProgress(long done, long total) {
+                            l.onProgress(done, total);
+                        }
+                    }, cancel);
+            long done = 0;
+            for (Map.Entry<String, String> e : hashByKey.entrySet()) {
+                if (cancel != null && cancel.isCancelled()) {
+                    throw new IOException("已取消");
+                }
+                String key = e.getKey();
+                String hash = e.getValue();
+                File objFile = new File(objectsDir, hash.substring(0, 2) + "/" + hash);
                 File virtualFile = new File(assetsRoot, key);
-                if (!virtualFile.isFile()) {
+                if (!virtualFile.isFile() && objFile.isFile()) {
                     mkdir(virtualFile.getParentFile());
                     copyFile(objFile, virtualFile);
                 }
                 done++;
                 l.onProgress(done, total);
             }
+            l.onLog("已生成 legacy 虚拟资源目录：" + hashByKey.size() + " 个文件");
             return assetsRoot;
         }
 

@@ -180,6 +180,23 @@ OptiFabric）→ 生成继承加载器版本的版本 JSON，启动时 `--gameDi
   验证并缓存，缺少中文字体的机器会给出控制台提示而不是静默显示方框；日志窗口改用
   带中文字形的等宽字体。
 
+**旧版本（1.6–1.12）安装加速**：Java 回退链路的「运行库下载」与「legacy 资源对象」改为
+并发（4–16 路）+ 聚合进度，并复用 `BulkDownload` 的镜像→官方回退；legacy 虚拟资源目录
+在下载完成后本地复制生成。实测（全部走 Java 链路、无原生库）：
+1.6.4（legacy 虚拟索引 1120 个文件）38.6 s、1.7.10 66.1 s、1.8.9 46.8 s。
+
+**旧版 Forge 安装修复**：1.7.10 / 1.8.9 的安装器已从 `maven.minecraftforge.net` 下架
+（404），而且这些旧安装器**不支持** `--installClient` 命令行（直接抛
+`UnrecognizedOptionException`）。现在的处理：
+1. 通过 BMCLAPI `/forge/minecraft/<mc>` 查到 build 号，用 `/forge/download/<build>`
+   下载安装器（镜像/官方的 404、超时都不再拖时间）；
+2. 读取安装器内 `install_profile.json` 的 `versionInfo` 与内嵌 universal jar，
+   **不运行 GUI 安装器**直接写出 `versions/<id>/<id>.json` 并把 jar 放到 maven 路径；
+3. 1.13+ 的安装器带 processors，仍走官方 `--installClient` 流程。
+实测：1.8.9 + Forge 11.15.1.2318 → `1.8.9-forge1.8.9-11.15.1.2318-1.8.9`（13 s）；
+1.7.10 + Forge 10.13.4.1614 → `1.7.10-Forge10.13.4.1614-1.7.10`（4.7 s），
+两者 `prepare()` 均生成含 `FMLTweaker` 的启动命令。
+
 **1.7.x 下载卡住修复**：1.7.10 的 `twitch-platform` / `twitch-external-platform` 用
 `natives-windows-${arch}` 表示 32/64 位原生库，之前没有替换占位符，会去请求
 `...-natives-windows-${arch}.jar`（404）并反复重试，表现为「一直卡在下载」。
@@ -292,9 +309,9 @@ Linux/macOS（开发联调）：
   `panic = "abort"` 下 `catch_unwind` 实际不生效（进程直接终止）。本实现的真正防护是
   「库代码内零 panic」——全程 `match` / `?` 显式错误处理，`unwrap`/`expect` 禁用；
   `catch_unwind` 仅作为 dev 构建（默认 unwind）下的额外兜底保留，并已在 `lib.rs` 注释中说明。
-- **体积（实测）**：Windows `launcher.jar` 288433 B + `mc_download.dll` 315392 B + `run.bat`
-  70 B = **603895 B（590 KB）**；Linux `launcher.jar` 288433 B + `libmc_download.so`
-  416032 B = **704698 B（688 KB）**。手段：
+- **体积（实测）**：Windows `launcher.jar` 291831 B + `mc_download.dll` 315392 B + `run.bat`
+  70 B = **607293 B（593 KB）**；Linux `launcher.jar` 291831 B + `libmc_download.so`
+  416032 B = **708096 B（691 KB）**。手段：
   - `scripts/packjar.py`：除 `Boot` 与 `OptiFineHeadless` 外的全部 class 拼成一条
     Deflate 流（`classes.bin`），避免每个 class 独立压缩常量池；`Boot` 在启动时解包并
     用自定义类加载器加载（约 330 KB → 240 KB）。
@@ -427,7 +444,12 @@ Rust release profile 已启用 `opt-level="z"`、`lto=true`、`codegen-units=1`�
 - [x] 模组管理对话框：列出模组元数据、启用状态与计数，按钮可用性正确
 - [x] 打包 JAR：`Boot.verifyAll()` 定义全部 201 个类、`NativeCore.isAvailable()=true`、
   离屏渲染 945×582 正常、`OptiFineHeadless` 仍可被子进程直接启动
-- [x] 体积：Windows 合计 603895 B（590 KB）；Linux 合计 704698 B（688 KB，so 416032 B）
+- [x] 体积：Windows 合计 607293 B（593 KB）；Linux 合计 708096 B（691 KB，so 416032 B）
+- [x] 旧版下载加速（Java 链路、无原生库）：1.6.4（legacy 虚拟索引 1120 文件）38.6 s、
+  1.7.10 66.1 s、1.8.9 46.8 s；运行库与资源对象均并发下载
+- [x] 旧版 Forge 安装：1.8.9 + 11.15.1.2318（13.4 s）、1.7.10 + 10.13.4.1614（4.7 s），
+  BMCLAPI build 入口 + `install_profile.json` 免运行安装器，`prepare()` 均含 `FMLTweaker`
+- [x] 1.6.4 legacy 虚拟资源目录生成 1120 个文件，`assets/virtual/legacy` 结构正确
 - [x] 多文件并发：4 个模组（10.7 MB）11.1 s 完成、聚合进度到 100%，
   二次运行命中缓存 38 ms；自建 4 文件 `.mrpack` 并行安装成功（5 个文件含 overrides）
 - [x] 模组多选安装：结果列表多选 3 项 → 一次并行装好 Fabric API / Sodium / Iris

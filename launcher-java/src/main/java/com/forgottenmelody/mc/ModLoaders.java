@@ -433,6 +433,38 @@ public final class ModLoaders {
     }
 
     /** Forge / NeoForge：下载官方安装器并运行 {@code --installClient}。 */
+    /**
+     * 旧版 Forge（如 1.7.10 / 1.8.9）的安装器已从 maven.minecraftforge.net 下架（404），
+     * 但 BMCLAPI 仍保留了文件索引与下载入口：
+     * {@code /forge/minecraft/<mc>} 给出 build 号，{@code /forge/download/<build>} 直接返回安装器。
+     */
+    private static String legacyForgeInstallerUrl(String mcVersion, String loader) {
+        try {
+            String json = HttpUtil.getString("https://bmclapi2.bangbang93.com/forge/minecraft/"
+                    + mcVersion);
+            List<Object> list = Json.list(Json.parse(json));
+            if (list == null) {
+                return null;
+            }
+            for (Object o : list) {
+                Map<String, Object> m = Json.obj(o);
+                if (m == null) {
+                    continue;
+                }
+                if (!loader.equals(Json.str(m.get("version"), ""))) {
+                    continue;
+                }
+                long build = Json.lng(m.get("build"), 0);
+                if (build > 0) {
+                    return "https://bmclapi2.bangbang93.com/forge/download/" + build;
+                }
+            }
+        } catch (Exception ignored) {
+            // 离线或镜像不可用：交给调用方报原始错误。
+        }
+        return null;
+    }
+
     private static Result installForgeLike(String url, String officialUrl, String kind, String mcVersion,
                                            String loader, File gameDir, String javaPath, int segments,
                                            Listener l, HttpUtil.CancelCheck cancel) throws Exception {
@@ -454,20 +486,48 @@ public final class ModLoaders {
                     fl.onProgress(downloaded, total);
                 }
             };
-            try {
-                FileDownloader.download(url, installer, segments, pc, cancel);
-            } catch (IOException e) {
-                if (officialUrl == null || officialUrl.equals(url)) {
-                    throw e;
+            // 候选顺序：旧版 Forge 先走 BMCLAPI 的 build 入口（官方 Maven 已下架），
+            // 再镜像、再官方；逐个尝试并记录失败原因。
+            java.util.List<String[]> candidates = new java.util.ArrayList<String[]>();
+            if ("forge".equals(kind)) {
+                String legacy = legacyForgeInstallerUrl(mcVersion, loader);
+                if (legacy != null) {
+                    candidates.add(new String[]{legacy, "BMCLAPI 旧版入口"});
                 }
-                l.onLog("镜像下载安装器失败（" + e.getMessage() + "），改用官方地址重试");
-                if (installer.isFile()) {
-                    installer.delete();
+            }
+            candidates.add(new String[]{url, "镜像"});
+            if (officialUrl != null && !officialUrl.equals(url)) {
+                candidates.add(new String[]{officialUrl, "官方"});
+            }
+            boolean ok = false;
+            IOException last = null;
+            for (String[] candidate : candidates) {
+                try {
+                    FileDownloader.download(candidate[0], installer, segments, pc, cancel);
+                    ok = true;
+                    break;
+                } catch (IOException e) {
+                    last = e;
+                    l.onLog(candidate[1] + "下载安装器失败（" + e.getMessage() + "）");
+                    if (installer.isFile()) {
+                        installer.delete();
+                    }
                 }
-                FileDownloader.download(officialUrl, installer, segments, pc, cancel);
+            }
+            if (!ok) {
+                throw last == null ? new IOException("安装器下载失败") : last;
             }
         } else {
             l.onLog("安装器已存在：" + fileName);
+        }
+
+        // 1.12.2 及更早的安装器没有 --installClient 之类的命令行参数（直接抛
+        // UnrecognizedOptionException），但它们把完整的 versionInfo 与 universal jar
+        // 打包在 install_profile.json / jar 内，可以「不运行安装器」直接安装。
+        ProfileInstall profile = readProfile(installer);
+        if (profile != null && profile.canInstallWithoutInstaller) {
+            l.onLog("检测到旧版安装器：直接按 install_profile.json 安装（无需运行 GUI 安装器）");
+            return installFromProfile(profile, installer, gameDir, kind, mcVersion, loader, l);
         }
 
         int code = 1;
@@ -538,6 +598,147 @@ public final class ModLoaders {
             // 让进程退出后由 waitFor 收尾。
         }
         return p.waitFor();
+    }
+
+    /** 安装器内嵌的安装描述（旧版 Forge 用）。 */
+    private static final class ProfileInstall {
+        String id;
+        Map<String, Object> versionInfo;
+        String filePath;
+        boolean canInstallWithoutInstaller;
+    }
+
+    /** 读取 install_profile.json；不存在或不是旧格式时返回 null。 */
+    private static ProfileInstall readProfile(File installer) {
+        java.util.zip.ZipFile zip = null;
+        try {
+            zip = new java.util.zip.ZipFile(installer);
+            java.util.zip.ZipEntry entry = zip.getEntry("install_profile.json");
+            if (entry == null) {
+                return null;
+            }
+            java.io.InputStream in = zip.getInputStream(entry);
+            java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+            try {
+                byte[] buf = new byte[8192];
+                int n;
+                while ((n = in.read(buf)) > 0) {
+                    out.write(buf, 0, n);
+                }
+            } finally {
+                in.close();
+            }
+            Map<String, Object> profile = Json.obj(Json.parse(
+                    new String(out.toByteArray(), "UTF-8")));
+            if (profile == null) {
+                return null;
+            }
+            ProfileInstall result = new ProfileInstall();
+            Map<String, Object> versionInfo = Json.obj(profile.get("versionInfo"));
+            Map<String, Object> install = Json.obj(profile.get("install"));
+            if (versionInfo == null || install == null) {
+                return null;
+            }
+            result.versionInfo = versionInfo;
+            result.id = Json.str(versionInfo.get("id"), "");
+            result.filePath = Json.str(install.get("filePath"), "");
+            List<Object> processors = Json.list(profile.get("processors"));
+            boolean hasProcessors = processors != null && !processors.isEmpty();
+            // 1.13+ 的安装器需要运行 processors 才有完整产物；旧版没有，可以直接铺文件。
+            result.canInstallWithoutInstaller = !hasProcessors && !result.id.isEmpty();
+            return result;
+        } catch (Exception e) {
+            return null;
+        } finally {
+            if (zip != null) {
+                try {
+                    zip.close();
+                } catch (IOException ignored) {
+                    // 忽略。
+                }
+            }
+        }
+    }
+
+    /** 直接按 install_profile.json + 内嵌 universal jar 安装（1.12.2 及更早）。 */
+    private static Result installFromProfile(ProfileInstall profile, File installer, File gameDir,
+                                             String kind, String mcVersion, String loader,
+                                             Listener l) throws Exception {
+        // 1. 写版本 JSON
+        File versionDir = new File(new File(gameDir, "versions"), profile.id);
+        if (!versionDir.isDirectory() && !versionDir.mkdirs()) {
+            throw new IOException("无法创建版本目录：" + versionDir);
+        }
+        File jsonFile = new File(versionDir, profile.id + ".json");
+        Writer w = new OutputStreamWriter(new FileOutputStream(jsonFile), StandardCharsets.UTF_8);
+        try {
+            w.write(Json.stringify(profile.versionInfo));
+        } finally {
+            w.close();
+        }
+        l.onLog("已写入版本 JSON：" + jsonFile.getName());
+
+        // 2. 把内嵌的 universal jar 放到版本 JSON 引用的 maven 路径
+        String artifactPath = null;
+        List<Object> libraries = Json.list(profile.versionInfo.get("libraries"));
+        if (libraries != null) {
+            for (Object o : libraries) {
+                Map<String, Object> lib = Json.obj(o);
+                if (lib == null) {
+                    continue;
+                }
+                String name = Json.str(lib.get("name"), "");
+                if (!name.startsWith("net.minecraftforge:forge:")
+                        && !name.startsWith("net.neoforged:neoforge:")) {
+                    continue;
+                }
+                Map<String, Object> downloads = Json.obj(lib.get("downloads"));
+                Map<String, Object> artifact = downloads == null ? null
+                        : Json.obj(downloads.get("artifact"));
+                if (artifact != null && Json.str(artifact.get("path")) != null) {
+                    artifactPath = Json.str(artifact.get("path"));
+                } else {
+                    String[] parts = name.split(":");
+                    if (parts.length >= 3) {
+                        artifactPath = parts[0].replace('.', '/') + "/" + parts[1] + "/" + parts[2]
+                                + "/" + parts[1] + "-" + parts[2] + ".jar";
+                    }
+                }
+                break;
+            }
+        }
+        if (artifactPath == null || profile.filePath.isEmpty()) {
+            throw new Exception("安装器缺少 universal jar 信息，无法离线安装");
+        }
+        File libraryJar = new File(new File(gameDir, "libraries"), artifactPath);
+        if (!libraryJar.isDirectory() && !libraryJar.getParentFile().isDirectory()
+                && !libraryJar.getParentFile().mkdirs()) {
+            throw new IOException("无法创建目录：" + libraryJar.getParentFile());
+        }
+        java.util.zip.ZipFile zip = new java.util.zip.ZipFile(installer);
+        try {
+            java.util.zip.ZipEntry entry = zip.getEntry(profile.filePath);
+            if (entry == null) {
+                throw new Exception("安装器内没有找到 " + profile.filePath);
+            }
+            java.io.InputStream in = zip.getInputStream(entry);
+            java.io.OutputStream out = new FileOutputStream(libraryJar);
+            try {
+                byte[] buf = new byte[65536];
+                int n;
+                while ((n = in.read(buf)) > 0) {
+                    out.write(buf, 0, n);
+                }
+            } finally {
+                out.close();
+                in.close();
+            }
+        } finally {
+            zip.close();
+        }
+        l.onLog("已放置加载器 jar：" + artifactPath + "（" + libraryJar.length() + " B）");
+        l.onStatus("已安装 " + kind + " " + loader + "（" + mcVersion + "，免运行安装器）");
+        return new Result(profile.id, loader, jsonFile);
     }
 
     /** 安装器生成的版本目录名并不统一，这里按内容探测。 */
