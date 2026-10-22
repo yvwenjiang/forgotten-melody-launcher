@@ -3,6 +3,7 @@ package com.forgottenmelody.ui;
 import com.forgottenmelody.config.ConfigStore;
 import com.forgottenmelody.mc.DownloadSource;
 import com.forgottenmelody.mc.DownloadSources;
+import com.forgottenmelody.mc.JavaRuntime;
 import com.forgottenmelody.mc.MinecraftLauncher;
 
 import javax.swing.BorderFactory;
@@ -15,6 +16,7 @@ import javax.swing.JPanel;
 import javax.swing.JSlider;
 import javax.swing.JSpinner;
 import javax.swing.SpinnerNumberModel;
+import javax.swing.SwingUtilities;
 import java.awt.BorderLayout;
 import java.awt.Dialog;
 import java.awt.Dimension;
@@ -31,7 +33,9 @@ public final class SettingsDialog extends JDialog {
 
     private final ConfigStore config;
     private final javax.swing.JTextField dirField;
-    private final javax.swing.JTextField javaField;
+    private final JComboBox<JavaRuntime> javaCombo = new JComboBox<JavaRuntime>();
+    private String chosenJava;
+    private boolean javaReloading;
     private final JSpinner memorySpinner;
     private final JComboBox<DownloadSource> sourceCombo;
     private final JSpinner segmentSpinner;
@@ -42,6 +46,7 @@ public final class SettingsDialog extends JDialog {
     public SettingsDialog(Window owner, ConfigStore config, File gameDir) {
         super(owner, "启动设置", Dialog.ModalityType.APPLICATION_MODAL);
         this.config = config;
+        this.chosenJava = config.getJavaPath();
         this.gameDir = gameDir;
 
         JPanel root = new JPanel(new BorderLayout(0, 12));
@@ -59,7 +64,6 @@ public final class SettingsDialog extends JDialog {
         c.anchor = GridBagConstraints.WEST;
 
         dirField = Skin.field(gameDir.getAbsolutePath());
-        javaField = Skin.field(config.getJavaPath());
         memorySpinner = new JSpinner(new SpinnerNumberModel(config.getMemoryMb(),
                 256, 16384, 256));
         Skin.styleSpinner(memorySpinner);
@@ -105,29 +109,46 @@ public final class SettingsDialog extends JDialog {
         c.gridx = 0;
         c.gridy = ++row;
         c.weightx = 0;
-        form.add(Skin.strong("Java 路径", 12f), c);
+        form.add(Skin.strong("Java 运行时", 12f), c);
         c.gridx = 1;
         c.weightx = 1;
-        form.add(javaField, c);
+        Skin.styleCombo(javaCombo);
+        javaCombo.setRenderer(new javax.swing.DefaultListCellRenderer() {
+            @Override
+            public java.awt.Component getListCellRendererComponent(javax.swing.JList<?> list,
+                                                                  Object value, int index,
+                                                                  boolean selected, boolean focus) {
+                super.getListCellRendererComponent(list, value, index, selected, focus);
+                setToolTipText(null);
+                if (value == null) {
+                    setText("自动（按版本选择 Java）");
+                } else {
+                    JavaRuntime rt = (JavaRuntime) value;
+                    setText(rt.shortLabel());
+                    setToolTipText(rt.label());
+                }
+                return this;
+            }
+        });
+        javaCombo.addActionListener(e -> {
+            if (!javaReloading) {
+                chosenJava = selectedJavaPath();
+            }
+        });
+        reloadJava();
+        form.add(javaCombo, c);
         c.gridx = 2;
         c.weightx = 0;
         JPanel javaButtons = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
         javaButtons.setOpaque(false);
-        JButton javaBrowse = Skin.button("选择", false);
-        javaBrowse.addActionListener(e -> {
-            JFileChooser chooser = new JFileChooser();
-            chooser.setFileSelectionMode(JFileChooser.FILES_ONLY);
-            String cur = javaField.getText().trim();
-            if (!cur.isEmpty()) {
-                chooser.setCurrentDirectory(new File(cur));
-            }
-            if (chooser.showOpenDialog(this) == JFileChooser.APPROVE_OPTION
-                    && chooser.getSelectedFile() != null) {
-                javaField.setText(chooser.getSelectedFile().getAbsolutePath());
-            }
+        JButton javaBrowse = Skin.button("浏览…", false);
+        javaBrowse.addActionListener(e -> browseJava());
+        JButton javaAuto = Skin.button("重新检测", false);
+        javaAuto.addActionListener(e -> {
+            JavaRuntime.clearCache();
+            String keep = selectedJavaPath();
+            reloadJava(keep);
         });
-        JButton javaAuto = Skin.button("自动", false);
-        javaAuto.addActionListener(e -> javaField.setText(""));
         javaButtons.add(javaBrowse);
         javaButtons.add(javaAuto);
         form.add(javaButtons, c);
@@ -196,7 +217,8 @@ public final class SettingsDialog extends JDialog {
         c.gridy = ++row;
         c.gridwidth = 3;
         c.weightx = 1;
-        JLabel note = Skin.muted("<html>Java 路径留空时自动使用启动器自带的 Java；"
+        JLabel note = Skin.muted("<html>选择“自动”时会按版本要求挑选合适的 Java；"
+                + "单个版本可以在「切换版本 → 实例设置」中单独指定。"
                 + "游戏目录修改后会重新扫描本地版本。</html>", 10.5f);
         form.add(note, c);
 
@@ -227,7 +249,7 @@ public final class SettingsDialog extends JDialog {
         }
         DownloadSource source = (DownloadSource) sourceCombo.getSelectedItem();
         config.setGameDir(dir.getAbsolutePath());
-        config.setJavaPath(javaField.getText().trim());
+        config.setJavaPath(chosenJava == null ? "" : chosenJava);
         config.setMemoryMb(((Number) memorySpinner.getValue()).intValue());
         config.setDownloadSource(source == null ? "official" : source.id);
         config.setSegmentCount(((Number) segmentSpinner.getValue()).intValue());
@@ -245,10 +267,119 @@ public final class SettingsDialog extends JDialog {
         return gameDir;
     }
 
-    /** 自动探测本机 Java（供未来“自动”按钮增强使用）。 */
+    /** 当前下拉框选中的 Java；null 表示自动。 */
+    private String selectedJavaPath() {
+        Object item = javaCombo.getSelectedItem();
+        return item instanceof JavaRuntime ? ((JavaRuntime) item).path : "";
+    }
+
+    private void reloadJava() {
+        reloadJava(config.getJavaPath());
+    }
+
+    private void reloadJava(String preferPath) {
+        final String prefer = preferPath == null ? "" : preferPath.trim();
+        javaReloading = true;
+        javaCombo.removeAllItems();
+        javaCombo.addItem(null);
+        javaCombo.setEnabled(false);
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                final java.util.List<JavaRuntime> all = JavaRuntime.detectAll();
+                JavaRuntime custom = null;
+                if (!prefer.isEmpty()) {
+                    boolean found = false;
+                    for (JavaRuntime rt : all) {
+                        if (samePath(rt.path, prefer)) {
+                            found = true;
+                            break;
+                        }
+                    }
+                    if (!found) {
+                        custom = JavaRuntime.probe(prefer);
+                    }
+                }
+                final JavaRuntime extra = custom;
+                SwingUtilities.invokeLater(new Runnable() {
+                    @Override
+                    public void run() {
+                        javaCombo.removeAllItems();
+                        javaCombo.addItem(null);
+                        JavaRuntime selected = null;
+                        for (JavaRuntime rt : all) {
+                            javaCombo.addItem(rt);
+                            if (selected == null && !prefer.isEmpty() && samePath(rt.path, prefer)) {
+                                selected = rt;
+                            }
+                        }
+                        if (extra != null) {
+                            javaCombo.addItem(extra);
+                            if (selected == null) {
+                                selected = extra;
+                            }
+                        }
+                        if (selected != null) {
+                            javaCombo.setSelectedItem(selected);
+                        } else {
+                            javaCombo.setSelectedIndex(0);
+                        }
+                        javaCombo.setEnabled(true);
+                        javaReloading = false;
+                    }
+                });
+            }
+        }, "java-detect").start();
+    }
+
+    private static boolean samePath(String a, String b) {
+        if (a == null || b == null) {
+            return false;
+        }
+        try {
+            return new File(a).getCanonicalPath().equalsIgnoreCase(new File(b).getCanonicalPath());
+        } catch (Exception e) {
+            return a.equalsIgnoreCase(b);
+        }
+    }
+
+    private void browseJava() {
+        JFileChooser chooser = new JFileChooser();
+        chooser.setFileSelectionMode(JFileChooser.FILES_AND_DIRECTORIES);
+        chooser.setDialogTitle("选择 java / java.exe 或其安装目录");
+        String cur = selectedJavaPath();
+        if (!cur.isEmpty()) {
+            chooser.setCurrentDirectory(new File(cur));
+        }
+        if (chooser.showOpenDialog(this) != JFileChooser.APPROVE_OPTION
+                || chooser.getSelectedFile() == null) {
+            return;
+        }
+        JavaRuntime rt = JavaRuntime.probe(chooser.getSelectedFile().getAbsolutePath());
+        if (rt == null) {
+            new MessageDialog(this, "无法使用该 Java",
+                    "未能运行所选文件，请选择 java（Windows 为 java.exe）或 Java 安装目录。", true)
+                    .setVisible(true);
+            return;
+        }
+        boolean found = false;
+        for (int i = 0; i < javaCombo.getItemCount(); i++) {
+            JavaRuntime item = javaCombo.getItemAt(i);
+            if (item != null && item.path.equalsIgnoreCase(rt.path)) {
+                javaCombo.setSelectedIndex(i);
+                found = true;
+                break;
+            }
+        }
+        if (!found) {
+            javaCombo.addItem(rt);
+            javaCombo.setSelectedItem(rt);
+        }
+    }
+
+    /** 自动探测当前 JVM 的 Java（保留给外部调用）。 */
     public static String detectJava() {
-        File home = new File(System.getProperty("java.home", ""));
-        File exe = new File(home, "bin/" + (MinecraftLauncher.isWindows() ? "javaw.exe" : "java"));
-        return exe.isFile() ? exe.getAbsolutePath() : "";
+        JavaRuntime rt = JavaRuntime.current();
+        return rt == null ? "" : rt.path;
     }
 }

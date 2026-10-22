@@ -26,6 +26,7 @@ public final class ConfigStore {
 
     private static final String SEC_LOGIN = "login";
     private static final String SEC_LAUNCHER = "launcher";
+    private static final String SEC_VERSION_JAVA = "version_java";
 
     private final File file;
     private final Map<String, Map<String, String>> sections = new LinkedHashMap<String, Map<String, String>>();
@@ -203,5 +204,22 @@ public final class ConfigStore {
 
     public void setDownloadSource(String id) {
         put(SEC_LAUNCHER, "download_source", id == null ? "official" : id);
+    }
+
+    // ---- 每个版本单独指定 Java ----
+
+    /** 某个版本指定的 Java；空表示跟随启动设置。 */
+    public String getJavaForVersion(String versionId) {
+        return get(SEC_VERSION_JAVA, key(versionId), "");
+    }
+
+    /** 为单个版本保存 Java 路径；传入空字符串表示恢复“跟随启动设置”。 */
+    public void setJavaForVersion(String versionId, String path) {
+        put(SEC_VERSION_JAVA, key(versionId), path == null ? "" : path.trim());
+    }
+
+    private static String key(String versionId) {
+        String key = versionId == null ? "" : versionId.trim();
+        return key.replace('\r', '_').replace('\n', '_').replace('=', '_');
     }
 }

@@ -5,7 +5,9 @@ import com.forgottenmelody.auth.AccountStore;
 import com.forgottenmelody.auth.AuthResult;
 import com.forgottenmelody.config.ConfigStore;
 import com.forgottenmelody.download.HttpUtil;
+import com.forgottenmelody.mc.Compatibility;
 import com.forgottenmelody.mc.DownloadSources;
+import com.forgottenmelody.mc.JavaRuntime;
 import com.forgottenmelody.mc.MinecraftLauncher;
 
 import javax.imageio.ImageIO;
@@ -82,6 +84,8 @@ public final class MainFrame extends JFrame {
     private BufferedImage bgImage;
     private volatile long lastProgressUi;
     private volatile boolean busy;
+    private volatile MinecraftLauncher.LaunchHandle activeGame;
+    private volatile boolean stoppingGame;
 
     private final ExecutorService workers = Executors.newCachedThreadPool(new ThreadFactory() {
         @Override
@@ -512,6 +516,12 @@ public final class MainFrame extends JFrame {
     }
 
     private void updateLaunchHint() {
+        MinecraftLauncher.LaunchHandle running = activeGame;
+        if (running != null && running.isRunning()) {
+            launchButton.setTitle("结束游戏");
+            launchButton.setHint("游戏运行中 · 点击结束进程");
+            return;
+        }
         String version = selectedVersion();
         String account = current == null ? null : current.name;
         String hint;
@@ -576,6 +586,11 @@ public final class MainFrame extends JFrame {
     // ---------------------------------------------------------------- 动作
 
     private void doLaunch() {
+        MinecraftLauncher.LaunchHandle running = activeGame;
+        if (running != null && running.isRunning()) {
+            stopGame(running);
+            return;
+        }
         final String version = selectedVersion();
         if (version == null) {
             setStatus("请先选择游戏版本", Theme.STATUS_ERROR);
@@ -586,10 +601,36 @@ public final class MainFrame extends JFrame {
             openAccounts();
             return;
         }
+
+        // 每个实例可以单独指定 Java；未指定时依次回退到启动设置、当前 JVM、自动检测。
+        int required = Compatibility.requiredJava(gameDir, version);
+        String configured = config.getJavaForVersion(version);
+        if (configured == null || configured.trim().isEmpty()) {
+            configured = config.getJavaPath();
+        }
+        final JavaRuntime java = JavaRuntime.forVersion(configured, required);
+        final Compatibility.Report report = Compatibility.check(
+                gameDir, version, java, config.getMemoryMb());
+        log("兼容性检查：" + report.summary());
+        for (Compatibility.Issue issue : report.issues) {
+            log(issue.toString());
+        }
+        if (report.hasError()) {
+            setStatus(report.summary(), Theme.STATUS_ERROR);
+            new MessageDialog(this, "兼容性检查未通过", report.text()
+                    + "\n\n可在「切换版本 → 实例设置」中为该版本单独指定 Java。", true)
+                    .setVisible(true);
+            return;
+        }
+        if (report.hasWarning()) {
+            setStatus(report.summary(), Theme.STATUS_BUSY);
+            log("兼容性提示共 " + report.warnings() + " 条（不阻止启动）");
+        }
+
         final AuthResult auth = current.toAuthResult();
         final MinecraftLauncher.Config cfg = new MinecraftLauncher.Config();
         cfg.gameDir = gameDir;
-        cfg.javaPath = config.getJavaPath();
+        cfg.javaPath = java == null ? config.getJavaPath() : java.path;
         cfg.versionId = version;
         cfg.versionType = config.getVersionType();
         cfg.memoryMB = config.getMemoryMb();
@@ -598,39 +639,128 @@ public final class MainFrame extends JFrame {
         cfg.source = DownloadSources.byId(config.getDownloadSource());
         config.setVersion(version);
         config.save();
+        if (java != null) {
+            log("使用 Java " + java.major + "：" + java.path);
+        }
         startBusy("准备启动 " + version + " …");
+        stoppingGame = false;
         workers.submit(new Runnable() {
             @Override
             public void run() {
                 try {
-                    MinecraftLauncher.launch(cfg, new MinecraftLauncher.Listener() {
-                        @Override
-                        public void onLog(String line) {
-                            log(line);
-                        }
+                    final MinecraftLauncher.LaunchHandle handle = MinecraftLauncher.launch(cfg,
+                            new MinecraftLauncher.Listener() {
+                                @Override
+                                public void onLog(String line) {
+                                    log(line);
+                                }
 
-                        @Override
-                        public void onStatus(String status) {
-                            setStatus(status, Theme.STATUS_BUSY);
-                        }
+                                @Override
+                                public void onStatus(String status) {
+                                    setStatus(status, Theme.STATUS_BUSY);
+                                }
 
+                                @Override
+                                public void onProgress(long downloaded, long total) {
+                                    progress(downloaded, total);
+                                }
+                            }, CANCEL_NEVER);
+                    SwingUtilities.invokeLater(new Runnable() {
                         @Override
-                        public void onProgress(long downloaded, long total) {
-                            progress(downloaded, total);
+                        public void run() {
+                            activeGame = handle;
+                            updateRunningState(true);
+                            setStatus("游戏运行中：" + version, Theme.STATUS_OK);
                         }
-                    }, CANCEL_NEVER);
-                    setStatus("游戏已启动：" + version, Theme.STATUS_OK);
+                    });
+                    handle.setExitListener(new MinecraftLauncher.LaunchHandle.ExitListener() {
+                        @Override
+                        public void onExit(int code, MinecraftLauncher.LaunchHandle h) {
+                            gameExited(h, code);
+                        }
+                    });
                 } catch (final Exception ex) {
-                    SwingUtilities.invokeLater(() -> {
-                        setStatus("启动失败：" + brief(ex.getMessage()), Theme.STATUS_ERROR);
-                        log("启动失败：" + ex.getMessage());
-                        showError("启动失败", ex.getMessage());
+                    SwingUtilities.invokeLater(new Runnable() {
+                        @Override
+                        public void run() {
+                            activeGame = null;
+                            updateRunningState(false);
+                            setStatus("启动失败：" + brief(ex.getMessage()), Theme.STATUS_ERROR);
+                            log("启动失败：" + ex.getMessage());
+                            showError("启动失败", ex.getMessage());
+                        }
                     });
                 } finally {
                     endBusy();
                 }
             }
         });
+    }
+
+    /** 游戏进程结束：恢复正常按钮，异常退出时把最后几行输出显示出来。 */
+    private void gameExited(final MinecraftLauncher.LaunchHandle handle, final int code) {
+        SwingUtilities.invokeLater(new Runnable() {
+            @Override
+            public void run() {
+                if (activeGame == handle) {
+                    activeGame = null;
+                }
+                updateRunningState(false);
+                if (stoppingGame) {
+                    stoppingGame = false;
+                    setStatus("已结束游戏进程", Theme.STATUS_OK);
+                    log("用户结束了游戏进程（退出码 " + code + "）");
+                    return;
+                }
+                StringBuilder tail = new StringBuilder();
+                for (String line : handle.tail(12)) {
+                    tail.append(line).append('\n');
+                }
+                if (code != 0) {
+                    setStatus("游戏异常退出（代码 " + code + "）", Theme.STATUS_ERROR);
+                    log("游戏异常退出（代码 " + code + "），最近输出：\n" + tail);
+                    showError("游戏异常退出",
+                            "退出码 " + code + "\n\n最近输出：\n" + tail
+                                    + "\n完整日志：" + new File(new File(gameDir, "logs"),
+                                    "mclauncher-game.log").getAbsolutePath());
+                } else {
+                    setStatus("游戏已退出", Theme.STATUS_OK);
+                    log("游戏已退出（代码 0）");
+                }
+            }
+        });
+    }
+
+    private void stopGame(final MinecraftLauncher.LaunchHandle handle) {
+        if (handle == null || !handle.isRunning()) {
+            return;
+        }
+        if (!ConfirmDialog.ask(this, "结束游戏",
+                "确定要结束正在运行的游戏进程吗？未保存的世界进度可能丢失。", "结束游戏")) {
+            return;
+        }
+        stoppingGame = true;
+        setStatus("正在结束游戏进程…", Theme.STATUS_BUSY);
+        Thread t = new Thread(new Runnable() {
+            @Override
+            public void run() {
+                handle.stop();
+            }
+        }, "game-stopper");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    private void updateRunningState(boolean running) {
+        if (running) {
+            launchButton.setTitle("结束游戏");
+            launchButton.setHint("游戏运行中 · 点击结束进程");
+            versionsButton.setEnabled(false);
+        } else {
+            launchButton.setTitle("启动游戏");
+            versionsButton.setEnabled(true);
+            updateLaunchHint();
+        }
     }
 
     private static final HttpUtil.CancelCheck CANCEL_NEVER = new HttpUtil.CancelCheck() {
@@ -706,8 +836,13 @@ public final class MainFrame extends JFrame {
     private void endBusy() {
         busy = false;
         SwingUtilities.invokeLater(() -> {
+            MinecraftLauncher.LaunchHandle running = activeGame;
+            boolean gameRunning = running != null && running.isRunning();
             launchButton.setEnabled(true);
-            versionsButton.setEnabled(true);
+            versionsButton.setEnabled(!gameRunning);
+            if (gameRunning) {
+                updateRunningState(true);
+            }
         });
     }
 

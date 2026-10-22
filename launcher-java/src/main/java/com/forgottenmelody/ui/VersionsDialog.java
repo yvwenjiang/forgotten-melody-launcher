@@ -6,8 +6,11 @@ import com.forgottenmelody.config.ConfigStore;
 import com.forgottenmelody.download.HttpUtil;
 import com.forgottenmelody.mc.DownloadSource;
 import com.forgottenmelody.mc.DownloadSources;
+import com.forgottenmelody.mc.Compatibility;
+import com.forgottenmelody.mc.JavaRuntime;
 import com.forgottenmelody.mc.MinecraftLauncher;
 import com.forgottenmelody.mc.ModLoaders;
+import com.forgottenmelody.mc.OptiFine;
 import com.forgottenmelody.mc.VersionManifest;
 
 import javax.swing.BorderFactory;
@@ -51,6 +54,7 @@ public final class VersionsDialog extends JDialog {
 
     private static final String ALL = "全部已安装";
     private static final String VANILLA = "原版（不安装加载器）";
+    private static final String OPTIFINE = "OptiFine（高清修复）";
     private static final String AUTO = "（自动选择最新）";
 
     private final ConfigStore config;
@@ -67,19 +71,22 @@ public final class VersionsDialog extends JDialog {
     private final JProgressBar progressBar = new JProgressBar();
     private final JButton deleteButton = Skin.button("删除所选版本", false);
     private final JButton refreshButton = Skin.button("重新扫描", false);
+    private final JButton instanceButton = Skin.button("实例设置", false);
     private final JButton installButton = Skin.button("下载并安装", true);
 
     private final JComboBox<String> mcCombo = new JComboBox<String>();
     private final JLabel mcHint = Skin.muted(" ", 10.5f);
     private final JComboBox<String> loaderCombo = new JComboBox<String>(
-            new String[]{VANILLA, "Fabric", "Quilt", "Forge", "NeoForge"});
+            new String[]{VANILLA, "Fabric", "Quilt", "Forge", "NeoForge", OPTIFINE});
     private final JComboBox<String> loaderVersion = new JComboBox<String>();
     private final JLabel loaderHint = Skin.muted(" ", 10.5f);
+    private final List<OptiFine.Release> optiReleases = new ArrayList<OptiFine.Release>();
 
     private final List<String> remote = new ArrayList<String>();
     private final AtomicBoolean cancel = new AtomicBoolean(false);
     private volatile boolean busy;
     private volatile int queryToken;
+    private volatile int remoteToken;
     private String selectedVersion;
     private boolean changed;
 
@@ -132,6 +139,7 @@ public final class VersionsDialog extends JDialog {
         list.addListSelectionListener(e -> onSelection());
         deleteButton.addActionListener(e -> deleteSelected());
         refreshButton.addActionListener(e -> scanInstalled(null));
+        instanceButton.addActionListener(e -> openInstanceSettings());
         installButton.addActionListener(e -> install());
         loaderCombo.addActionListener(e -> onLoaderChanged());
         mcCombo.addActionListener(e -> onLoaderChanged());
@@ -188,7 +196,9 @@ public final class VersionsDialog extends JDialog {
         JPanel below = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
         below.setOpaque(false);
         deleteButton.setEnabled(false);
+        instanceButton.setEnabled(false);
         below.add(deleteButton);
+        below.add(instanceButton);
         below.add(refreshButton);
         p.add(below, BorderLayout.SOUTH);
         return p;
@@ -348,6 +358,7 @@ public final class VersionsDialog extends JDialog {
         String id = list.getSelectedValue();
         boolean selected = id != null && !busy;
         deleteButton.setEnabled(selected);
+        instanceButton.setEnabled(selected);
         if (id != null) {
             statusLabel.setText(id + " · 已安装（" + tagOf(id) + "）");
             if (!busy) {
@@ -413,10 +424,25 @@ public final class VersionsDialog extends JDialog {
     // ---------------------------------------------------------------- 在线版本 / 加载器
 
     private void loadRemoteVersions() {
+        final int token = ++remoteToken;
         mcCombo.removeAllItems();
         mcCombo.addItem("正在获取在线版本…");
         mcCombo.setEnabled(false);
         mcHint.setText("从下载源读取正式版清单…");
+        // 网络卡住时不要把用户永久锁在“正在获取”状态。
+        javax.swing.Timer watchdog = new javax.swing.Timer(12000, e -> {
+            if (token != remoteToken || mcCombo.isEnabled()) {
+                return;
+            }
+            remoteToken++;
+            mcCombo.removeAllItems();
+            mcCombo.getEditor().setItem("");
+            mcCombo.setEnabled(true);
+            mcHint.setText("在线清单读取超时，可直接输入版本号");
+            onLoaderChanged();
+        });
+        watchdog.setRepeats(false);
+        watchdog.start();
         final DownloadSource wanted = DownloadSources.byId(config.getDownloadSource());
         new Thread(new Runnable() {
             @Override
@@ -440,6 +466,9 @@ public final class VersionsDialog extends JDialog {
                 final DownloadSource usedSource = used;
                 final String fail = error;
                 SwingUtilities.invokeLater(() -> {
+                    if (token != remoteToken) {
+                        return;
+                    }
                     remote.clear();
                     mcCombo.removeAllItems();
                     if (fetched == null || fetched.isEmpty()) {
@@ -458,6 +487,7 @@ public final class VersionsDialog extends JDialog {
                         mcHint.setText(remote.size() + " 个正式版 · " + usedSource.name);
                     }
                     mcCombo.setEnabled(true);
+                    remoteToken++;
                     onLoaderChanged();
                 });
             }
@@ -496,20 +526,18 @@ public final class VersionsDialog extends JDialog {
         loaderVersion.addItem(AUTO);
         final String mc = selectedMc();
         final ModLoaders.Type type = selectedType();
-        if (type == null) {
-            loaderVersion.setVisible(false);
+        final boolean optifine = isOptiFine();
+        boolean hasLoader = type != null || optifine;
+        loaderVersion.setVisible(hasLoader);
+        if (loaderVersion.getParent() != null) {
+            loaderVersion.getParent().revalidate();
+        }
+        if (!hasLoader) {
             loaderVersion.setEnabled(false);
             loaderVersion.setSelectedItem(AUTO);
             loaderHint.setText("不安装加载器，只下载原版。");
-            installButton.setEnabled(selectedMc() != null && !busy);
-            if (loaderVersion.getParent() != null) {
-                loaderVersion.getParent().revalidate();
-            }
+            installButton.setEnabled(mc != null && !busy);
             return;
-        }
-        loaderVersion.setVisible(true);
-        if (loaderVersion.getParent() != null) {
-            loaderVersion.getParent().revalidate();
         }
         if (mc == null) {
             loaderVersion.setEnabled(false);
@@ -520,6 +548,49 @@ public final class VersionsDialog extends JDialog {
         loaderVersion.setEnabled(true);
         installButton.setEnabled(!busy);
         final int token = ++queryToken;
+
+        if (optifine) {
+            loaderHint.setText("正在查询 OptiFine 版本…");
+            new Thread(new Runnable() {
+                @Override
+                public void run() {
+                    List<OptiFine.Release> releases;
+                    String error = null;
+                    try {
+                        releases = OptiFine.releases(mc);
+                    } catch (Exception ex) {
+                        releases = new ArrayList<OptiFine.Release>();
+                        error = brief(ex.getMessage());
+                    }
+                    final List<OptiFine.Release> result = releases;
+                    final String fail = error;
+                    SwingUtilities.invokeLater(() -> {
+                        if (token != queryToken) {
+                            return;
+                        }
+                        optiReleases.clear();
+                        optiReleases.addAll(result);
+                        loaderVersion.removeAllItems();
+                        loaderVersion.addItem(AUTO);
+                        for (int i = result.size() - 1; i >= 0; i--) {
+                            loaderVersion.addItem(result.get(i).label());
+                        }
+                        if (!result.isEmpty()) {
+                            OptiFine.Release latest = OptiFine.latestStable(result);
+                            loaderHint.setText("OptiFine（BMCLAPI 镜像）· " + result.size()
+                                    + " 个版本"
+                                    + (latest == null ? "" : "，最新稳定版 " + latest.label()));
+                        } else {
+                            loaderHint.setText(fail == null
+                                    ? "OptiFine 没有适配 " + mc + " 的版本"
+                                    : "查询失败：" + fail);
+                        }
+                    });
+                }
+            }, "optifine-versions").start();
+            return;
+        }
+
         loaderHint.setText("正在查询 " + type.displayName + " 版本…");
         final DownloadSource source = DownloadSources.byId(config.getDownloadSource());
         new Thread(new Runnable() {
@@ -569,10 +640,42 @@ public final class VersionsDialog extends JDialog {
         return s;
     }
 
+    private String selectedLoaderName() {
+        Object item = loaderCombo.getSelectedItem();
+        return item == null ? VANILLA : String.valueOf(item);
+    }
+
+    private boolean isOptiFine() {
+        return OPTIFINE.equals(selectedLoaderName());
+    }
+
     private ModLoaders.Type selectedType() {
-        int index = loaderCombo.getSelectedIndex();
-        ModLoaders.Type[] types = ModLoaders.Type.values();
-        return index <= 0 || index > types.length ? null : types[index - 1];
+        String kind = selectedLoaderName();
+        if ("Fabric".equals(kind)) {
+            return ModLoaders.Type.FABRIC;
+        }
+        if ("Quilt".equals(kind)) {
+            return ModLoaders.Type.QUILT;
+        }
+        if ("Forge".equals(kind)) {
+            return ModLoaders.Type.FORGE;
+        }
+        if ("NeoForge".equals(kind)) {
+            return ModLoaders.Type.NEOFORGE;
+        }
+        return null;
+    }
+
+    private void openInstanceSettings() {
+        String id = list.getSelectedValue();
+        if (id == null) {
+            return;
+        }
+        VersionSettingsDialog dialog = new VersionSettingsDialog(this, config, gameDir, id);
+        dialog.setVisible(true);
+        if (dialog.isChanged()) {
+            statusLabel.setText(id + " · 已保存 Java 设置");
+        }
     }
 
     // ---------------------------------------------------------------- 安装
@@ -587,12 +690,17 @@ public final class VersionsDialog extends JDialog {
             return;
         }
         final ModLoaders.Type type = selectedType();
+        final boolean optifine = isOptiFine();
         String chosen = String.valueOf(loaderVersion.getSelectedItem()).trim();
         final String loader = type == null || chosen.startsWith("（") ? "" : chosen;
+        final OptiFine.Release optifineRelease = optifine && !loader.isEmpty()
+                ? OptiFine.byLabel(optiReleases, loader) : null;
 
         final MinecraftLauncher.Config cfg = new MinecraftLauncher.Config();
         cfg.gameDir = gameDir;
-        cfg.javaPath = config.getJavaPath();
+        JavaRuntime installerJava = JavaRuntime.forVersion(config.getJavaPath(),
+                Compatibility.requiredJava(gameDir, mc));
+        cfg.javaPath = installerJava == null ? config.getJavaPath() : installerJava.path;
         cfg.versionId = mc;
         cfg.versionType = config.getVersionType();
         cfg.memoryMB = config.getMemoryMb();
@@ -634,7 +742,7 @@ public final class VersionsDialog extends JDialog {
                     if (type != null) {
                         setStatus("正在安装 " + type.displayName + " " + loader + " …");
                         ModLoaders.Result result = ModLoaders.install(type, mc, loader, gameDir,
-                                config.getJavaPath(), config.getSegmentCount(),
+                                cfg.javaPath, config.getSegmentCount(),
                                 new ModLoaders.Listener() {
                                     @Override
                                     public void onLog(String line) {
@@ -651,6 +759,27 @@ public final class VersionsDialog extends JDialog {
                                         setProgress(done, total);
                                     }
                                 }, cancelCheck, DownloadSources.byId(config.getDownloadSource()));
+                        finalId = result.versionId;
+                    }
+                    if (optifine) {
+                        setStatus("正在安装 OptiFine…");
+                        OptiFine.Result result = OptiFine.install(gameDir, mc, optifineRelease,
+                                cfg.javaPath, new OptiFine.Listener() {
+                                    @Override
+                                    public void onLog(String line) {
+                                        log(line);
+                                    }
+
+                                    @Override
+                                    public void onStatus(String status) {
+                                        setStatus(status);
+                                    }
+
+                                    @Override
+                                    public void onProgress(long done, long total) {
+                                        setProgress(done, total);
+                                    }
+                                }, cancelCheck);
                         finalId = result.versionId;
                     }
 
@@ -697,11 +826,13 @@ public final class VersionsDialog extends JDialog {
             list.setEnabled(!value);
             deleteButton.setEnabled(!value && list.getSelectedValue() != null);
             refreshButton.setEnabled(!value);
+            boolean hasLoader = selectedType() != null || isOptiFine();
             installButton.setEnabled(!value && selectedMc() != null);
             loaderCombo.setEnabled(!value);
             mcCombo.setEnabled(!value);
-            loaderVersion.setEnabled(!value && selectedType() != null);
-            loaderVersion.setVisible(selectedType() != null);
+            instanceButton.setEnabled(!value && list.getSelectedValue() != null);
+            loaderVersion.setEnabled(!value && hasLoader);
+            loaderVersion.setVisible(hasLoader);
             if (value) {
                 progressBar.setValue(0);
             }

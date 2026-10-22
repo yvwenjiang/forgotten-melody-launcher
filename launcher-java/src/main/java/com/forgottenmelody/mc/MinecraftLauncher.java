@@ -7,6 +7,7 @@ import com.forgottenmelody.download.NativeCore;
 import com.forgottenmelody.util.Json;
 
 import java.io.BufferedReader;
+import java.io.BufferedWriter;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
@@ -14,7 +15,12 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
+import java.io.OutputStreamWriter;
+import java.io.Writer;
+import java.nio.charset.Charset;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Enumeration;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -142,9 +148,11 @@ public final class MinecraftLauncher {
         }
     }
 
-    public static void launch(Config cfg, Listener listener, HttpUtil.CancelCheck cancel) throws Exception {
+    /** 下载/安装完成后启动游戏，返回可监控、可结束的进程句柄。 */
+    public static LaunchHandle launch(Config cfg, Listener listener, HttpUtil.CancelCheck cancel)
+            throws Exception {
         Prepared p = prepare(cfg, listener, cancel);
-        launchProcess(cfg, p.command, listener);
+        return launchProcess(cfg, p.command, listener);
     }
 
     /**
@@ -947,17 +955,27 @@ public final class MinecraftLauncher {
     }
 
     private static String javaExecutable(String configured) {
+        String path;
         if (configured != null && !configured.trim().isEmpty()) {
-            return configured;
+            path = configured.trim();
+        } else {
+            String home = System.getProperty("java.home");
+            String name = isWindows() ? "java.exe" : "java";
+            path = new File(new File(home, "bin"), name).getAbsolutePath();
         }
-        String home = System.getProperty("java.home");
-        String name = isWindows() ? "java.exe" : "java";
-        return new File(new File(home, "bin"), name).getAbsolutePath();
+        // Windows 上启动游戏用 javaw，避免额外控制台窗口；探测/安装器仍使用 java.exe。
+        if (isWindows() && path.toLowerCase().endsWith("java.exe")) {
+            File javaw = new File(new File(path).getParentFile(), "javaw.exe");
+            if (javaw.isFile()) {
+                return javaw.getAbsolutePath();
+            }
+        }
+        return path;
     }
 
     // ---- 进程启动 ----
 
-    private static void launchProcess(Config cfg, List<String> cmd, Listener l) throws IOException {
+    private static LaunchHandle launchProcess(Config cfg, List<String> cmd, Listener l) throws IOException {
         StringBuilder sb = new StringBuilder();
         for (String a : cmd) {
             sb.append(a).append(' ');
@@ -969,23 +987,200 @@ public final class MinecraftLauncher {
         pb.directory(cfg.gameDir);
         pb.redirectErrorStream(true);
         final Process p = pb.start();
+        final LaunchHandle handle = new LaunchHandle(p, sb.toString(), cfg.gameDir);
+        l.onStatus("游戏已启动");
+
+        final BufferedReader br = new BufferedReader(
+                new InputStreamReader(p.getInputStream(), outputCharset()));
         Thread reader = new Thread(new Runnable() {
             @Override
             public void run() {
                 try {
-                    BufferedReader br = new BufferedReader(new InputStreamReader(p.getInputStream()));
                     String line;
                     while ((line = br.readLine()) != null) {
+                        handle.append(line);
                         l.onLog(line);
                     }
                 } catch (IOException e) {
-                    l.onLog("游戏日志读取结束");
+                    handle.append("（游戏输出流已关闭）");
+                } finally {
+                    try {
+                        br.close();
+                    } catch (IOException ignored) {
+                        // 忽略。
+                    }
                 }
             }
         }, "game-log-reader");
         reader.setDaemon(true);
         reader.start();
-        l.onStatus("游戏已启动");
+
+        Thread waiter = new Thread(new Runnable() {
+            @Override
+            public void run() {
+                int code;
+                try {
+                    code = p.waitFor();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    code = -1;
+                }
+                handle.finish(code);
+                l.onStatus(code == 0 ? "游戏已退出" : "游戏已退出（代码 " + code + "）");
+            }
+        }, "game-exit-waiter");
+        waiter.setDaemon(true);
+        waiter.start();
+        return handle;
+    }
+
+    /**
+     * 游戏输出编码：Windows 上 Minecraft 走系统代码页（中文系统为 GBK），
+     * 直接按 UTF-8 读会出现乱码，导致日志无法定位启动问题。
+     */
+    private static Charset outputCharset() {
+        if (!isWindows()) {
+            return StandardCharsets.UTF_8;
+        }
+        String name = System.getProperty("sun.stdout.encoding");
+        if (name == null || name.trim().isEmpty()) {
+            name = System.getProperty("native.encoding");
+        }
+        if (name == null || name.trim().isEmpty()) {
+            name = "GBK";
+        }
+        try {
+            return Charset.forName(name.trim());
+        } catch (Exception e) {
+            return Charset.defaultCharset();
+        }
+    }
+
+    /** 游戏进程句柄：保留最后若干行日志，可随时结束进程。 */
+    public static final class LaunchHandle {
+        public interface ExitListener {
+            void onExit(int exitCode, LaunchHandle handle);
+        }
+
+        private final Process process;
+        private final String commandLine;
+        private final Writer logWriter;
+        private final List<String> tail = Collections.synchronizedList(new ArrayList<String>());
+        private final Object lock = new Object();
+
+        private volatile boolean finished;
+        private volatile int exitCode = Integer.MIN_VALUE;
+        private ExitListener exitListener;
+
+        LaunchHandle(Process process, String commandLine, File gameDir) {
+            this.process = process;
+            this.commandLine = commandLine;
+            Writer writer = null;
+            try {
+                File logs = new File(gameDir, "logs");
+                if (!logs.isDirectory()) {
+                    logs.mkdirs();
+                }
+                writer = new BufferedWriter(new OutputStreamWriter(
+                        new FileOutputStream(new File(logs, "mclauncher-game.log"), true),
+                        StandardCharsets.UTF_8));
+                writer.write("\n===== 启动 " + new java.util.Date() + " =====\n");
+                writer.write(commandLine);
+                writer.write("\n");
+                writer.flush();
+            } catch (IOException e) {
+                writer = null;
+            }
+            this.logWriter = writer;
+        }
+
+        public boolean isRunning() {
+            return !finished && process.isAlive();
+        }
+
+        public int exitCode() {
+            return exitCode;
+        }
+
+        public String commandLine() {
+            return commandLine;
+        }
+
+        /** 结束游戏进程（先正常结束，3 秒后强制结束）。 */
+        public void stop() {
+            if (!isRunning()) {
+                return;
+            }
+            try {
+                process.destroy();
+                if (!process.waitFor(3, java.util.concurrent.TimeUnit.SECONDS)) {
+                    process.destroyForcibly();
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                process.destroyForcibly();
+            }
+        }
+
+        /** 最近 n 行输出，用于异常退出时定位问题。 */
+        public List<String> tail(int n) {
+            synchronized (tail) {
+                int from = Math.max(0, tail.size() - Math.max(1, n));
+                return new ArrayList<String>(tail.subList(from, tail.size()));
+            }
+        }
+
+        public void setExitListener(ExitListener listener) {
+            boolean notifyNow;
+            int code;
+            synchronized (lock) {
+                this.exitListener = listener;
+                notifyNow = finished;
+                code = exitCode;
+            }
+            if (notifyNow && listener != null) {
+                listener.onExit(code, this);
+            }
+        }
+
+        void append(String line) {
+            String text = line == null ? "" : line;
+            synchronized (tail) {
+                tail.add(text);
+                while (tail.size() > 500) {
+                    tail.remove(0);
+                }
+            }
+            if (logWriter != null) {
+                try {
+                    logWriter.write(text);
+                    logWriter.write("\n");
+                } catch (IOException ignored) {
+                    // 日志写失败不影响游戏。
+                }
+            }
+        }
+
+        void finish(int code) {
+            exitCode = code;
+            finished = true;
+            if (logWriter != null) {
+                try {
+                    logWriter.write("===== 退出码 " + code + " =====\n");
+                    logWriter.flush();
+                    logWriter.close();
+                } catch (IOException ignored) {
+                    // 忽略。
+                }
+            }
+            ExitListener listener;
+            synchronized (lock) {
+                listener = exitListener;
+            }
+            if (listener != null) {
+                listener.onExit(code, this);
+            }
+        }
     }
 
     // ---- 工具 ----

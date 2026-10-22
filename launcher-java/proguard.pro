@@ -27,6 +27,12 @@
 # 5) Swing 通过反射实例化 LookAndFeel，保留其无参构造与公共成员。
 -keep class com.forgottenmelody.ui.** { *; }
 
+# 6) OptiFine 安装器通过子进程按类名启动，类名不能被混淆/裁剪。
+-keep class com.forgottenmelody.mc.OptiFineHeadless {
+    public static void main(java.lang.String[]);
+}
+-keep class com.forgottenmelody.mc.OptiFine { *; }
+
 # ---- 以下为体积激进优化选项，确认兼容性后再取消注释 ----
 # -optimizationpasses 3
 # -overloadaggressively

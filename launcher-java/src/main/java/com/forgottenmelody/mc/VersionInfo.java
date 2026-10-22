@@ -34,6 +34,7 @@ public final class VersionInfo {
     public long clientSize;
     public String jarName;                   // 客户端 jar 文件名
     public String inheritsFrom;
+    public int javaMajor;                    // version JSON 的 javaVersion.majorVersion（0=未声明）
     public final List<Library> libraries = new ArrayList<Library>();
 
     /** 依赖库：规则、构件下载与本地库（natives）信息。 */
@@ -78,6 +79,11 @@ public final class VersionInfo {
         mainClass = Json.str(m.get("mainClass"));
         minecraftArguments = Json.str(m.get("minecraftArguments"));
         inheritsFrom = Json.str(m.get("inheritsFrom"));
+
+        Map<String, Object> javaVersion = Json.obj(m.get("javaVersion"));
+        if (javaVersion != null) {
+            javaMajor = (int) Json.lng(javaVersion.get("majorVersion"), 0);
+        }
 
         Map<String, Object> arguments = Json.obj(m.get("arguments"));
         if (arguments != null) {

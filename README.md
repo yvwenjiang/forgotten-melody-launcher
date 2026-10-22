@@ -17,9 +17,10 @@ forgotten-melody/
 │       ├── auth/              # Account / AccountStore（正版+离线账号管理）/ MicrosoftAuth（微软设备码）
 │       ├── config/ConfigStore.java      # 原版 INI 配置 mclauncher.cfg（含下载源）
 │       ├── download/          # NativeBridge / NativeCore（JNI）/ DownloadTask / FileDownloader / HttpUtil
-│       ├── mc/                # VersionManifest / VersionInfo / MinecraftLauncher / ModLoaders / DownloadSource
+│       ├── mc/                # 版本/启动/加载器/下载源 + JavaRuntime / Compatibility / OptiFine
 │       ├── util/Json.java     # 零依赖 JSON 解析器
 │       └── ui/                # 重制版界面：Theme / Skin / Glyphs / MainFrame / 各对话框
+│                              # 含 VersionsDialog 实例设置、OptiFine 入口与启动/结束切换
 ├── native-rust/               # Rust JNI 下载核心（cdylib → mc_download.dll）
 │   ├── Cargo.toml             # nyquest 0.4 + jni 0.21；release 体积优化
 │   └── src/
@@ -65,6 +66,29 @@ forgotten-melody/
 **启动版本只来自本地 `versions/`**：主界面下拉框由 `MinecraftLauncher.scanLocalVersions()`
 扫描每个含 `<id>/<id>.json` 的目录并按 `releaseTime` 从新到旧排序，不再展示在线清单。
 在线清单只用于「版本管理 → 下载新版本」。
+
+**Java 自动检测与实例级配置**：`mc.JavaRuntime` 会探测 `JAVA_HOME`、`PATH`、当前 JVM、
+Windows / macOS / Linux 常见安装目录中的 `java`，记录主版本、位数与厂商。启动优先级为
+「实例设置 → 启动设置 → 自动选择满足要求的最低 Java」。旧版本（≤1.16.5）需要 Java 8，
+新版（1.17/1.18/1.20.5+）分别需要 16/17/21；自动选择会优先使用刚好满足要求的最低版本，
+避免用 Java 21/26 启动旧 Forge。单版本 Java 保存在 `mclauncher.cfg` 的 `[version_java]` 段，
+不会影响其他实例。设置页提供「浏览…」与「重新检测」。
+
+**启动前兼容性检查**：`mc.Compatibility` 在每次启动前检查版本 JSON、客户端 jar、
+Java 主版本/位数、内存与 Forge/OptiFine 常见组合；错误项（如缺少 jar、Java 版本过低、
+1.16.5 及更早版本误用 Java 9+）会阻止启动并给出可操作的提示，警告项写入运行日志后继续。
+检查不联网、不修改文件。
+
+**OptiFine（高清修复）**：版本管理右侧加载器列表新增「OptiFine（高清修复）」。列表与安装包
+来自 BMCLAPI 镜像（`/optifine/<mc>`），选择版本后先确保基础 Minecraft 版本已下载，再通过
+无界面入口反射调用 `optifine.Installer.doInstall(File)`，安装到当前游戏目录而不是固定的
+`~/.minecraft`。安装完成后生成 `versions/<mc>-OptiFine_<type>_<patch>/` 并自动切换。
+
+**启动与结束游戏**：`MinecraftLauncher.launch()` 返回 `LaunchHandle`，主界面在游戏运行时把
+「启动游戏」切换为「结束游戏」，点击确认后先 `destroy()`、3 秒未退出再 `destroyForcibly()`。
+游戏异常退出时弹窗显示最近 12 行输出，并写入 `<游戏目录>/logs/mclauncher-game.log`，
+便于定位“启动了但没有窗口”一类问题。Windows 上游戏进程优先使用同目录的 `javaw.exe`，
+避免额外的控制台窗口。
 
 ## 忠实还原说明
 
@@ -243,8 +267,18 @@ Rust release profile 已启用 `opt-level="z"`、`lto=true`、`codegen-units=1`�
   `-cp` / `-DlibraryDirectory` / `--launchTarget forgeclient`，无未解析占位符
 - [x] 加载器版本列表：Fabric 532 个游戏版本、Quilt 441、Forge 77、NeoForge 11
   （20.2–20.6 / 21.0–21.20，`21.1.264` → `1.21.1`）；不支持的组合给出中文提示
-- [x] 「游戏类型」过滤版本下拉框（游戏版本 / Forge / Forge+OptiFine），无匹配时
-  回退显示全部并在状态栏提示安装加载器
+- [x] 「游戏类型」过滤版本下拉框（原版 / Fabric / Quilt / Forge / NeoForge / OptiFine），
+  无匹配时回退显示全部并在状态栏提示安装加载器
+- [x] Java 自动探测：本机 Java 26/27 去重后正确识别主版本与 64 位；1.12.2 需要 Java 8，
+  1.20.1 需要 Java 17，1.20.5+ 需要 Java 21
+- [x] 兼容性检查：缺少版本 JSON / 客户端 jar、Java 版本不足、32 位 Java 内存超限、
+  1.12.2 使用 Java 26 均给出中文错误/警告
+- [x] OptiFine 端到端（`/tmp/combo3` + 1.12.2）：BMCLAPI 列表 → 下载安装器 →
+  无界面 `doInstall` → 生成 `versions/1.12.2-OptiFine_HD_U_G5/`（json + jar）→
+  `prepare()` 生成 26 项启动命令且继承 1.12.2 参数
+- [x] `LaunchHandle` 进程测试：正常退出回调退出码 3、`stop()` 结束 30 秒进程并回调 143；
+  读取游戏输出、保留最近 500 行、写入 `logs/mclauncher-game.log`
+- [x] 实例级 Java 设置：`[version_java]` 读写、实例设置对话框异步检测与兼容性预览
 
 登录诊断窗口（开发用，不随发行包分发）：
 
