@@ -244,6 +244,8 @@ Linux/macOS（开发联调）：
     脚本自动回退稳定版构建。
   - Linux/macOS 追加 `-C force-unwind-tables=no`（MSVC 目标不允许关闭）：去掉
     `.eh_frame`/`.eh_frame_hdr` 约 78 KB，`.so` 480 → 404 KB。
+  - `dist/linux/run.sh` 加 `-Xms16m -Xmx256m -XX:+UseSerialGC`：启动器只做 UI 与调度，
+    常驻内存更低（游戏进程内存仍由设置页单独分配）。
 
 - **Rust 核心**（本版新增，Java 仅保留 UI / 登录 / 回退链路）：
   `NativeCore.install(configJson, callback)` 一次调用完成「版本 JSON 链解析 → 运行库与
