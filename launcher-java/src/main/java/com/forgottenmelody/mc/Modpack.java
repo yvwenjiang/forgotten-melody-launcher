@@ -17,31 +17,44 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 
 /**
- * Modrinth 整合包（{@code .mrpack}）安装。
+ * 整合包安装：支持多种公开格式，统一装成「独立实例 + 独立版本」。
  *
- * <p>{@code .mrpack} 本质是一个 zip：{@code modrinth.index.json} 描述 Minecraft 版本、
- * 加载器版本与需要下载的文件，{@code overrides/} 是需要覆盖到实例目录的配置/资源。
+ * <table>
+ *   <caption>支持的格式</caption>
+ *   <tr><th>格式</th><th>识别文件</th><th>说明</th></tr>
+ *   <tr><td>Modrinth</td><td>{@code modrinth.index.json}</td><td>按清单下载文件</td></tr>
+ *   <tr><td>MultiMC / Prism</td><td>{@code mmc-pack.json}</td>
+ *       <td>组件表给出 MC 与加载器，模组等文件已打包在 zip 内</td></tr>
+ *   <tr><td>CurseForge</td><td>{@code manifest.json}</td>
+ *       <td>需要用户自备 API Key 才能把 fileID 换成下载地址</td></tr>
+ *   <tr><td>纯压缩包</td><td>含 {@code mods/} / {@code .minecraft/}</td>
+ *       <td>直接解压到实例目录，基础版本沿用当前选中版本</td></tr>
+ * </table>
  *
- * <p>安装流程：
- * <ol>
- *   <li>解析 index，得到基础 Minecraft 版本与加载器（Fabric / Quilt / Forge / NeoForge）；</li>
- *   <li>下载基础版本（客户端、运行库、资源）；</li>
- *   <li>安装对应的加载器版本；</li>
- *   <li>新建整合包版本 {@code versions/<包名>-<版本>/}，以加载器版本为 {@code inheritsFrom}；</li>
- *   <li>把 index 里的文件下载到独立实例目录 {@code instances/<包名>-<版本>/}，
- *       并解压 overrides。</li>
- * </ol>
- *
- * <p>每个整合包使用独立实例目录，因此多个整合包的 {@code mods/} 与 {@code config/}
- * 互不干扰；启动时 {@code --gameDir} 指向该实例目录。
- *
- * <p>CurseForge 整合包（{@code manifest.json}）需要其私有 API 映射文件 ID 与 CDN 路径，
- * 本项目不内置该映射，因此会给出明确提示而不是安装出半成品。
+ * <p>所有格式都会：补齐基础 Minecraft 版本 →（可选）安装加载器 → 生成
+ * {@code versions/<包名>-<版本>/}（{@code inheritsFrom} 指向加载器版本）→
+ * 把文件放进 {@code instances/<包名>-<版本>/}，启动时 {@code --gameDir} 指向该目录，
+ * 因此不同整合包的 mods/config/存档互不干扰。
  */
 public final class Modpack {
 
+    /** 整合包格式。 */
+    public enum Format {
+        MODRINTH("Modrinth"),
+        MULTIMC("MultiMC / Prism"),
+        CURSEFORGE("CurseForge"),
+        PLAIN("压缩包");
+
+        public final String label;
+
+        Format(String label) {
+            this.label = label;
+        }
+    }
+
     /** 安装结果。 */
     public static final class Result {
+        public Format format = Format.PLAIN;
         public String packId;
         public String packName;
         public String packVersion;
@@ -53,8 +66,8 @@ public final class Modpack {
         public long bytes;
 
         public String summary() {
-            return packName + " " + packVersion + "（" + mcVersion + " + " + loaderName + "，"
-                    + files + " 个文件）";
+            return packName + " " + packVersion + "（" + format.label + " · " + mcVersion + " + "
+                    + loaderName + "，共 " + files + " 个文件）";
         }
     }
 
@@ -70,165 +83,46 @@ public final class Modpack {
     private Modpack() {
     }
 
-    /**
-     * 安装 .mrpack。
-     *
-     * @param packFile 整合包文件
-     * @param gameDir  启动器游戏目录（版本、运行库、资源都存放在这里）
-     */
+    /** 兼容旧调用：不提供 CurseForge Key、没有回退版本。 */
     public static Result install(File packFile, File gameDir, String javaPath, int segments,
                                  DownloadSource source, Listener l, HttpUtil.CancelCheck cancel)
             throws Exception {
+        return install(packFile, gameDir, javaPath, segments, source, null, null, l, cancel);
+    }
+
+    /**
+     * 安装整合包（自动识别格式）。
+     *
+     * @param curseForgeKey  CurseForge API Key（仅 CurseForge 包需要）
+     * @param fallbackVersion 纯压缩包无法推断 MC 版本时使用的版本；null 表示用最新已安装版本
+     */
+    public static Result install(File packFile, File gameDir, String javaPath, int segments,
+                                 DownloadSource source, String curseForgeKey, String fallbackVersion,
+                                 Listener l, HttpUtil.CancelCheck cancel) throws Exception {
         if (packFile == null || !packFile.isFile()) {
             throw new IOException("整合包文件不存在");
         }
         ZipFile zip = new ZipFile(packFile);
         try {
-            String indexText = readText(zip, "modrinth.index.json");
-            if (indexText == null) {
-                if (readText(zip, "manifest.json") != null) {
-                    throw new IOException("暂不支持 CurseForge 整合包（缺少文件 ID 到下载地址的映射）。"
-                            + "请使用 Modrinth 的 .mrpack 整合包。");
-                }
-                throw new IOException("不是有效的整合包：缺少 modrinth.index.json");
-            }
-            Map<String, Object> index = Json.obj(Json.parse(indexText));
-            if (index == null) {
-                throw new IOException("modrinth.index.json 解析失败");
-            }
+            Format format = detect(zip);
             Result result = new Result();
-            result.packName = Json.str(index.get("name"), "整合包");
-            result.packVersion = Json.str(index.get("versionId"), "1.0");
-            Map<String, Object> deps = Json.obj(index.get("dependencies"));
-            if (deps == null) {
-                throw new IOException("整合包缺少 dependencies");
-            }
-            result.mcVersion = Json.str(deps.get("minecraft"));
-            if (result.mcVersion == null || result.mcVersion.isEmpty()) {
-                throw new IOException("整合包没有声明 Minecraft 版本");
-            }
-            // 加载器：按依赖键判断
-            String loaderKey = null;
-            String loaderVersion = null;
-            for (String key : new String[]{"fabric-loader", "quilt-loader", "forge", "neoforge"}) {
-                String v = Json.str(deps.get(key));
-                if (v != null && !v.isEmpty()) {
-                    loaderKey = key;
-                    loaderVersion = v;
+            result.format = format;
+            switch (format) {
+                case MODRINTH:
+                    installModrinth(zip, packFile, gameDir, javaPath, segments, source, result, l, cancel);
                     break;
-                }
+                case MULTIMC:
+                    installMultiMc(zip, packFile, gameDir, javaPath, segments, source, result, l, cancel);
+                    break;
+                case CURSEFORGE:
+                    installCurseForge(zip, packFile, gameDir, javaPath, segments, source,
+                            curseForgeKey, result, l, cancel);
+                    break;
+                default:
+                    installPlain(zip, packFile, gameDir, javaPath, segments, source,
+                            fallbackVersion, result, l, cancel);
+                    break;
             }
-            ModLoaders.Type type = loaderType(loaderKey);
-            result.loaderName = type == null ? "原版" : type.displayName;
-
-            result.packId = packId(result.packName, result.packVersion);
-            result.instanceDir = new File(new File(gameDir, "instances"), result.packId);
-            if (!result.instanceDir.isDirectory() && !result.instanceDir.mkdirs()) {
-                throw new IOException("无法创建实例目录：" + result.instanceDir);
-            }
-            log(l, "整合包：" + result.summary());
-            log(l, "实例目录：" + result.instanceDir.getAbsolutePath());
-
-            // 1. 基础版本
-            status(l, "正在准备 Minecraft " + result.mcVersion + " …");
-            MinecraftLauncher.Config cfg = new MinecraftLauncher.Config();
-            cfg.gameDir = gameDir;
-            cfg.versionId = result.mcVersion;
-            cfg.versionType = "release";
-            cfg.memoryMB = 2048;
-            cfg.segments = Math.max(1, segments);
-            cfg.javaPath = javaPath;
-            cfg.source = source;
-            MinecraftLauncher.prepare(cfg, new MinecraftLauncher.Listener() {
-                @Override
-                public void onLog(String line) {
-                    log(l, line);
-                }
-
-                @Override
-                public void onStatus(String status) {
-                    status(l, status);
-                }
-
-                @Override
-                public void onProgress(long done, long total) {
-                    progress(l, done, total);
-                }
-            }, cancel);
-
-            // 2. 加载器
-            String baseVersionId = result.mcVersion;
-            if (type != null) {
-                status(l, "正在安装 " + type.displayName + " " + loaderVersion + " …");
-                ModLoaders.Result loaderResult = ModLoaders.install(type, result.mcVersion,
-                        loaderVersion == null ? "" : loaderVersion, gameDir, javaPath, segments,
-                        new ModLoaders.Listener() {
-                            @Override
-                            public void onLog(String line) {
-                                log(l, line);
-                            }
-
-                            @Override
-                            public void onStatus(String status) {
-                                status(l, status);
-                            }
-
-                            @Override
-                            public void onProgress(long done, long total) {
-                                progress(l, done, total);
-                            }
-                        }, cancel, source);
-                baseVersionId = loaderResult.versionId;
-            }
-            result.loaderVersionId = baseVersionId;
-
-            // 3. 整合包自身版本（继承加载器版本）
-            writeVersionJson(gameDir, result.packId, baseVersionId);
-
-            // 4. index 文件
-            List<Object> files = Json.list(index.get("files"));
-            if (files != null) {
-                long total = files.size();
-                long done = 0;
-                for (Object o : files) {
-                    if (cancelled(cancel)) {
-                        throw new IOException("已取消安装");
-                    }
-                    done++;
-                    Map<String, Object> fm = Json.obj(o);
-                    if (fm == null) {
-                        continue;
-                    }
-                    String path = Json.str(fm.get("path"), "");
-                    if (path.isEmpty() || path.contains("..")) {
-                        continue;
-                    }
-                    Map<String, Object> env = Json.obj(fm.get("env"));
-                    if (env != null && "unsupported".equals(Json.str(env.get("client")))) {
-                        continue;
-                    }
-                    List<Object> downloads = Json.list(fm.get("downloads"));
-                    if (downloads == null || downloads.isEmpty()) {
-                        continue;
-                    }
-                    String url = String.valueOf(downloads.get(0));
-                    Map<String, Object> hashes = Json.obj(fm.get("hashes"));
-                    String sha1 = hashes == null ? "" : Json.str(hashes.get("sha1"), "");
-                    long size = Json.lng(fm.get("fileSize"), 0);
-                    File dest = new File(result.instanceDir, path.replace('/', File.separatorChar));
-                    downloadFile(url, dest, size, sha1, l, cancel);
-                    result.files++;
-                    result.bytes += dest.length();
-                    progress(l, done, total);
-                }
-            }
-
-            // 5. overrides
-            status(l, "正在解压整合包配置…");
-            int overrides = extractOverrides(zip, result.instanceDir);
-            log(l, "已解压 overrides：" + overrides + " 个文件");
-
-            status(l, "整合包安装完成：" + result.packId);
             log(l, "完成：" + result.summary() + "，版本 ID " + result.packId);
             return result;
         } finally {
@@ -238,6 +132,524 @@ public final class Modpack {
                 // 忽略。
             }
         }
+    }
+
+    /** 识别格式（按优先级：Modrinth → MultiMC → CurseForge → 纯压缩包）。 */
+    static Format detect(ZipFile zip) {
+        if (zip.getEntry("modrinth.index.json") != null) {
+            return Format.MODRINTH;
+        }
+        if (zip.getEntry("mmc-pack.json") != null) {
+            return Format.MULTIMC;
+        }
+        if (zip.getEntry("manifest.json") != null) {
+            return Format.CURSEFORGE;
+        }
+        return Format.PLAIN;
+    }
+
+    // ---------------------------------------------------------------- Modrinth
+
+    private static void installModrinth(ZipFile zip, File packFile, File gameDir, String javaPath,
+                                        int segments, DownloadSource source, Result result,
+                                        Listener l, HttpUtil.CancelCheck cancel) throws Exception {
+        Map<String, Object> index = Json.obj(Json.parse(readText(zip, "modrinth.index.json")));
+        if (index == null) {
+            throw new IOException("modrinth.index.json 解析失败");
+        }
+        result.packName = Json.str(index.get("name"), "整合包");
+        result.packVersion = Json.str(index.get("versionId"), "1.0");
+        Map<String, Object> deps = Json.obj(index.get("dependencies"));
+        result.mcVersion = deps == null ? null : Json.str(deps.get("minecraft"));
+        if (result.mcVersion == null || result.mcVersion.isEmpty()) {
+            throw new IOException("整合包没有声明 Minecraft 版本");
+        }
+        String loaderKey = null;
+        String loaderVersion = null;
+        if (deps != null) {
+            for (String key : new String[]{"fabric-loader", "quilt-loader", "forge", "neoforge"}) {
+                String v = Json.str(deps.get(key));
+                if (v != null && !v.isEmpty()) {
+                    loaderKey = key;
+                    loaderVersion = v;
+                    break;
+                }
+            }
+        }
+        ModLoaders.Type type = loaderType(loaderKey);
+        result.loaderName = type == null ? "原版" : type.displayName;
+        prepareInstance(gameDir, result, null);
+        log(l, "整合包：" + result.summary());
+
+        prepareBase(gameDir, javaPath, segments, source, result, l, cancel);
+        result.loaderVersionId = ensureLoader(type, loaderVersion, gameDir, javaPath, segments,
+                source, result, l, cancel);
+        writeVersionJson(gameDir, result.packId, result.loaderVersionId);
+
+        List<Object> files = Json.list(index.get("files"));
+        if (files != null) {
+            long total = files.size();
+            long done = 0;
+            for (Object o : files) {
+                if (cancelled(cancel)) {
+                    throw new IOException("已取消安装");
+                }
+                done++;
+                Map<String, Object> fm = Json.obj(o);
+                if (fm == null) {
+                    continue;
+                }
+                String path = Json.str(fm.get("path"), "");
+                if (path.isEmpty() || path.contains("..")) {
+                    continue;
+                }
+                Map<String, Object> env = Json.obj(fm.get("env"));
+                if (env != null && "unsupported".equals(Json.str(env.get("client")))) {
+                    continue;
+                }
+                List<Object> downloads = Json.list(fm.get("downloads"));
+                if (downloads == null || downloads.isEmpty()) {
+                    continue;
+                }
+                Map<String, Object> hashes = Json.obj(fm.get("hashes"));
+                String sha1 = hashes == null ? "" : Json.str(hashes.get("sha1"), "");
+                long size = Json.lng(fm.get("fileSize"), 0);
+                File dest = new File(result.instanceDir, path.replace('/', File.separatorChar));
+                downloadFile(String.valueOf(downloads.get(0)), dest, size, sha1, l, cancel);
+                result.files++;
+                result.bytes += dest.length();
+                progress(l, done, total);
+            }
+        }
+        result.files += extractPrefix(zip, "overrides/", result.instanceDir, l);
+        result.files += extractPrefix(zip, "client-overrides/", result.instanceDir, l);
+    }
+
+    // ---------------------------------------------------------------- MultiMC / Prism
+
+    private static void installMultiMc(ZipFile zip, File packFile, File gameDir, String javaPath,
+                                       int segments, DownloadSource source, Result result,
+                                       Listener l, HttpUtil.CancelCheck cancel) throws Exception {
+        Map<String, Object> pack = Json.obj(Json.parse(readText(zip, "mmc-pack.json")));
+        if (pack == null) {
+            throw new IOException("mmc-pack.json 解析失败");
+        }
+        result.packName = instanceName(zip, packFile);
+        result.packVersion = "1.0";
+        ModLoaders.Type type = null;
+        String loaderVersion = null;
+        List<Object> components = Json.list(pack.get("components"));
+        if (components != null) {
+            for (Object o : components) {
+                Map<String, Object> c = Json.obj(o);
+                if (c == null) {
+                    continue;
+                }
+                String uid = Json.str(c.get("uid"), "");
+                String version = Json.str(c.get("version"), "");
+                if ("net.minecraft".equals(uid)) {
+                    result.mcVersion = version;
+                } else if ("net.fabricmc.fabric-loader".equals(uid)) {
+                    type = ModLoaders.Type.FABRIC;
+                    loaderVersion = version;
+                } else if ("org.quiltmc.quilt-loader".equals(uid)) {
+                    type = ModLoaders.Type.QUILT;
+                    loaderVersion = version;
+                } else if ("net.minecraftforge".equals(uid)) {
+                    type = ModLoaders.Type.FORGE;
+                    loaderVersion = version;
+                } else if ("net.neoforged".equals(uid)) {
+                    type = ModLoaders.Type.NEOFORGE;
+                    loaderVersion = version;
+                }
+            }
+        }
+        if (result.mcVersion == null || result.mcVersion.isEmpty()) {
+            throw new IOException("mmc-pack.json 没有 net.minecraft 组件，无法确定版本");
+        }
+        result.loaderName = type == null ? "原版" : type.displayName;
+        prepareInstance(gameDir, result, null);
+        log(l, "整合包：" + result.summary());
+
+        prepareBase(gameDir, javaPath, segments, source, result, l, cancel);
+        result.loaderVersionId = ensureLoader(type, loaderVersion, gameDir, javaPath, segments,
+                source, result, l, cancel);
+        writeVersionJson(gameDir, result.packId, result.loaderVersionId);
+
+        // Prism 把游戏文件放在 minecraft/；旧版 MultiMC 放在 .minecraft/
+        int extracted = extractPrefix(zip, "minecraft/", result.instanceDir, l);
+        extracted += extractPrefix(zip, ".minecraft/", result.instanceDir, l);
+        extracted += extractPrefix(zip, "overrides/", result.instanceDir, l);
+        if (extracted == 0) {
+            // 少数导出包直接把 mods/ 放在根目录
+            extracted += extractPrefix(zip, "mods/", new File(result.instanceDir, "mods"), l);
+            extracted += extractPrefix(zip, "config/", new File(result.instanceDir, "config"), l);
+        }
+        result.files = extracted;
+        log(l, "已解压实例文件：" + extracted + " 个");
+    }
+
+    /** 从 {@code instance.cfg} 读取 name=，否则用文件名。 */
+    private static String instanceName(ZipFile zip, File packFile) {
+        String cfg = readText(zip, "instance.cfg");
+        if (cfg != null) {
+            for (String line : cfg.split("\\r?\\n")) {
+                String trimmed = line.trim();
+                if (trimmed.startsWith("name=")) {
+                    String name = trimmed.substring(5).trim();
+                    if (!name.isEmpty()) {
+                        return name;
+                    }
+                }
+            }
+        }
+        String file = packFile.getName();
+        int dot = file.lastIndexOf('.');
+        return dot > 0 ? file.substring(0, dot) : file;
+    }
+
+    // ---------------------------------------------------------------- CurseForge
+
+    private static void installCurseForge(ZipFile zip, File packFile, File gameDir, String javaPath,
+                                          int segments, DownloadSource source, String apiKey,
+                                          Result result, Listener l, HttpUtil.CancelCheck cancel)
+            throws Exception {
+        Map<String, Object> manifest = Json.obj(Json.parse(readText(zip, "manifest.json")));
+        if (manifest == null) {
+            throw new IOException("manifest.json 解析失败");
+        }
+        result.packName = Json.str(manifest.get("name"), "CurseForge 整合包");
+        result.packVersion = Json.str(manifest.get("version"), "1.0");
+        Map<String, Object> mc = Json.obj(manifest.get("minecraft"));
+        result.mcVersion = mc == null ? null : Json.str(mc.get("version"));
+        if (result.mcVersion == null || result.mcVersion.isEmpty()) {
+            throw new IOException("manifest.json 没有 minecraft.version");
+        }
+        ModLoaders.Type type = null;
+        String loaderVersion = null;
+        List<Object> loaders = mc == null ? null : Json.list(mc.get("modLoaders"));
+        if (loaders != null) {
+            for (Object o : loaders) {
+                Map<String, Object> lm = Json.obj(o);
+                String id = lm == null ? null : Json.str(lm.get("id"));
+                if (id == null || id.isEmpty()) {
+                    continue;
+                }
+                if (id.startsWith("forge-")) {
+                    type = ModLoaders.Type.FORGE;
+                    loaderVersion = id.substring(6);
+                } else if (id.startsWith("neoforge-")) {
+                    type = ModLoaders.Type.NEOFORGE;
+                    loaderVersion = id.substring(9);
+                } else if (id.startsWith("fabric-")) {
+                    type = ModLoaders.Type.FABRIC;
+                    loaderVersion = id.substring(7);
+                } else if (id.startsWith("quilt-")) {
+                    type = ModLoaders.Type.QUILT;
+                    loaderVersion = id.substring(6);
+                } else {
+                    continue;
+                }
+                if (Boolean.TRUE.equals(lm.get("primary"))) {
+                    break;
+                }
+            }
+        }
+        result.loaderName = type == null ? "原版" : type.displayName;
+        prepareInstance(gameDir, result, null);
+        log(l, "整合包：" + result.summary());
+
+        List<Object> files = Json.list(manifest.get("files"));
+        boolean needsKey = files != null && !files.isEmpty();
+        if (needsKey && (apiKey == null || apiKey.trim().isEmpty())) {
+            throw new IOException("这是 CurseForge 整合包：" + result.packName + " " + result.packVersion
+                    + "，需要 CurseForge API Key 才能获取模组下载地址。\n"
+                    + "免费申请：https://console.curseforge.com/ → API Keys，"
+                    + "然后填到「模组中心 → 整合包 → CurseForge API Key」。");
+        }
+
+        prepareBase(gameDir, javaPath, segments, source, result, l, cancel);
+        result.loaderVersionId = ensureLoader(type, loaderVersion, gameDir, javaPath, segments,
+                source, result, l, cancel);
+        writeVersionJson(gameDir, result.packId, result.loaderVersionId);
+
+        if (files != null) {
+            long total = files.size();
+            long done = 0;
+            for (Object o : files) {
+                if (cancelled(cancel)) {
+                    throw new IOException("已取消安装");
+                }
+                done++;
+                Map<String, Object> fm = Json.obj(o);
+                if (fm == null) {
+                    continue;
+                }
+                long projectId = Json.lng(fm.get("projectID"), 0);
+                long fileId = Json.lng(fm.get("fileID"), 0);
+                if (projectId <= 0 || fileId <= 0) {
+                    continue;
+                }
+                CurseForge.FileRef ref = CurseForge.resolve(apiKey, projectId, fileId);
+                if (ref == null) {
+                    log(l, "跳过（作者关闭了第三方下载）：project=" + projectId + " file=" + fileId);
+                    continue;
+                }
+                String name = Modrinth.sanitize(ref.fileName);
+                File dest = new File(new File(result.instanceDir, "mods"), name);
+                downloadFile(ref.url, dest, ref.size, null, l, cancel);
+                result.files++;
+                result.bytes += dest.length();
+                progress(l, done, total);
+            }
+        }
+        String overrides = Json.str(manifest.get("overrides"), "overrides");
+        result.files += extractPrefix(zip, overrides + "/", result.instanceDir, l);
+    }
+
+    // ---------------------------------------------------------------- 纯压缩包
+
+    private static void installPlain(ZipFile zip, File packFile, File gameDir, String javaPath,
+                                     int segments, DownloadSource source, String fallbackVersion,
+                                     Result result, Listener l, HttpUtil.CancelCheck cancel)
+            throws Exception {
+        result.packName = instanceName(zip, packFile);
+        result.packVersion = "1.0";
+        result.mcVersion = fallbackVersion == null ? "" : fallbackVersion;
+        result.loaderName = "原版";
+        result.format = Format.PLAIN;
+        if (result.mcVersion.isEmpty()) {
+            throw new IOException("压缩包没有版本信息，请先安装一个 Minecraft 版本再试");
+        }
+        prepareInstance(gameDir, result, null);
+        log(l, "压缩包：" + result.summary());
+        prepareBase(gameDir, javaPath, segments, source, result, l, cancel);
+        writeVersionJson(gameDir, result.packId, result.mcVersion);
+
+        int extracted = 0;
+        String[] prefixes = {"mods/", "config/", "resourcepacks/", "shaderpacks/", "saves/",
+                "defaultconfigs/", "scripts/", "kubejs/"};
+        for (String prefix : prefixes) {
+            extracted += extractPrefix(zip, prefix, new File(result.instanceDir, prefix.replace("/", "")), l);
+        }
+        extracted += extractPrefix(zip, ".minecraft/", result.instanceDir, l);
+        extracted += extractPrefix(zip, "minecraft/", result.instanceDir, l);
+        extracted += extractPrefix(zip, "overrides/", result.instanceDir, l);
+        if (extracted == 0) {
+            // 兜底：全部解压（忽略 .jar/.json 之外的东西也没关系）
+            extracted += extractPrefix(zip, "", result.instanceDir, l);
+        }
+        result.files = extracted;
+        log(l, "已解压：" + extracted + " 个文件");
+    }
+
+    // ---------------------------------------------------------------- 公共步骤
+
+    private static void prepareInstance(File gameDir, Result result, String nameOverride) {
+        result.packId = packId(nameOverride == null ? result.packName : nameOverride,
+                result.packVersion);
+        result.instanceDir = new File(new File(gameDir, "instances"), result.packId);
+        if (!result.instanceDir.isDirectory()) {
+            result.instanceDir.mkdirs();
+        }
+    }
+
+    private static void prepareBase(File gameDir, String javaPath, int segments,
+                                    DownloadSource source, Result result, Listener l,
+                                    HttpUtil.CancelCheck cancel) throws Exception {
+        status(l, "正在准备 Minecraft " + result.mcVersion + " …");
+        MinecraftLauncher.Config cfg = new MinecraftLauncher.Config();
+        cfg.gameDir = gameDir;
+        cfg.versionId = result.mcVersion;
+        cfg.versionType = "release";
+        cfg.memoryMB = 2048;
+        cfg.segments = Math.max(1, segments);
+        cfg.javaPath = javaPath;
+        cfg.source = source;
+        MinecraftLauncher.prepare(cfg, new MinecraftLauncher.Listener() {
+            @Override
+            public void onLog(String line) {
+                log(l, line);
+            }
+
+            @Override
+            public void onStatus(String status) {
+                status(l, status);
+            }
+
+            @Override
+            public void onProgress(long done, long total) {
+                progress(l, done, total);
+            }
+        }, cancel);
+    }
+
+    private static String ensureLoader(ModLoaders.Type type, String loaderVersion, File gameDir,
+                                       String javaPath, int segments, DownloadSource source,
+                                       Result result, Listener l, HttpUtil.CancelCheck cancel)
+            throws Exception {
+        if (type == null) {
+            return result.mcVersion;
+        }
+        status(l, "正在安装 " + type.displayName + " " + loaderVersion + " …");
+        ModLoaders.Result loaderResult = ModLoaders.install(type, result.mcVersion,
+                loaderVersion == null ? "" : loaderVersion, gameDir, javaPath, segments,
+                new ModLoaders.Listener() {
+                    @Override
+                    public void onLog(String line) {
+                        log(l, line);
+                    }
+
+                    @Override
+                    public void onStatus(String status) {
+                        status(l, status);
+                    }
+
+                    @Override
+                    public void onProgress(long done, long total) {
+                        progress(l, done, total);
+                    }
+                }, cancel, source);
+        return loaderResult.versionId;
+    }
+
+    /** 读取整合包基本信息，用于安装前预览（不下载任何内容）。 */
+    public static Result describe(File packFile) throws IOException {
+        ZipFile zip = new ZipFile(packFile);
+        try {
+            Result r = new Result();
+            r.format = detect(zip);
+            switch (r.format) {
+                case MODRINTH: {
+                    Map<String, Object> index = Json.obj(Json.parse(readText(zip,
+                            "modrinth.index.json")));
+                    if (index == null) {
+                        throw new IOException("modrinth.index.json 解析失败");
+                    }
+                    r.packName = Json.str(index.get("name"), "整合包");
+                    r.packVersion = Json.str(index.get("versionId"), "1.0");
+                    Map<String, Object> deps = Json.obj(index.get("dependencies"));
+                    r.mcVersion = deps == null ? "" : Json.str(deps.get("minecraft"), "");
+                    r.loaderName = loaderNameFromDeps(deps);
+                    List<Object> files = Json.list(index.get("files"));
+                    r.files = files == null ? 0 : files.size();
+                    break;
+                }
+                case MULTIMC: {
+                    r.packName = instanceName(zip, packFile);
+                    r.packVersion = "1.0";
+                    Map<String, Object> pack = Json.obj(Json.parse(readText(zip, "mmc-pack.json")));
+                    List<Object> components = pack == null ? null : Json.list(pack.get("components"));
+                    if (components != null) {
+                        for (Object o : components) {
+                            Map<String, Object> c = Json.obj(o);
+                            if (c == null) {
+                                continue;
+                            }
+                            String uid = Json.str(c.get("uid"), "");
+                            if ("net.minecraft".equals(uid)) {
+                                r.mcVersion = Json.str(c.get("version"), "");
+                            } else {
+                                r.loaderName = uidLabel(uid);
+                            }
+                        }
+                    }
+                    r.files = countEntries(zip, "minecraft/") + countEntries(zip, ".minecraft/");
+                    if (r.loaderName == null) {
+                        r.loaderName = "原版";
+                    }
+                    break;
+                }
+                case CURSEFORGE: {
+                    Map<String, Object> manifest = Json.obj(Json.parse(readText(zip, "manifest.json")));
+                    r.packName = Json.str(manifest.get("name"), "CurseForge 整合包");
+                    r.packVersion = Json.str(manifest.get("version"), "1.0");
+                    Map<String, Object> mc = Json.obj(manifest.get("minecraft"));
+                    r.mcVersion = mc == null ? "" : Json.str(mc.get("version"), "");
+                    r.loaderName = "原版";
+                    List<Object> loaders = mc == null ? null : Json.list(mc.get("modLoaders"));
+                    if (loaders != null) {
+                        for (Object o : loaders) {
+                            Map<String, Object> lm = Json.obj(o);
+                            String id = lm == null ? null : Json.str(lm.get("id"));
+                            if (id != null && id.contains("-")) {
+                                r.loaderName = uidLabel(id.substring(0, id.indexOf('-')));
+                                break;
+                            }
+                        }
+                    }
+                    List<Object> files = Json.list(manifest.get("files"));
+                    r.files = files == null ? 0 : files.size();
+                    break;
+                }
+                default: {
+                    r.packName = instanceName(zip, packFile);
+                    r.packVersion = "1.0";
+                    r.mcVersion = "";
+                    r.loaderName = "沿用当前版本";
+                    r.files = countEntries(zip, "mods/") + countEntries(zip, ".minecraft/");
+                    break;
+                }
+            }
+            r.packId = packId(r.packName, r.packVersion);
+            return r;
+        } finally {
+            try {
+                zip.close();
+            } catch (IOException ignored) {
+                // 忽略。
+            }
+        }
+    }
+
+    private static String loaderNameFromDeps(Map<String, Object> deps) {
+        if (deps == null) {
+            return "原版";
+        }
+        if (Json.str(deps.get("fabric-loader")) != null) {
+            return "Fabric";
+        }
+        if (Json.str(deps.get("quilt-loader")) != null) {
+            return "Quilt";
+        }
+        if (Json.str(deps.get("neoforge")) != null) {
+            return "NeoForge";
+        }
+        if (Json.str(deps.get("forge")) != null) {
+            return "Forge";
+        }
+        return "原版";
+    }
+
+    private static String uidLabel(String uid) {
+        if (uid == null) {
+            return "原版";
+        }
+        if (uid.contains("fabric")) {
+            return "Fabric";
+        }
+        if (uid.contains("quilt")) {
+            return "Quilt";
+        }
+        if (uid.contains("neoforge")) {
+            return "NeoForge";
+        }
+        if (uid.contains("forge")) {
+            return "Forge";
+        }
+        return uid;
+    }
+
+    private static int countEntries(ZipFile zip, String prefix) {
+        int count = 0;
+        Enumeration<? extends ZipEntry> entries = zip.entries();
+        while (entries.hasMoreElements()) {
+            ZipEntry e = entries.nextElement();
+            if (!e.isDirectory() && e.getName().startsWith(prefix)) {
+                count++;
+            }
+        }
+        return count;
     }
 
     // ---------------------------------------------------------------- 内部实现
@@ -337,28 +749,27 @@ public final class Modpack {
         }
     }
 
-    private static int extractOverrides(ZipFile zip, File instanceDir) throws IOException {
+    /** 解压某个前缀下的全部条目到目标目录，返回文件数。 */
+    private static int extractPrefix(ZipFile zip, String prefix, File destDir, Listener l)
+            throws IOException {
         int count = 0;
         Enumeration<? extends ZipEntry> entries = zip.entries();
         while (entries.hasMoreElements()) {
             ZipEntry e = entries.nextElement();
-            String name = e.getName();
-            String prefix = null;
-            if (name.startsWith("overrides/")) {
-                prefix = "overrides/";
-            } else if (name.startsWith("client-overrides/")) {
-                prefix = "client-overrides/";
-            }
-            if (prefix == null || e.isDirectory()) {
+            if (e.isDirectory() || !e.getName().startsWith(prefix)) {
                 continue;
             }
-            String rel = name.substring(prefix.length());
+            String rel = e.getName().substring(prefix.length());
             if (rel.isEmpty() || rel.contains("..")) {
                 continue;
             }
-            File out = new File(instanceDir, rel.replace('/', File.separatorChar));
+            File out = new File(destDir, rel.replace('/', File.separatorChar));
             File parent = out.getParentFile();
             if (parent != null && !parent.isDirectory() && !parent.mkdirs()) {
+                continue;
+            }
+            if (out.isFile() && out.length() == e.getSize()) {
+                count++;
                 continue;
             }
             InputStream in = zip.getInputStream(e);
@@ -425,50 +836,6 @@ public final class Modpack {
     private static void progress(Listener l, long done, long total) {
         if (l != null) {
             l.onProgress(done, total);
-        }
-    }
-
-    /** 读取整合包基本信息，用于安装前预览（不下载任何内容）。 */
-    public static Result describe(File packFile) throws IOException {
-        ZipFile zip = new ZipFile(packFile);
-        try {
-            String text = readText(zip, "modrinth.index.json");
-            if (text == null) {
-                throw new IOException(readText(zip, "manifest.json") != null
-                        ? "暂不支持 CurseForge 整合包，请使用 Modrinth .mrpack"
-                        : "不是有效的整合包：缺少 modrinth.index.json");
-            }
-            Map<String, Object> index = Json.obj(Json.parse(text));
-            if (index == null) {
-                throw new IOException("modrinth.index.json 解析失败");
-            }
-            Result r = new Result();
-            r.packName = Json.str(index.get("name"), "整合包");
-            r.packVersion = Json.str(index.get("versionId"), "1.0");
-            Map<String, Object> deps = Json.obj(index.get("dependencies"));
-            r.mcVersion = deps == null ? "" : Json.str(deps.get("minecraft"), "");
-            String key = null;
-            if (deps != null) {
-                for (String k : new String[]{"fabric-loader", "quilt-loader", "forge", "neoforge"}) {
-                    String v = Json.str(deps.get(k));
-                    if (v != null && !v.isEmpty()) {
-                        key = k;
-                        break;
-                    }
-                }
-            }
-            ModLoaders.Type type = loaderType(key);
-            r.loaderName = type == null ? "原版" : type.displayName;
-            List<Object> files = Json.list(index.get("files"));
-            r.files = files == null ? 0 : files.size();
-            r.packId = packId(r.packName, r.packVersion);
-            return r;
-        } finally {
-            try {
-                zip.close();
-            } catch (IOException ignored) {
-                // 忽略。
-            }
         }
     }
 

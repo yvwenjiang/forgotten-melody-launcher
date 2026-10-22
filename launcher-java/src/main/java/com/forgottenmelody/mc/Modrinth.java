@@ -25,6 +25,27 @@ public final class Modrinth {
     public static final String API = "https://api.modrinth.com/v2";
     public static final String CDN = "https://cdn.modrinth.com";
 
+    /** 可用排序方式（对应 Modrinth index 参数）。 */
+    public enum Sort {
+        RELEVANCE("relevance", "相关性"),
+        DOWNLOADS("downloads", "下载量"),
+        UPDATED("updated", "最近更新"),
+        NEWEST("newest", "最新发布");
+
+        public final String id;
+        public final String label;
+
+        Sort(String id, String label) {
+            this.id = id;
+            this.label = label;
+        }
+
+        @Override
+        public String toString() {
+            return label;
+        }
+    }
+
     /** 搜索结果中的项目。 */
     public static final class Project {
         public String slug;
@@ -44,6 +65,7 @@ public final class Modrinth {
     /** 项目的某个文件版本。 */
     public static final class Version {
         public String id;
+        public String projectId;
         public String name;
         public String versionNumber;
         public String gameVersions;
@@ -69,6 +91,12 @@ public final class Modrinth {
     /** 搜索模组（project_type=mod），可按加载器与 Minecraft 版本过滤。 */
     public static List<Project> search(String query, String loader, String mcVersion, int limit)
             throws IOException {
+        return search(query, loader, mcVersion, Sort.RELEVANCE, limit, 0);
+    }
+
+    /** 分页 + 排序的模组搜索。 */
+    public static List<Project> search(String query, String loader, String mcVersion, Sort sort,
+                                       int limit, int offset) throws IOException {
         StringBuilder facets = new StringBuilder("[[\"project_type:mod\"]");
         if (loader != null && !loader.isEmpty()) {
             facets.append(",[\"categories:").append(loader).append("\"]");
@@ -78,10 +106,26 @@ public final class Modrinth {
         }
         facets.append(']');
         String url = API + "/search?limit=" + Math.max(1, Math.min(50, limit))
-                + "&index=relevance"
+                + "&index=" + (sort == null ? "relevance" : sort.id)
+                + "&offset=" + Math.max(0, offset)
                 + "&query=" + encode(query == null ? "" : query)
                 + "&facets=" + encode(facets.toString());
         return parseProjects(get(url));
+    }
+
+    /** 按文件 SHA-1 反查所属项目与版本（用于「检查更新」）。 */
+    public static Version versionByHash(String sha1) throws IOException {
+        if (sha1 == null || sha1.isEmpty()) {
+            return null;
+        }
+        String body = get(API + "/version_file/" + sha1 + "?algorithm=sha1");
+        List<Version> list = parseVersions("[" + body + "]");
+        return list.isEmpty() ? null : list.get(0);
+    }
+
+    /** 单个项目的全部版本（不限加载器/版本，用于界面展示）。 */
+    public static List<Version> allVersions(String slugOrId) throws IOException {
+        return parseVersions(get(API + "/project/" + encode(slugOrId) + "/version"));
     }
 
     /** 搜索整合包。 */
@@ -162,6 +206,154 @@ public final class Modrinth {
         return dest;
     }
 
+    /** 安装进度/日志回调（依赖安装时需要）。 */
+    public interface Listener {
+        void onLog(String line);
+
+        void onStatus(String status);
+    }
+
+    /** 一次更新检测结果。 */
+    public static final class Update {
+        public Mods.ModFile installed;
+        public String projectId;
+        public String projectTitle;
+        public String currentVersion;
+        public String latestVersion;
+        public Version latest;
+
+        @Override
+        public String toString() {
+            return projectTitle + "：" + currentVersion + " → " + latestVersion;
+        }
+    }
+
+    /**
+     * 安装一个文件及其**必需**依赖（递归，最多 3 层、20 个文件）。
+     *
+     * <p>Modrinth 上很多模组依赖 Fabric API 等前置；只装主体会导致游戏启动报错，
+     * 因此这里按 {@code dependency_type=required} 自动补齐。
+     */
+    public static List<File> installWithDependencies(Version version, File destDir,
+                                                     String loader, String mcVersion,
+                                                     Listener listener,
+                                                     HttpUtil.ProgressCallback progress,
+                                                     HttpUtil.CancelCheck cancel) throws IOException {
+        List<File> installed = new ArrayList<File>();
+        java.util.Set<String> visited = new java.util.HashSet<String>();
+        installRecursive(version, destDir, loader, mcVersion, listener, progress, cancel,
+                installed, visited, 0);
+        return installed;
+    }
+
+    private static void installRecursive(Version version, File destDir, String loader,
+                                         String mcVersion, Listener listener,
+                                         HttpUtil.ProgressCallback progress,
+                                         HttpUtil.CancelCheck cancel, List<File> installed,
+                                         java.util.Set<String> visited, int depth) throws IOException {
+        if (version == null || depth > 3 || installed.size() >= 20) {
+            return;
+        }
+        if (cancel != null && cancel.isCancelled()) {
+            throw new IOException("已取消安装");
+        }
+        String key = version.projectId != null && !version.projectId.isEmpty()
+                ? version.projectId : version.id;
+        if (!visited.add(key)) {
+            return;
+        }
+        File file = install(version, destDir, null, progress, cancel);
+        installed.add(file);
+        if (listener != null) {
+            listener.onLog("已安装：" + file.getName());
+        }
+        for (String[] dep : version.dependencies) {
+            if (!"required".equals(dep[1]) || dep[0].isEmpty()) {
+                continue;
+            }
+            try {
+                Version depVersion = newest(versions(dep[0], loader, mcVersion));
+                if (depVersion == null) {
+                    if (listener != null) {
+                        listener.onLog("依赖没有匹配当前版本的文件，已跳过：" + dep[0]);
+                    }
+                    continue;
+                }
+                if (listener != null) {
+                    listener.onStatus("正在安装依赖 " + depVersion.fileName + " …");
+                }
+                installRecursive(depVersion, destDir, loader, mcVersion, listener, progress,
+                        cancel, installed, visited, depth + 1);
+            } catch (IOException e) {
+                if (listener != null) {
+                    listener.onLog("依赖安装失败（" + dep[0] + "）：" + e.getMessage());
+                }
+            }
+        }
+    }
+
+    /**
+     * 检查已安装模组是否有适配当前版本的新文件。
+     *
+     * <p>用本地 jar 的 SHA-1 反查 Modrinth，再取该项目当前 MC 版本/加载器下的最新文件；
+     * 不依赖文件名，因此手动改名的 jar 也能识别。
+     */
+    public static List<Update> checkUpdates(List<Mods.ModFile> mods, String loader, String mcVersion,
+                                            Listener listener) {
+        List<Update> updates = new ArrayList<Update>();
+        if (mods == null || mods.isEmpty()) {
+            return updates;
+        }
+        java.util.Map<String, String> titles = new java.util.HashMap<String, String>();
+        for (Mods.ModFile mod : mods) {
+            if (listener != null) {
+                listener.onStatus("正在检查 " + mod.name + " …");
+            }
+            try {
+                String sha1 = com.forgottenmelody.util.Digest.sha1(mod.file);
+                Version current = versionByHash(sha1);
+                if (current == null || current.projectId == null || current.projectId.isEmpty()) {
+                    continue;
+                }
+                Version latest = newest(versions(current.projectId, loader, mcVersion));
+                if (latest == null || latest.id.equals(current.id) || latest.fileUrl == null) {
+                    continue;
+                }
+                Update update = new Update();
+                update.installed = mod;
+                update.projectId = current.projectId;
+                update.currentVersion = current.versionNumber == null
+                        ? current.name : current.versionNumber;
+                update.latestVersion = latest.versionNumber == null ? latest.name : latest.versionNumber;
+                update.latest = latest;
+                String title = titles.get(current.projectId);
+                if (title == null) {
+                    Project project = project(current.projectId);
+                    title = project == null ? mod.name : project.title;
+                    titles.put(current.projectId, title);
+                }
+                update.projectTitle = title;
+                if (update.currentVersion == null || update.currentVersion.equals(update.latestVersion)) {
+                    update.currentVersion = "旧版本";
+                }
+                updates.add(update);
+            } catch (Exception e) {
+                if (listener != null) {
+                    listener.onLog("检查 " + mod.name + " 失败：" + brief(e.getMessage()));
+                }
+            }
+        }
+        return updates;
+    }
+
+    private static String brief(String msg) {
+        if (msg == null) {
+            return "";
+        }
+        String s = msg.replace('\n', ' ').trim();
+        return s.length() > 100 ? s.substring(0, 100) + "…" : s;
+    }
+
     /** 选择最新版本（列表本身已按时间倒序）。 */
     public static Version newest(List<Version> versions) {
         return versions == null || versions.isEmpty() ? null : versions.get(0);
@@ -213,6 +405,7 @@ public final class Modrinth {
             }
             Version v = new Version();
             v.id = Json.str(m.get("id"), "");
+            v.projectId = Json.str(m.get("project_id"), "");
             v.name = Json.str(m.get("name"), "");
             v.versionNumber = Json.str(m.get("version_number"), "");
             v.versionType = Json.str(m.get("version_type"), "release");

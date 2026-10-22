@@ -207,6 +207,15 @@ public final class ConfigStore {
         put(SEC_LAUNCHER, "download_source", id == null ? "official" : id);
     }
 
+    /** CurseForge API Key（仅安装 CurseForge 整合包时需要）。 */
+    public String getCurseForgeKey() {
+        return get(SEC_LAUNCHER, "curseforge_api_key", "");
+    }
+
+    public void setCurseForgeKey(String key) {
+        put(SEC_LAUNCHER, "curseforge_api_key", key == null ? "" : key.trim());
+    }
+
     // ---- 每个版本单独指定 Java ----
 
     /** 某个版本指定的 Java；空表示跟随启动设置。 */

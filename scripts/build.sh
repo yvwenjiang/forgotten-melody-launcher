@@ -39,6 +39,11 @@ if rustup toolchain list 2>/dev/null | grep -q nightly \
 else
     echo "     !!! 未安装 nightly + rust-src，使用稳定版构建（体积略大）"
 fi
+# 非 Windows 目标可以去掉 .eh_frame 展开表（约省 16% 体积）；MSVC 目标不允许关闭。
+case "$OSTYPE" in
+    msys*|cygwin*) : ;;
+    *) export RUSTFLAGS="${RUSTFLAGS:-} -C force-unwind-tables=no" ;;
+esac
 (cd "$ROOT/native-rust" && "${CARGO_CMD[@]}" "${RUST_ARGS[@]}")
 
 # 平台相关库名：Windows=.dll / macOS=.dylib / Linux=.so

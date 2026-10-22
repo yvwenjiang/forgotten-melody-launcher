@@ -48,6 +48,8 @@ forgotten-melody/
 │   ├── DialogShot.java        # 对话框离屏渲染（版本/账户/设置/下载）
 │   ├── ComboInstallTest.java  # 「基础版本 + 加载器」组合安装 E2E
 │   ├── ModsTest.java          # Modrinth 搜索/下载 + 本地模组启用禁用删除
+│   ├── ModFeatureTest.java    # 排序/分页、依赖安装、SHA-1 更新检查
+│   ├── PackFormatTest.java    # 四种整合包格式识别与安装
 │   ├── PackTest.java          # .mrpack 整合包安装 E2E
 │   ├── PackedCheck.java       # 打包 JAR 的类完整性 / 原生库加载检查
 │   ├── PackedInstall.java     # 用打包 JAR 实跑 prepare（反射驱动）
@@ -114,18 +116,31 @@ Java 主版本/位数、内存与 Forge/OptiFine 常见组合；错误项（如�
 
 **模组中心（主界面底部「模组」）**：三个页签。
 
+> 下载与更新走 Modrinth 公开 API：支持**排序**（相关性/下载量/最近更新/最新发布）与
+> **分页加载更多**；选中条目后可**指定文件版本**（默认最新适配版）；可勾选
+> **自动安装必需依赖**（如 Iris → Sodium，递归 3 层、上限 20 个文件）；
+> 「检查更新」用本地 jar 的 SHA-1 反查 Modrinth，按项目当前版本/加载器比对，
+> 列出「旧 → 新」后可多选一键更新（旧文件自动删除）。
+
 - **已安装模组**：读取 `mods/` 下所有 `.jar`，从 jar 内解析元数据
   （Fabric `fabric.mod.json`、Quilt `quilt.mod.json`、Forge `META-INF/mods.toml`、
   NeoForge `META-INF/neoforge.mods.toml`、旧版 `mcmod.info`），显示名称/版本/加载器，
   支持搜索、启用/禁用（改名为 `.jar.disabled`，不删文件）、删除与打开目录。
 - **下载模组**：Modrinth 公开 API（无需登录/API Key）搜索，自动按当前版本的加载器与
   Minecraft 版本过滤，选择与当前版本匹配的最新文件下载到 `mods/`，校验大小与 jar 头。
-- **整合包**：安装 Modrinth `.mrpack`——解析 `modrinth.index.json` 得到 Minecraft 版本、
-  加载器与文件清单，先补齐基础版本、再装加载器、下载全部文件并解压 `overrides/`
-  （同时支持 `client-overrides/`），最后生成 `versions/<包名>-<版本>/`（`inheritsFrom`
-  指向加载器版本）。每个整合包使用独立实例目录 `instances/<包名>-<版本>/`
-  （`--gameDir` 指向它），因此多个整合包的 `mods/`、`config/`、存档互不干扰。
-  CurseForge 包因缺少文件 ID→CDN 映射会明确提示不支持，不会装出半成品。
+- **整合包**：自动识别 4 种格式，统一装成「独立实例 + 独立版本」：
+
+  | 格式 | 识别文件 | 说明 |
+  |---|---|---|
+  | Modrinth `.mrpack` | `modrinth.index.json` | 按清单下载文件（size + SHA-1 校验） |
+  | MultiMC / Prism | `mmc-pack.json` | 组件表给出 MC 与加载器，模组等已打包在 zip 内 |
+  | CurseForge `.zip` | `manifest.json` | 需自备 API Key（控制台免费申请），据此换取下载地址 |
+  | 纯压缩包 | 含 `mods/` / `.minecraft/` | 直接解压，基础版本沿用当前选中版本 |
+
+  流程：补齐基础版本 → 装加载器 → 生成 `versions/<包名>-<版本>/`（`inheritsFrom`
+  指向加载器版本）→ 文件解压/下载到 `instances/<包名>-<版本>/`
+  （`--gameDir` 指向它）。因此多个整合包的 `mods/`、`config/`、存档互不干扰。
+  CurseForge 缺 Key 时给出申请地址与填写位置，不会装出半成品。
 
 **启动与结束游戏**：`MinecraftLauncher.launch()` 返回 `LaunchHandle`，主界面在游戏运行时把
 「启动游戏」切换为「结束游戏」，点击确认后先 `destroy()`、3 秒未退出再 `destroyForcibly()`。
@@ -218,13 +233,17 @@ Linux/macOS（开发联调）：
   `panic = "abort"` 下 `catch_unwind` 实际不生效（进程直接终止）。本实现的真正防护是
   「库代码内零 panic」——全程 `match` / `?` 显式错误处理，`unwrap`/`expect` 禁用；
   `catch_unwind` 仅作为 dev 构建（默认 unwind）下的额外兜底保留，并已在 `lib.rs` 注释中说明。
-- **体积（Windows 发行物，实测）**：`launcher.jar` 240316 B + `mc_download.dll` 313856 B
-  + `run.bat` 70 B = **554242 B（541 KB）**，回到 600 KB 以内。两条关键手段：
+- **体积（实测）**：Windows `launcher.jar` 238265 B + `mc_download.dll` 313856 B + `run.bat`
+  70 B = **552191 B（539 KB）**；Linux `launcher.jar` 238265 B + `libmc_download.so`
+  414248 B = **652513 B（637 KB）**（原 731 KB，-11%）。手段：
   - `scripts/packjar.py`：除 `Boot` 与 `OptiFineHeadless` 外的全部 class 拼成一条
     Deflate 流（`classes.bin`），避免每个 class 独立压缩常量池；`Boot` 在启动时解包并
     用自定义类加载器加载（约 330 KB → 240 KB）。
   - `cargo build -Z build-std=std,panic_abort`（nightly + rust-src）用 `opt-level=z`
-    重编 std：DLL 从 366 KB 降到 307 KB。没有 nightly 时脚本自动回退稳定版构建。
+    重编 std：Windows DLL 366 → 307 KB；Linux `.so` 526 → 480 KB。没有 nightly 时
+    脚本自动回退稳定版构建。
+  - Linux/macOS 追加 `-C force-unwind-tables=no`（MSVC 目标不允许关闭）：去掉
+    `.eh_frame`/`.eh_frame_hdr` 约 78 KB，`.so` 480 → 404 KB。
 
 - **Rust 核心**（本版新增，Java 仅保留 UI / 登录 / 回退链路）：
   `NativeCore.install(configJson, callback)` 一次调用完成「版本 JSON 链解析 → 运行库与
@@ -347,7 +366,14 @@ Rust release profile 已启用 `opt-level="z"`、`lto=true`、`codegen-units=1`�
 - [x] 模组管理对话框：列出模组元数据、启用状态与计数，按钮可用性正确
 - [x] 打包 JAR：`Boot.verifyAll()` 定义全部 201 个类、`NativeCore.isAvailable()=true`、
   离屏渲染 945×582 正常、`OptiFineHeadless` 仍可被子进程直接启动
-- [x] 体积：Windows 合计 554242 B（541 KB，含 jar 240316 B + dll 313856 B）
+- [x] 体积：Windows 合计 552191 B（539 KB）；Linux 合计 652513 B（637 KB，so 414248 B）
+- [x] 排序 + 分页搜索：`index=downloads` 两页各 5 条且无重复（Fabric API / FerriteCore …）
+- [x] 依赖安装：Iris 1.7.6 自动补装 Sodium 0.5.13（1 个 required 依赖）
+- [x] 更新检查：把 Iris 降到 1.6.4 后，按 SHA-1 反查识别出
+  「Iris Shaders：1.6.4+1.20 → 1.7.6+1.20.1」
+- [x] 整合包格式：Modrinth `.mrpack`、MultiMC（`mmc-pack.json` + `minecraft/mods`）、
+  纯压缩包（`mods/`）、CurseForge（`manifest.json` 缺 Key 时给出申请提示）
+  四种均按预期识别并安装，实例目录与版本 JSON 正确生成
 
 登录诊断窗口（开发用，不随发行包分发）：
 
