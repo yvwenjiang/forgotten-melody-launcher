@@ -67,6 +67,8 @@ public final class MainFrame extends JFrame {
     private File gameDir;
 
     private final AccountChip accountChip = new AccountChip();
+    private JComponent deckPanel;
+
     private final SurfaceButton launchButton =
             new SurfaceButton("启动游戏", "请先选择已安装版本", Glyphs.PLAY, false);
     private final SurfaceButton versionsButton =
@@ -206,6 +208,7 @@ public final class MainFrame extends JFrame {
 
     private JComponent buildDeck() {
         JPanel deck = new JPanel(new BorderLayout(0, 6));
+        this.deckPanel = deck;
         deck.setOpaque(false);
 
         JPanel status = new JPanel(new BorderLayout());
@@ -893,6 +896,16 @@ public final class MainFrame extends JFrame {
         } else if (dialog.isChanged()) {
             log("模组目录已更新：" + version);
         }
+    }
+
+    /** 右下角操作区（启动按钮 + 版本下拉）在窗口内的矩形，供切换动画对齐。 */
+    java.awt.Rectangle controlArea() {
+        if (deckPanel != null && deckPanel.getParent() != null) {
+            return SwingUtilities.convertRectangle(deckPanel.getParent(), deckPanel.getBounds(),
+                    getContentPane());
+        }
+        return new java.awt.Rectangle(Math.max(0, getWidth() - 500),
+                Math.max(0, getHeight() - 160), 486, 144);
     }
 
     // ---------------------------------------------------------------- 供 2014 界面调用

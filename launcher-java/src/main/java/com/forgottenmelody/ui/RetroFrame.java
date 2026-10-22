@@ -143,7 +143,7 @@ public final class RetroFrame extends JFrame {
         JPanel action = new JPanel(null);
         action.setOpaque(false);
         actionPanel = action;
-        action.setBounds(actionX(), actionY(), 332, 128);
+        action.setBounds(actionX(), actionY(), 332, 90);
         action.add(launchButton);
         action.add(update);
         action.add(settings);
@@ -240,8 +240,8 @@ public final class RetroFrame extends JFrame {
     }
 
     private int actionY() {
-        // 底部 40px 边距内：版本行 30 + 间距 8 + 操作区 128
-        return Math.max(0, getHeight() - 40 - 30 - 8 - 128);
+        // 底部 40px 边距内：版本行 30 + 间距 10 + 操作区 90（与按钮实际高度一致）
+        return Math.max(0, getHeight() - 40 - 30 - 10 - 90);
     }
 
     @Override
@@ -265,11 +265,12 @@ public final class RetroFrame extends JFrame {
             closeLabel.setBounds(w - 10 - 32, 10, 32, 32);
         }
         if (actionPanel != null) {
-            actionPanel.setBounds(actionX(), actionY(), 332, 128);
+            actionPanel.setBounds(actionX(), actionY(), 332, 90);
         }
-        versionCombo.setBounds(actionX(), Math.max(0, getHeight() - 40 - 30), 200, 30);
+        int rowY = Math.max(0, getHeight() - 40 - 30);
+        versionCombo.setBounds(actionX(), rowY, 200, 30);
         if (openDirLabel != null) {
-            openDirLabel.setBounds(actionX() + 332 - 120, actionY() + 128 + 8, 120, 30);
+            openDirLabel.setBounds(actionX() + 332 - 120, rowY, 120, 30);
         }
         watermark.setBounds(10, h - 10 - 18, 520, 18);
     }
@@ -323,6 +324,13 @@ public final class RetroFrame extends JFrame {
         frosted.hideCard();
     }
 
+    /** 右下角操作区（按钮 + 版本下拉）在窗口内的矩形，供切换动画对齐。 */
+    java.awt.Rectangle controlArea() {
+        int top = actionY();
+        int bottom = Math.max(0, getHeight() - 40);
+        return new java.awt.Rectangle(actionX(), top, 332, Math.max(1, bottom - top));
+    }
+
     /** 供毛玻璃层取背景（不含 UI 与叠加层）。 */
     BufferedImage snapshot() {
         BufferedImage img = new BufferedImage(Math.max(1, getWidth()), Math.max(1, getHeight()),
@@ -352,12 +360,13 @@ public final class RetroFrame extends JFrame {
             Graphics2D bg = base.createGraphics();
             paintBackground(bg);
             bg.dispose();
-            frostCache = FrostedOverlay.blur(base, w, h, 10);
+            frostCache = FrostedOverlay.blur(base, w, h, 6);
         }
         if (frostCache != null) {
             g.drawImage(frostCache, 0, 0, null);
         }
-        g.setColor(new Color(255, 255, 255, 89));
+        // 更轻的毛玻璃：只提亮一点，保留背景细节
+        g.setColor(new Color(255, 255, 255, 40));
         g.fillRect(0, 0, w, h);
     }
 

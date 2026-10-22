@@ -71,7 +71,7 @@ final class RetroButton extends JButton {
         g2.setColor(new Color(0, 0, 0, 38));
         g2.fillRoundRect(1, 2, w - 2, h - 2, ARC, ARC);
         // 亚克力底：rgba(255,255,255,0.35)，悬停/按下略微加深
-        int alpha = down ? 170 : hover ? 130 : 89;
+        int alpha = down ? 185 : hover ? 150 : 118;
         g2.setColor(new Color(255, 255, 255, alpha));
         g2.fillRoundRect(0, 0, w - 1, h - 2, ARC, ARC);
         // 顶部高光 + 白色描边
