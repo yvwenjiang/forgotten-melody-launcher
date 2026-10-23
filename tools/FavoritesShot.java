@@ -48,12 +48,20 @@ public final class FavoritesShot {
     }
 
     public static void main(String[] args) throws Exception {
+        // 用独立 HOME，避免污染真实收藏（必须在任何 Paths/ConfigStore 之前设置）
+        if (args.length > 0) {
+            System.setProperty("user.home", args[0]);
+        }
         Skin.installDefaults();
         final ConfigStore config = new ConfigStore();
         System.out.println("favorites root=" + com.forgottenmelody.mc.Paths.root());
 
         String[] slugs = {"sodium", "iris", "fabulously-optimized", "faithful-32x"};
         String[] types = {"mod", "shader", "modpack", "resourcepack"};
+        // 每次先清空再写入，保证重复运行结果稳定（Favorites.toggle 第二次会取消收藏）
+        for (Favorites.Item old : Favorites.all()) {
+            Favorites.remove(old);
+        }
         for (int i = 0; i < slugs.length; i++) {
             Modrinth.Project p = new Modrinth.Project();
             p.slug = slugs[i];

@@ -161,9 +161,17 @@ public final class JavaRuntime {
         return current();
     }
 
-    /** 在已扫描结果里选择满足要求的最低主版本；没有精确版本时取最低的更高版本。 */
+    /**
+     * 在已扫描结果里选择满足要求的最低主版本；没有精确版本时取最低的更高版本。
+     *
+     * <p>快照还没准备好时：后台线程会等一次完整扫描（最长 20 s），EDT 上则直接返回，
+     * 避免在 EDT 同步等待。因此安装/修复类逻辑（都在后台线程）拿到的仍是完整列表。
+     */
     public static JavaRuntime bestFor(int requiredMajor) {
         List<JavaRuntime> all = SNAPSHOT;
+        if (all.isEmpty() && !javax.swing.SwingUtilities.isEventDispatchThread()) {
+            all = detectAllBlocking(20000L);
+        }
         JavaRuntime best = null;
         for (JavaRuntime rt : all) {
             if (!rt.x64) {

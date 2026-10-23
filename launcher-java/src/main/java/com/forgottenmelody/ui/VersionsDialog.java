@@ -786,10 +786,6 @@ public final class VersionsDialog extends JDialog {
 
         final MinecraftLauncher.Config cfg = new MinecraftLauncher.Config();
         cfg.gameDir = gameDir;
-        JavaRuntime installerJava = JavaRuntime.forVersion(config.getJavaPath(),
-                Compatibility.requiredJava(gameDir, mc));
-        cfg.javaPath = installerJava == null ? config.getJavaPath() : installerJava.path;
-        cfg.java64 = installerJava == null || installerJava.x64;
         cfg.versionId = mc;
         cfg.versionType = config.getVersionType();
         cfg.memoryMB = config.getMemoryMb();
@@ -810,6 +806,11 @@ public final class VersionsDialog extends JDialog {
             @Override
             public void run() {
                 try {
+                    // Java 探测（可能起子进程）放到工作线程，避免点「安装」时界面卡顿。
+                    int required = Compatibility.requiredJava(gameDir, mc);
+                    JavaRuntime installerJava = JavaRuntime.forVersion(config.getJavaPath(), required);
+                    cfg.javaPath = installerJava == null ? config.getJavaPath() : installerJava.path;
+                    cfg.java64 = installerJava == null || installerJava.x64;
                     // 原版重复安装：已存在同名版本时创建一个继承它的别名版本
                     // （只写几行 JSON，不复制客户端 jar），从而实现多份独立实例。
                     java.util.Set<String> beforeIds = Paths.versionIds(gameDir);
