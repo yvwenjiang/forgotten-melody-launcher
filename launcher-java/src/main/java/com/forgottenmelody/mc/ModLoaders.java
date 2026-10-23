@@ -358,14 +358,14 @@ public final class ModLoaders {
                                 + mc + "-" + loaderVer + "-installer.jar",
                         "https://maven.minecraftforge.net/net/minecraftforge/forge/" + mc + "-" + loaderVer
                                 + "/forge-" + mc + "-" + loaderVer + "-installer.jar",
-                        "forge", mc, loaderVer, gameDir, javaPath, segments, l, cancel);
+                        "forge", mc, loaderVer, gameDir, javaPath, segments, l, cancel, source);
             case NEOFORGE:
                 return installForgeLike(source.neoForgeMavenBase()
                                 + "/net/neoforged/neoforge/" + loaderVer + "/neoforge-" + loaderVer
                                 + "-installer.jar",
                         "https://maven.neoforged.net/releases/net/neoforged/neoforge/" + loaderVer
                                 + "/neoforge-" + loaderVer + "-installer.jar",
-                        "neoforge", mc, loaderVer, gameDir, javaPath, segments, l, cancel);
+                        "neoforge", mc, loaderVer, gameDir, javaPath, segments, l, cancel, source);
             default:
                 throw new Exception("未知的加载器类型");
         }
@@ -433,7 +433,13 @@ public final class ModLoaders {
                                             File gameDir, Listener l) throws Exception {
         l.onStatus("正在获取 " + kind + " " + loader + " 安装信息...");
         String suffix = "/versions/loader/" + urlEncode(mcVersion) + "/" + urlEncode(loader) + "/profile/json";
-        String profile = getWithFallback(metaBase + suffix, officialBase + suffix);
+        String profile = cachedProfile(kind, mcVersion, loader);
+        if (profile != null) {
+            l.onLog("使用缓存的 " + kind + " 安装配置（无需联网）");
+        } else {
+            profile = getWithFallback(metaBase + suffix, officialBase + suffix);
+            storeProfile(kind, mcVersion, loader, profile);
+        }
         Map<String, Object> m = Json.obj(Json.parse(profile));
         String id = m == null ? null : Json.str(m.get("id"));
         if (id == null || id.isEmpty()) {
@@ -453,6 +459,53 @@ public final class ModLoaders {
         l.onLog("已写入版本配置：" + json.getAbsolutePath());
         l.onStatus("已安装 " + kind + " " + loader + "（" + mcVersion + "）");
         return new Result(id, loader, json);
+    }
+
+    /** 加载器 profile JSON 的磁盘缓存目录。 */
+    private static File profileCacheDir() {
+        File dir = new File(Paths.cache(), "loader-profile");
+        if (!dir.isDirectory() && !dir.mkdirs() && !dir.isDirectory()) {
+            return null;
+        }
+        return dir;
+    }
+
+    private static File profileCacheFile(String kind, String mc, String loader) {
+        File dir = profileCacheDir();
+        if (dir == null) {
+            return null;
+        }
+        return new File(dir, (kind + "-" + mc + "-" + loader).replaceAll("[^A-Za-z0-9._-]", "_")
+                + ".json");
+    }
+
+    /** 读缓存的 profile（7 天内有效）；没有返回 null。 */
+    private static String cachedProfile(String kind, String mc, String loader) {
+        File file = profileCacheFile(kind, mc, loader);
+        if (file == null || !file.isFile() || file.length() == 0) {
+            return null;
+        }
+        long age = System.currentTimeMillis() - file.lastModified();
+        if (age < 0 || age > 7L * 24 * 3600 * 1000) {
+            return null;
+        }
+        try {
+            return com.forgottenmelody.util.Text.readOrNull(file);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private static void storeProfile(String kind, String mc, String loader, String profile) {
+        File file = profileCacheFile(kind, mc, loader);
+        if (file == null || profile == null || profile.isEmpty()) {
+            return;
+        }
+        try {
+            com.forgottenmelody.util.Text.write(file, profile);
+        } catch (Exception ignored) {
+            // 缓存失败不影响安装
+        }
     }
 
     /** Forge / NeoForge：下载官方安装器并运行 {@code --installClient}。 */
@@ -506,7 +559,8 @@ public final class ModLoaders {
 
     private static Result installForgeLike(String url, String officialUrl, String kind, String mcVersion,
                                            String loader, File gameDir, String javaPath, int segments,
-                                           Listener l, HttpUtil.CancelCheck cancel) throws Exception {
+                                           Listener l, HttpUtil.CancelCheck cancel,
+                                           DownloadSource source) throws Exception {
         String fileName = url.substring(url.lastIndexOf('/') + 1);
         // 已安装过同一加载器版本时：复制一份新版本（自动改名），
         // 既能「重复安装」，又不会覆盖已有版本的 JSON / jar。
@@ -570,7 +624,16 @@ public final class ModLoaders {
         ProfileInstall profile = readProfile(installer);
         if (profile != null && profile.canInstallWithoutInstaller) {
             l.onLog("检测到旧版安装器：直接按 install_profile.json 安装（无需运行 GUI 安装器）");
-            return installFromProfile(profile, installer, gameDir, kind, mcVersion, loader, l);
+            return installFromProfile(profile, installer, gameDir, kind, mcVersion, loader, l,
+                    source, segments, cancel);
+        }
+
+        // 现代安装器（1.13+，含 NeoForge）自己也会下载库，但用的是"逐个串行"的方式。
+        // 先按安装器内嵌的 version.json 用我们的并行下载器把库补齐，安装器随后只需
+        // 运行 processors（本地 jar 处理），网络等待几乎消失。
+        Map<String, Object> installerVersion = readVersionJson(installer);
+        if (installerVersion != null) {
+            prefetchLibraries(gameDir, installerVersion, source, segments, l, cancel);
         }
 
         // 官方安装器要求 launcher_profiles.json 存在；若原本没有，安装结束后删掉，
@@ -603,6 +666,175 @@ public final class ModLoaders {
         }
         l.onStatus("已安装 " + kind + " " + loader + "（" + mcVersion + "）");
         return new Result(id, loader, new File(new File(new File(gameDir, "versions"), id), id + ".json"));
+    }
+
+    /**
+     * 从安装器 jar 里读 {@code version.json}（Forge 1.13+ / NeoForge 都有）。
+     *
+     * <p>旧版安装器只有 {@code install_profile.json}，没有这个文件，返回 null。
+     */
+    private static Map<String, Object> readVersionJson(File installer) {
+        java.util.zip.ZipFile zip = null;
+        try {
+            zip = new java.util.zip.ZipFile(installer);
+            java.util.zip.ZipEntry entry = zip.getEntry("version.json");
+            if (entry == null) {
+                return null;
+            }
+            java.io.InputStream in = zip.getInputStream(entry);
+            java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+            try {
+                byte[] buf = new byte[8192];
+                int n;
+                while ((n = in.read(buf)) > 0) {
+                    out.write(buf, 0, n);
+                }
+            } finally {
+                in.close();
+            }
+            return Json.obj(Json.parse(new String(out.toByteArray(), "UTF-8")));
+        } catch (Exception e) {
+            return null;
+        } finally {
+            if (zip != null) {
+                try {
+                    zip.close();
+                } catch (Exception ignored) {
+                    // 忽略
+                }
+            }
+        }
+    }
+
+    /**
+     * 并行预取版本 JSON 里列出的运行库（镜像优先 + 官方回退 + SHA-1 校验）。
+     *
+     * <p>这是加载器安装提速的核心：安装器自己下载是串行的，且默认直连官方 maven；
+     * 这里用 16 路并发 + BMCLAPI 镜像 + 断点续传，安装器随后只需跑本地 processors。
+     */
+    private static void prefetchLibraries(File gameDir, Map<String, Object> versionInfo,
+                                          DownloadSource source, int segments, Listener l,
+                                          HttpUtil.CancelCheck cancel) throws Exception {
+        if (versionInfo == null) {
+            return;
+        }
+        List<Object> libraries = Json.list(versionInfo.get("libraries"));
+        if (libraries == null || libraries.isEmpty()) {
+            return;
+        }
+        String osName = System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT);
+        String os = osName.contains("win") ? "windows"
+                : osName.contains("mac") ? "osx" : "linux";
+        File libDir = new File(gameDir, "libraries");
+        List<BulkDownload.Item> items = new ArrayList<BulkDownload.Item>();
+        for (Object o : libraries) {
+            Map<String, Object> lib = Json.obj(o);
+            if (lib == null) {
+                continue;
+            }
+            String name = Json.str(lib.get("name"), "");
+            if (name.isEmpty()) {
+                continue;
+            }
+            if (!rulesAllow(Json.list(lib.get("rules")), os)) {
+                continue;
+            }
+            Map<String, Object> downloads = Json.obj(lib.get("downloads"));
+            Map<String, Object> artifact = downloads == null ? null
+                    : Json.obj(downloads.get("artifact"));
+            String path = artifact == null ? null : Json.str(artifact.get("path"), "");
+            String url = artifact == null ? null : Json.str(artifact.get("url"), "");
+            String sha1 = artifact == null ? "" : Json.str(artifact.get("sha1"), "");
+            long size = artifact == null ? 0 : Json.lng(artifact.get("size"), 0);
+            if (path == null || path.isEmpty()) {
+                path = mavenPathOf(name);
+            }
+            if (path == null || path.isEmpty()) {
+                continue;
+            }
+            File dest = new File(libDir, path);
+            BulkDownload.Item item;
+            if (url == null || url.isEmpty()) {
+                // 只有 maven 坐标：可能位于 Mojang libraries 或 Forge maven，全部列为候选
+                String mojang = "https://libraries.minecraft.net/" + path;
+                String forge = "https://maven.minecraftforge.net/" + path;
+                item = new BulkDownload.Item(source.rewrite(mojang), dest, size, sha1);
+                item.fallbackUrl = mojang;
+                item.candidates.add(source.rewrite(forge));
+                item.candidates.add(forge);
+            } else {
+                item = new BulkDownload.Item(source.rewrite(url), dest, size, sha1);
+                item.fallbackUrl = url;
+            }
+            item.label = name;
+            items.add(item);
+        }
+        if (items.isEmpty()) {
+            return;
+        }
+        int pending = 0;
+        for (BulkDownload.Item item : items) {
+            if (!BulkDownload.isComplete(item)) {
+                pending++;
+            }
+        }
+        if (pending == 0) {
+            l.onLog("加载器运行库已就绪（" + items.size() + " 个，无需下载）");
+            return;
+        }
+        l.onStatus("预取加载器运行库 " + pending + " 个（并行下载）…");
+        long start = System.currentTimeMillis();
+        int threads = Math.max(8, Math.min(24, segments * 4));
+        BulkDownload.fetch(items, threads, new HttpUtil.ProgressCallback() {
+            @Override
+            public void onProgress(long done, long total) {
+                // 进度由上层统一显示
+            }
+        }, cancel);
+        l.onLog("加载器运行库预取完成：" + pending + " 个文件，用时 "
+                + (System.currentTimeMillis() - start) / 1000.0 + "s");
+    }
+
+    /** 按 rules 判断该库是否适用于当前系统（没有 rules 表示适用）。 */
+    private static boolean rulesAllow(List<Object> rules, String os) {
+        if (rules == null || rules.isEmpty()) {
+            return true;
+        }
+        boolean allowed = false;
+        for (Object o : rules) {
+            Map<String, Object> rule = Json.obj(o);
+            if (rule == null) {
+                continue;
+            }
+            String action = Json.str(rule.get("action"), "allow");
+            Map<String, Object> rOs = Json.obj(rule.get("os"));
+            boolean match = true;
+            if (rOs != null) {
+                String name = Json.str(rOs.get("name"), "");
+                if (!name.isEmpty() && !name.equals(os)) {
+                    match = false;
+                }
+            }
+            if (match) {
+                allowed = "allow".equals(action);
+            }
+        }
+        return allowed;
+    }
+
+    /** {@code group:artifact:version[:classifier]} → maven 相对路径。 */
+    private static String mavenPathOf(String name) {
+        String[] parts = name.split(":");
+        if (parts.length < 3) {
+            return null;
+        }
+        String group = parts[0].replace('.', '/');
+        String artifact = parts[1];
+        String version = parts[2];
+        String classifier = parts.length >= 4 ? parts[3] : "";
+        String file = artifact + "-" + version
+                + (classifier.isEmpty() ? "" : "-" + classifier) + ".jar";
+        return group + "/" + artifact + "/" + version + "/" + file;
     }
 
     /** 运行安装器并转发输出，返回退出码。 */
@@ -718,7 +950,8 @@ public final class ModLoaders {
     /** 直接按 install_profile.json + 内嵌 universal jar 安装（1.12.2 及更早）。 */
     private static Result installFromProfile(ProfileInstall profile, File installer, File gameDir,
                                              String kind, String mcVersion, String loader,
-                                             Listener l) throws Exception {
+                                             Listener l, DownloadSource source, int segments,
+                                             HttpUtil.CancelCheck cancel) throws Exception {
         // 1. 写版本 JSON
         File versionDir = new File(new File(gameDir, "versions"), profile.id);
         if (!versionDir.isDirectory() && !versionDir.mkdirs()) {
@@ -792,6 +1025,9 @@ public final class ModLoaders {
             zip.close();
         }
         l.onLog("已放置加载器 jar：" + artifactPath + "（" + libraryJar.length() + " B）");
+        // 免运行安装器的路径以前只铺 JSON + universal jar，运行库要等首次启动才下载；
+        // 这里直接用并行下载器（含镜像回退 + SHA-1 校验）一次补齐，安装完即可开玩。
+        prefetchLibraries(gameDir, profile.versionInfo, source, segments, l, cancel);
         l.onStatus("已安装 " + kind + " " + loader + "（" + mcVersion + "，免运行安装器）");
         return new Result(profile.id, loader, jsonFile);
     }

@@ -122,11 +122,15 @@ def main():
     blob = build_blob(packed)
     resources = collect_resources(resources_dir)
 
+    # 发行文件内部的署名（jar 清单是 UTF-8，中英文都能被 `unzip -p ... MANIFEST.MF` 看到）
     manifest = (
         "Manifest-Version: 1.0\r\n"
         f"Main-Class: {MAIN_CLASS}\r\n"
-        "Implementation-Title: Forgotten Melody Launcher\r\n"
-        "Implementation-Version: 5.31\r\n"
+        "Implementation-Title: Forgotten Melody Launcher (DaFeiYu Remake) "
+        "\u5fd8\u5374\u7684\u65cb\u5f8b\u542f\u52a8\u5668\uff08\u5927\u80a5\u9c7c\u91cd\u5236\u7248\uff09\r\n"
+        "Implementation-Version: 5.2.0\r\n"
+        "Implementation-Vendor: DaFeiYu (\u5927\u80a5\u9c7c)\r\n"
+        "Implementation-Vendor-Id: cn.dafeiyu.forgottenmelody\r\n"
         "Created-By: packjar.py\r\n\r\n"
     ).encode("utf-8")
 

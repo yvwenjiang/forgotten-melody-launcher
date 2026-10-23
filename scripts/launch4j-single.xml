@@ -38,17 +38,17 @@
         <runtimeBits>64/32</runtimeBits>
     </jre>
     <versionInfo>
-        <fileVersion>3.0.0.0</fileVersion>
-        <txtFileVersion>3.0.0</txtFileVersion>
-        <fileDescription>Forgotten Melody Launcher</fileDescription>
-        <copyright>Apache-2.0</copyright>
-        <productVersion>3.0.0.0</productVersion>
-        <txtProductVersion>3.0.0</txtProductVersion>
-        <productName>Forgotten Melody Launcher</productName>
-        <companyName></companyName>
-        <internalName>forgotten-melody</internalName>
-        <originalFilename>ForgottenMelody.exe</originalFilename>
-        <trademarks></trademarks>
+        <fileVersion>5.2.0.0</fileVersion>
+        <txtFileVersion>5.2.0</txtFileVersion>
+        <fileDescription>Forgotten Melody Launcher by DaFeiYu - fastest, smallest, strict verify</fileDescription>
+        <copyright>Copyright (C) 2026 DaFeiYu (大肥鱼)</copyright>
+        <productVersion>5.2.0.0</productVersion>
+        <txtProductVersion>5.2.0</txtProductVersion>
+        <productName>Forgotten Melody Launcher (DaFeiYu Remake)</productName>
+        <companyName>DaFeiYu</companyName>
+        <internalName>forgotten-melody-by-dafeiyu</internalName>
+        <originalFilename>忘却的旋律.exe</originalFilename>
+        <trademarks>DaFeiYu</trademarks>
         <language>SIMPLIFIED_CHINESE</language>
     </versionInfo>
 </launch4jConfig>

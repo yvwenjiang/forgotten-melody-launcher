@@ -199,7 +199,7 @@ public final class RetroFrame extends JFrame {
         ui.add(openDir);
 
         // 左下角水印
-        watermark = new JLabel("MineCraft Launcher 5.31 by 忘却的旋律");
+        watermark = new JLabel("MineCraft Launcher 5.31 · 重制 by 大肥鱼");
         watermark.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 14));
         watermark.setForeground(new Color(0xFF, 0x00, 0x00));
         watermark.setBounds(10, getHeight() - 10 - 18, 520, 18);

@@ -134,7 +134,10 @@ if [[ "$DO_EXE" -eq 1 ]]; then
             net.sf.launch4j.Main "$BUILD/launch4j-single.xml" 2>&1 \
             | grep -E "Successfully created|BuilderException|ExecException|Error" || true
         if [[ -f "$DIST/windows/忘却的旋律.exe" ]]; then
+            # 发行文件上带作者署名（同一个文件，两个名字，方便传播时一眼认出）
+            cp -f "$DIST/windows/忘却的旋律.exe" "$DIST/windows/忘却的旋律 · 大肥鱼版.exe"
             echo "     -> dist/windows/忘却的旋律.exe"
+            echo "     -> dist/windows/忘却的旋律 · 大肥鱼版.exe"
         else
             echo "     !!! EXE 生成失败（见上面的 Launch4j 输出）"
         fi

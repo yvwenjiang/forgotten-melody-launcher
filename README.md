@@ -1,4 +1,6 @@
-# 忘却的旋律启动器重制版
+# 忘却的旋律启动器重制版 · by 大肥鱼
+
+**作者：大肥鱼（DaFeiYu）** —— 目标：中国体积最小、下载安装最快的 Minecraft 启动器。
 
 按《忘却的旋律启动器重制版 · 技术路线白皮书》实现的 Windows 桌面启动器：
 Java 8 Swing UI + Rust JNI 多线程分段下载核心，最终由 Launch4j 组装为单个 `.exe`（< 1 MB，不捆绑 JRE）。
@@ -332,6 +334,34 @@ Java（含启动器下载的），可一键设默认或打开安装目录。2014
 - **Windows 上 2014 界面右上角的叉号不再变成方框 □**：原来用 `JLabel("✕")`（U+2715），
   微软雅黑等中文字体没有这个字形；改为 `RetroFrame` 里用 Java2D 画两条圆头线。
   同类风险符号一并替换：`✖/⚠/✔/✘` → `[X]/[!]/[OK]`、列表里的 `⚠` → 「（未完成）」前缀。
+
+**模组加载器安装提速（v5.2.0）**
+- **旧版 Forge（≤1.12.2，含 GTNH 用的 1.7.10）免运行安装器**：从安装器的
+  `install_profile.json` 直接铺版本 JSON + universal jar，随后用**16–24 路并发**把
+  `versionInfo` 里的运行库一次下完（镜像优先 + 官方回退 + SHA-1 校验）。
+  以前这些库要等首次启动才串行下载。
+  实测 `Forge 1.7.10-10.13.4.1614`：**17 个库 + universal jar，10.5 秒**装好（含下载 ~20 MB）。
+- **现代 Forge / NeoForge（带 processors）**：运行安装器之前，先按安装器内嵌的
+  `version.json` 用我们的并行下载器把库补齐，安装器随后只需跑本地 processors。
+- **Fabric / Quilt**：安装 profile 缓存到 `cache/loader-profile/`（7 天有效），
+  重复安装实测 **3.3 秒**（未命中缓存时 9.5 秒）。
+- 运行库 maven 坐标可能位于 Mojang libraries 或 Forge maven，`BulkDownload.Item`
+  新增 `candidates` 候选链，逐个尝试，不再"猜错来源就 404 失败"。
+- 加载器安装同样走严格校验（大小 + SHA-1），失败会自动重试。
+
+**发行文件上的署名（大肥鱼）**
+- EXE 文件名：`dist/windows/忘却的旋律 · 大肥鱼版.exe`（与 `忘却的旋律.exe` 同一文件）
+- EXE 属性（PE 版本信息）：CompanyName / Trademarks `DaFeiYu`、Copyright `DaFeiYu`、
+  ProductName `Forgotten Melody Launcher (DaFeiYu Remake)`、Description `by DaFeiYu`
+  （Launch4j 会丢弃非 ASCII 字符，所以属性里用拼音，中文名放在下面这些地方）
+- JAR 清单（`unzip -p launcher.jar META-INF/MANIFEST.MF`）：
+  `Implementation-Title: … 忘却的旋律启动器（大肥鱼重制版）`、
+  `Implementation-Vendor: DaFeiYu (大肥鱼)`、`Implementation-Vendor-Id: cn.dafeiyu.forgottenmelody`
+- 界面：窗口标题「忘却的旋律启动器 · 大肥鱼」、2014 界面左下角水印
+  「MineCraft Launcher 5.31 · 重制 by 大肥鱼」、启动设置页眉
+  「忘却的旋律启动器重制版 · 大肥鱼（下载最快 · 体积最小）」、启动日志首行
+  `忘却的旋律启动器 v5.2.0 · by 大肥鱼 · 下载/安装最快 · 每一步严格校验`
+- 生成的启动脚本头部注释同样带 `by 大肥鱼`
 
 **版本类型：快照 / 愚人节 / 远古版（v5.1.0）**
 - 在线清单改为一次拉取**全部类型**（`install::manifest` 在 `include_snapshots` 时保留
@@ -667,7 +697,7 @@ Launch4j 不用安装 —— `scripts/get-launch4j.sh` 会从 Maven Central 下�
 
 | 文件 | 说明 |
 |---|---|
-| `dist/windows/忘却的旋律.exe` | **单文件**：JAR（`classes.bin` + 资源）+ `mc_download.dll` + 图标全部内嵌；约 691 KB |
+| `dist/windows/忘却的旋律.exe` | **单文件**：JAR（`classes.bin` + 资源）+ `mc_download.dll` + 图标全部内嵌；约 696 KB |
 | `dist/linux/launcher.jar` | Linux/macOS 用 JAR |
 | `dist/linux/libmc_download.so.deflate` | Linux 原生库（zlib 预压缩，运行时解到缓存目录） |
 
@@ -832,8 +862,8 @@ WINDOWS_JRE=/path/to/win-jre ./scripts/wine-smoke.sh 1.5   # 150% 缩放（1366�
 
 | 发行形态 | 实测体积 |
 | --- | --- |
-| 单文件 EXE（内嵌 JAR + DLL） | **708,148 B（691 KB）** |
-| Linux（jar + `.so.deflate` + run.sh） | **641,415 B（626 KB）** |
+| 单文件 EXE（内嵌 JAR + DLL） | **712,239 B（696 KB）** |
+| Linux（jar + `.so.deflate` + run.sh） | **645,027 B（630 KB）** |
 两种都在 1 MB 预算内（白皮书硬性目标）。
 
 > 说明：v4.6–v4.7 曾提供「自带 JRE」与「GraalVM 原生」两种发行版，实测体积/构建成本都不划算

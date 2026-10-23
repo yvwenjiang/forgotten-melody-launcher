@@ -65,7 +65,7 @@ import java.util.concurrent.ThreadFactory;
  */
 public final class MainFrame extends JFrame {
 
-    private static final String TITLE = "忘却的旋律启动器";
+    private static final String TITLE = "忘却的旋律启动器 · 大肥鱼";
     private static final int WINDOW_W = 945;
     private static final int WINDOW_H = 582;
 
@@ -123,6 +123,8 @@ public final class MainFrame extends JFrame {
         versionCombo.addItem("正在扫描版本…");
         // 启动即后台扫描本机 Java：真正点「启动游戏」时不必再等探测（避免界面卡顿）。
         JavaRuntime.warmUp();
+        log("忘却的旋律启动器 v" + MinecraftLauncher.LAUNCHER_UI_VERSION
+                + " · by 大肥鱼 · 下载/安装最快 · 每一步严格校验");
         loadConfig();
         refreshAccounts();
         refreshInstalledVersions();

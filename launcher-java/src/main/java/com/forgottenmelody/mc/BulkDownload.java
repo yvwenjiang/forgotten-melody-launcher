@@ -38,6 +38,13 @@ public final class BulkDownload {
         public String label;
         /** 是否额外校验 zip/jar 文件头（模组文件用）。 */
         public boolean checkJar;
+        /**
+         * 额外候选地址（按顺序尝试）。
+         *
+         * <p>加载器运行库的 maven 坐标可能位于 Mojang libraries 或 Forge maven，
+         * 这里一次给出所有候选，避免"猜错来源就 404 直接失败"。
+         */
+        public final java.util.List<String> candidates = new java.util.ArrayList<String>();
 
         public Item(String url, File dest, long size, String sha1) {
             this.url = url;
@@ -133,20 +140,40 @@ public final class BulkDownload {
                                 && !parent.isDirectory()) {
                             throw new IOException("无法创建目录：" + parent);
                         }
-                        try {
-                            HttpUtil.downloadToFile(item.url, item.dest, perFile, combined);
-                        } catch (IOException first) {
-                            if (item.fallbackUrl == null || item.fallbackUrl.isEmpty()
-                                    || item.fallbackUrl.equals(item.url)) {
-                                throw first;
+                        java.util.List<String> urls = new java.util.ArrayList<String>();
+                        if (item.url != null && !item.url.isEmpty()) {
+                            urls.add(item.url);
+                        }
+                        if (item.fallbackUrl != null && !item.fallbackUrl.isEmpty()
+                                && !urls.contains(item.fallbackUrl)) {
+                            urls.add(item.fallbackUrl);
+                        }
+                        for (String extra : item.candidates) {
+                            if (extra != null && !extra.isEmpty() && !urls.contains(extra)) {
+                                urls.add(extra);
                             }
-                            if (combined.isCancelled()) {
-                                throw first;
+                        }
+                        IOException first = null;
+                        boolean done = false;
+                        for (String url : urls) {
+                            try {
+                                HttpUtil.downloadToFile(url, item.dest, perFile, combined);
+                                done = true;
+                                break;
+                            } catch (IOException e) {
+                                if (first == null) {
+                                    first = e;
+                                }
+                                if (combined.isCancelled()) {
+                                    throw e;
+                                }
+                                if (item.dest.isFile()) {
+                                    item.dest.delete();
+                                }
                             }
-                            if (item.dest.isFile()) {
-                                item.dest.delete();
-                            }
-                            HttpUtil.downloadToFile(item.fallbackUrl, item.dest, perFile, combined);
+                        }
+                        if (!done) {
+                            throw first == null ? new IOException("没有可用的下载地址") : first;
                         }
                         if (item.size > 0 && item.dest.length() != item.size) {
                             item.dest.delete();
