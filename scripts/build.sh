@@ -101,8 +101,10 @@ rm -f "$DIST/windows/launcher.jar" "$DIST/windows/run.bat"
 
 echo "== [4/5] 打包单文件 EXE（JAR + DLL 全部内嵌） =="
 if [[ "$DO_EXE" -eq 1 ]]; then
-    if [[ ! -f "$WIN_NATIVE/mc_download.dll" ]]; then
-        # 没有 Windows 原生库时，尝试用 cargo-xwin 现场交叉编译
+    # 每次都重新交叉编译：否则改了 Rust 核心后 EXE 里还是上一版的旧 DLL
+    # （只在 cargo-xwin 不可用且已有旧 DLL 时才复用）。
+    FORCE_WIN=1
+    if [[ "$FORCE_WIN" -eq 1 ]] || [[ ! -f "$WIN_NATIVE/mc_download.dll" ]]; then
         if command -v cargo-xwin >/dev/null 2>&1; then
             echo "     交叉编译 Windows DLL（cargo-xwin）"
             if [[ "$NIGHTLY" -eq 1 ]]; then

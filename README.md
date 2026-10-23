@@ -375,7 +375,12 @@ Java（含启动器下载的），可一键设默认或打开安装目录。2014
   `cargo run --release --example mcx_cli -- scan <目录>`；
   `scripts/test-capi.sh` 用 **Python ctypes** 做冒烟（并检查导出符号），已纳入
   `selftest.sh` 第 8 步。
-- 顺带修掉一个只在「非 Java 宿主」出现的问题：nyquest 后端原本只在 `JNI_OnLoad` 里注册，
+- 顺带修掉两个只在特定场景出现的问题：
+  1) 原生库缓存目录按内容长度版本化（`cache/native/<lib>-<bytes>/`）——
+     以前升级启动器后仍会加载上一版解压出来的旧 DLL；
+  2) `scripts/build.sh` 每次重新交叉编译 Windows DLL（以前只有 DLL 不存在时才编译，
+     改了 Rust 核心后 EXE 里还是旧库）。
+- 另一个只在「非 Java 宿主」出现的问题：nyquest 后端原本只在 `JNI_OnLoad` 里注册，
   被 Python/C 直接加载时会 panic（`No backend registered`）；现在
   `http::ensure_backend()` 幂等注册，首次 HTTP 调用前自动完成。
 - 迁移后 Rust 负责：版本清单/版本 JSON 解析与继承合并、依赖与资源规划、并发分段下载、
@@ -593,7 +598,7 @@ Launch4j 不用安装 —— `scripts/get-launch4j.sh` 会从 Maven Central 下�
 
 | 文件 | 说明 |
 |---|---|
-| `dist/windows/忘却的旋律.exe` | **单文件**：JAR（`classes.bin` + 资源）+ `mc_download.dll` + 图标全部内嵌；约 630 KB |
+| `dist/windows/忘却的旋律.exe` | **单文件**：JAR（`classes.bin` + 资源）+ `mc_download.dll` + 图标全部内嵌；约 679 KB |
 | `dist/linux/launcher.jar` | Linux/macOS 用 JAR |
 | `dist/linux/libmc_download.so.deflate` | Linux 原生库（zlib 预压缩，运行时解到缓存目录） |
 
@@ -758,8 +763,8 @@ WINDOWS_JRE=/path/to/win-jre ./scripts/wine-smoke.sh 1.5   # 150% 缩放（1366�
 
 | 发行形态 | 实测体积 |
 | --- | --- |
-| 单文件 EXE（内嵌 JAR + DLL） | **644,642 B（630 KB）** |
-| Linux（jar + `.so.deflate` + run.sh） | **628,564 B（614 KB）** |
+| 单文件 EXE（内嵌 JAR + DLL） | **695,408 B（679 KB）** |
+| Linux（jar + `.so.deflate` + run.sh） | **628,722 B（614 KB）** |
 两种都在 1 MB 预算内（白皮书硬性目标）。
 
 > 说明：v4.6–v4.7 曾提供「自带 JRE」与「GraalVM 原生」两种发行版，实测体积/构建成本都不划算

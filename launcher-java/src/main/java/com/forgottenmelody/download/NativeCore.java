@@ -78,8 +78,9 @@ public final class NativeCore {
     private static File inflateToCache(File packed, String mapped) {
         java.io.InputStream in = null;
         try {
+            // 目录名带源文件大小：升级后不会继续用上一版解压出来的旧库
             File dir = new File(com.forgottenmelody.mc.Paths.cache(),
-                    "native" + File.separator + mapped.replace('.', '_'));
+                    "native" + File.separator + mapped.replace('.', '_') + "-" + packed.length());
             if (!dir.isDirectory() && !dir.mkdirs() && !dir.isDirectory()) {
                 return null;
             }
@@ -136,27 +137,37 @@ public final class NativeCore {
             if (in == null) {
                 return false;
             }
+            // 先整段读进内存：既知道长度（用于版本化缓存目录），也避免半截文件。
+            java.io.ByteArrayOutputStream buffer = new java.io.ByteArrayOutputStream();
+            byte[] chunk = new byte[65536];
+            int n;
+            while ((n = in.read(chunk)) > 0) {
+                buffer.write(chunk, 0, n);
+            }
+            byte[] bytes = buffer.toByteArray();
+            if (bytes.length == 0) {
+                return false;
+            }
+            // 目录带长度：升级启动器后不会继续加载上一版解压出来的旧 DLL
             File dir = new File(com.forgottenmelody.mc.Paths.cache(),
-                    "native" + File.separator + mapped.replace('.', '_'));
+                    "native" + File.separator + mapped.replace('.', '_') + "-" + bytes.length);
             if (!dir.isDirectory() && !dir.mkdirs() && !dir.isDirectory()) {
                 return false;
             }
             File target = new File(dir, mapped);
-            if (!target.isFile() || target.length() == 0) {
+            if (!target.isFile() || target.length() != bytes.length) {
                 File tmp = new File(dir, mapped + ".tmp");
                 java.io.OutputStream out = new java.io.FileOutputStream(tmp);
                 try {
-                    byte[] buf = new byte[65536];
-                    int n;
-                    while ((n = in.read(buf)) > 0) {
-                        out.write(buf, 0, n);
-                    }
+                    out.write(bytes);
                 } finally {
                     out.close();
                 }
                 if (!tmp.renameTo(target)) {
                     tmp.delete();
-                    return false;
+                    if (!target.isFile()) {
+                        return false;
+                    }
                 }
             }
             System.load(target.getAbsolutePath());
