@@ -279,8 +279,38 @@ public final class MinecraftLauncher {
             }
         }
         List<String> cmd = buildCommandFromCore(cfg, result, classpath, nativesDir, assetsRoot);
+        verifyClasspath(classpath, listener);
         listener.onLog("版本已就绪：" + id);
         return new Prepared(id, cmd, nativesDir, assetsRoot);
+    }
+
+    /**
+     * 启动前校验类路径确实存在。
+     *
+     * <p>运行库下载不完整（镜像 404、磁盘中断、并发写坏）时，Fabric 只会抛
+     * {@code NoClassDefFoundError: org/spongepowered/asm/launch/MixinBootstrap}，
+     * 用户根本看不出是缺文件。这里提前拦住，引导走向下载/修复。
+     */
+    private static void verifyClasspath(List<File> classpath, Listener listener) throws Exception {
+        StringBuilder missing = new StringBuilder();
+        int count = 0;
+        for (File file : classpath) {
+            if (file.isFile() && file.length() > 0) {
+                continue;
+            }
+            if (count++ < 3) {
+                if (missing.length() > 0) {
+                    missing.append("、");
+                }
+                missing.append(file.getName());
+            }
+        }
+        if (count == 0) {
+            return;
+        }
+        listener.onLog("类路径缺失 " + count + " 个文件：" + missing
+                + (count > 3 ? " 等" : ""));
+        throw new Exception("运行库下载不完整（缺 " + count + " 个），已重新补齐：" + missing);
     }
 
     /** Rust 结果 JSON → 可执行命令行（令牌替换仍复用 Java 侧逻辑）。 */
@@ -372,6 +402,7 @@ public final class MinecraftLauncher {
 
         // 5. 构建命令
         List<String> cmd = buildCommand(cfg, vi, classpath, nativesDir, assetsRoot);
+        verifyClasspath(classpath, listener);
         listener.onLog("版本已就绪：" + vi.id);
         return new Prepared(vi.id, cmd, nativesDir, assetsRoot);
     }
@@ -384,37 +415,45 @@ public final class MinecraftLauncher {
      */
     private static VersionInfo resolveVersion(File gameDir, String id, DownloadSource source) throws Exception {
         File versionsDir = new File(gameDir, "versions");
-        String json = readLocalVersion(versionsDir, id);
-        List<VersionManifest.Entry> entries = null;
-        if (json == null) {
-            entries = VersionManifest.fetch(true, source);
-            VersionManifest.Entry entry = VersionManifest.find(entries, id);
-            if (entry == null) {
-                throw new Exception("找不到版本：" + id);
+        VersionInfo vi = loadVersion(versionsDir, id, source);
+        // 逐级合并父版本：整合包 → 加载器 → 原版这种两层以上的继承链也要走完，
+        // 否则加载器版本会缺少原版运行库（典型症状：缺 Mixin / LWJGL 类）。
+        // 注意 inheritsFrom 必须保留「直接父版本」，客户端 jar 复用与令牌替换都依赖它。
+        String directParent = vi.inheritsFrom;
+        String next = directParent;
+        java.util.Set<String> seen = new java.util.HashSet<String>();
+        seen.add(vi.id);
+        while (next != null && !next.isEmpty()) {
+            if (!seen.add(next) || seen.size() > 4) {
+                throw new Exception("版本继承链异常（循环或过深）：" + next);
             }
+            VersionInfo parentInfo = loadVersion(versionsDir, next, source);
+            vi.merge(parentInfo);
+            next = parentInfo.inheritsFrom;
+        }
+        vi.inheritsFrom = directParent;
+        return vi;
+    }
+
+    /** 读取单个版本 JSON（本地优先，缺失时按需联网下载并落盘）。 */
+    private static VersionInfo loadVersion(File versionsDir, String id, DownloadSource source)
+            throws Exception {
+        String json = readLocalVersion(versionsDir, id);
+        if (json == null) {
             String jsonUrl = source.versionJsonUrl(id);
-            json = HttpUtil.getString(jsonUrl != null ? jsonUrl : entry.url);
+            if (jsonUrl != null) {
+                json = HttpUtil.getString(jsonUrl);
+            } else {
+                VersionManifest.Entry entry = VersionManifest.find(
+                        VersionManifest.fetch(true, source), id);
+                if (entry == null) {
+                    throw new Exception("找不到版本：" + id);
+                }
+                json = HttpUtil.getString(entry.url);
+            }
             persistVersion(versionsDir, id, json);
         }
-        VersionInfo vi = VersionInfo.parse(json);
-        if (vi.inheritsFrom != null && !vi.inheritsFrom.isEmpty()) {
-            String parentJson = readLocalVersion(versionsDir, vi.inheritsFrom);
-            if (parentJson == null) {
-                if (entries == null) {
-                    entries = VersionManifest.fetch(true, source);
-                }
-                VersionManifest.Entry parentEntry = VersionManifest.find(entries, vi.inheritsFrom);
-                if (parentEntry != null) {
-                    String jsonUrl = source.versionJsonUrl(vi.inheritsFrom);
-                    parentJson = HttpUtil.getString(jsonUrl != null ? jsonUrl : parentEntry.url);
-                    persistVersion(versionsDir, vi.inheritsFrom, parentJson);
-                }
-            }
-            if (parentJson != null) {
-                vi.merge(VersionInfo.parse(parentJson));
-            }
-        }
-        return vi;
+        return VersionInfo.parse(json);
     }
 
     /** 下载到的版本 JSON 落盘，使其成为「已安装版本」。 */

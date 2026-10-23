@@ -88,6 +88,12 @@ public final class LogAnalyzer {
                     "模组版本不匹配",
                     "调用了不存在的 API，常见于模组与加载器/游戏版本不一致。",
                     "更新相关模组或改用对应版本的模组文件。"),
+            new Rule("Class path entries reference missing files|ClassNotFoundException: "
+                            + "org\\.spongepowered\\.asm|NoClassDefFoundError: org/spongepowered", 
+                    "运行库文件缺失（加载器未装全）",
+                    "类路径上的 jar 实际不存在，常见于版本继承链（整合包 → 加载器 → 原版）"
+                            + "下载中断或镜像 404。",
+                    "在「版本管理 → 校验/修复」重新补齐；或重新启动一次让启动器重下缺失的运行库。"),
             new Rule("ClassNotFoundException: net\\.minecraft|NoClassDefFoundError: net/minecraft",
                     "客户端文件缺失或损坏",
                     "找不到游戏主类，客户端 jar 可能缺失/损坏。",

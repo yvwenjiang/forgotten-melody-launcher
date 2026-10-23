@@ -516,9 +516,15 @@ Windows 上的 PowerShell 构建：
   `panic = "abort"` 下 `catch_unwind` 实际不生效（进程直接终止）。本实现的真正防护是
   「库代码内零 panic」——全程 `match` / `?` 显式错误处理，`unwrap`/`expect` 禁用；
   `catch_unwind` 仅作为 dev 构建（默认 unwind）下的额外兜底保留，并已在 `lib.rs` 注释中说明。
-- **体积（实测）**：单文件 `dist/windows/忘却的旋律.exe` **610729 B（596 KB）**
-  （内含 `launcher.exe.jar` + Launch4j 头/图标）；Linux `launcher.jar` 394418 B +
-  `libmc_download.so` 217904 B + `run.sh` 233 B = **612555 B（598 KB）**。手段：
+- **版本继承链与运行库校验**：`inheritsFrom` 逐级合并（整合包 → 加载器 → 原版），
+  合并后仍保留「直接父版本」用于复用客户端 jar（避免重复下载 10–40 MB）。
+  下载结束后逐一校验类路径实文件：缺文件自动重下一次，仍缺则报
+  「运行库下载不完整」并引导到「校验/修复」，而不是让 Fabric 抛出
+  `NoClassDefFoundError: MixinBootstrap` 这种看不出原因的崩溃。
+  0 字节文件一律视为未完成（镜像返回空包时的典型残骸）。
+- **体积（实测）**：单文件 `dist/windows/忘却的旋律.exe` **611346 B（597 KB）**
+  （内含 `launcher.exe.jar` + Launch4j 头/图标）；Linux `launcher.jar` 395035 B +
+  `libmc_download.so` 221136 B + `run.sh` 233 B = **616404 B（602 KB）**。手段：
   - `scripts/packjar.py`：除 `Boot` 与 `OptiFineHeadless` 外的全部 class 拼成一条
     Deflate 流（`classes.bin`），避免每个 class 独立压缩常量池；`Boot` 在启动时解包并
     用自定义类加载器加载（约 330 KB → 240 KB）。

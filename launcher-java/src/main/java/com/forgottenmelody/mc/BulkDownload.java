@@ -196,7 +196,8 @@ public final class BulkDownload {
 
     /** 已存在且大小/哈希都正确时跳过下载。 */
     static boolean isComplete(Item item) {
-        if (item.dest == null || !item.dest.isFile()) {
+        if (item.dest == null || !item.dest.isFile() || item.dest.length() == 0) {
+            // 0 字节文件（早期版本中断/磁盘满）一律视为未完成，必须重下。
             return false;
         }
         if (item.size > 0 && item.dest.length() != item.size) {

@@ -49,6 +49,7 @@ pub struct InstallResult {
     pub client_jar: Option<PathBuf>,
 }
 
+#[derive(Clone)]
 struct Task {
     name: String,
     dest: PathBuf,
@@ -260,7 +261,7 @@ pub fn install(opts: &InstallOptions, rep: &dyn Reporter) -> Result<InstallResul
     }
 
     rep.log(&format!("开始下载 {} 个文件", tasks.len()));
-    download_all(tasks, opts.concurrency, opts.verify_sha1, rep)?;
+    download_and_verify(tasks, opts, rep, &classpath, &native_jars)?;
 
     // 3. 资源对象：解析索引后按 hash 规划。
     let assets_root = match (&merged.asset_index_id, &asset_index_path) {
@@ -531,6 +532,61 @@ fn up_to_date(task: &Task) -> bool {
 }
 
 /// 并发下载全部任务；镜像失败自动回退官方地址。
+/// 下载后校验类路径：缺文件时（中断、镜像 404、并发写坏）重下一次。
+///
+/// 不校验就会出现「启动后 NoClassDefFoundError: MixinBootstrap」这类看不出来源的崩溃。
+fn download_and_verify(
+    tasks: Vec<Task>,
+    opts: &InstallOptions,
+    rep: &dyn Reporter,
+    classpath: &[PathBuf],
+    native_jars: &[PathBuf],
+) -> Result<(), String> {
+    download_all(tasks.clone(), opts.concurrency, opts.verify_sha1, rep)?;
+    let missing = collect_missing(classpath, native_jars);
+    if missing.is_empty() {
+        return Ok(());
+    }
+    rep.log(&format!(
+        "运行库校验：{} 个文件缺失，重新下载",
+        missing.len()
+    ));
+    let retry: Vec<Task> = tasks
+        .into_iter()
+        .filter(|t| missing.iter().any(|m| *m == t.dest))
+        .collect();
+    if !retry.is_empty() {
+        download_all(retry, opts.concurrency.max(4), true, rep)?;
+    }
+    let still = collect_missing(classpath, native_jars);
+    if still.is_empty() {
+        return Ok(());
+    }
+    let names: Vec<String> = still
+        .iter()
+        .filter_map(|p| p.file_name().map(|n| n.to_string_lossy().to_string()))
+        .take(5)
+        .collect();
+    Err(format!(
+        "运行库下载不完整（缺 {} 个：{}），请用「版本管理 → 校验/修复」重试",
+        still.len(),
+        names.join("、")
+    ))
+}
+
+fn collect_missing(classpath: &[PathBuf], native_jars: &[PathBuf]) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    for path in classpath.iter().chain(native_jars.iter()) {
+        let ok = fs::metadata(path)
+            .map(|m| m.is_file() && m.len() > 0)
+            .unwrap_or(false);
+        if !ok && !out.iter().any(|p: &PathBuf| p == path) {
+            out.push(path.clone());
+        }
+    }
+    out
+}
+
 fn download_all(
     tasks: Vec<Task>,
     concurrency: usize,
