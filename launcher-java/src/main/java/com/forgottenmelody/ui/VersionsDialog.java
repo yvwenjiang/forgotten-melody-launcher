@@ -348,8 +348,11 @@ public final class VersionsDialog extends JDialog {
     // ---------------------------------------------------------------- 已安装版本
 
     private void scanInstalled(String select) {
-        List<String> installed = MinecraftLauncher.scanLocalVersions(gameDir);
-        List<String> broken = MinecraftLauncher.scanIncompleteVersions(gameDir);
+        MinecraftLauncher.VersionScan scan = MinecraftLauncher.scanVersionIndex(gameDir);
+        List<String> installed = scan.installedIds();
+        List<String> broken = scan.incompleteIds();
+        log("版本列表：" + installed.size() + " 个已安装（" + scan.source + " "
+                + scan.elapsedMs + " ms）");
         incomplete.clear();
         incomplete.addAll(broken);
         installedModel.clear();

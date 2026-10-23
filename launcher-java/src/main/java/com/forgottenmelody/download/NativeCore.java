@@ -190,6 +190,19 @@ public final class NativeCore {
         return nativeInstall(configJson, callback);
     }
 
+    /**
+     * 扫描本地 {@code versions/} 目录（Rust 并行 + 进程内缓存）。
+     *
+     * @return {@code {"ok":true,"elapsedMs":N,"installed":[...],"incomplete":[...]}}；
+     *         原生库不可用时返回 {@code null}
+     */
+    public static String scanVersions(String gameDir) {
+        if (!AVAILABLE || gameDir == null || gameDir.isEmpty()) {
+            return null;
+        }
+        return nativeScanVersions(gameDir);
+    }
+
     /** 拉取版本清单，返回 {@code {"ok":true,"versions":[...]}}。 */
     public static String manifest(String sourceJson, boolean includeSnapshots) {
         return nativeManifest(sourceJson, includeSnapshots);
@@ -198,4 +211,6 @@ public final class NativeCore {
     private static native String nativeInstall(String configJson, Callback callback);
 
     private static native String nativeManifest(String sourceJson, boolean includeSnapshots);
+
+    private static native String nativeScanVersions(String gameDir);
 }

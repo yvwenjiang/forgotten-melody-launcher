@@ -10,6 +10,20 @@ const USER_AGENT: &str = "Mozilla/5.0 (compatible; ForgottenMelodyLauncher/5.31)
 const MAX_REDIRECTS: usize = 6;
 const MAX_BODY: u64 = 64 * 1024 * 1024;
 
+/// 注册 nyquest 后端（幂等）。
+///
+/// JVM 场景由 `JNI_OnLoad` 调用；但动态库也可能被**非 Java** 程序直接加载
+/// （见 `capi`），那时 `JNI_OnLoad` 不会执行，若不在这里兜底，
+/// `ClientBuilder::build()` 会 panic（nyquest 的 "No backend registered"）。
+pub fn ensure_backend() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        let _ = std::panic::catch_unwind(|| {
+            nyquest_preset::register();
+        });
+    });
+}
+
 /// 复用一个客户端（内部连接池），避免每次请求重新握手。
 pub struct Http {
     client: BlockingClient,
@@ -17,6 +31,7 @@ pub struct Http {
 
 impl Http {
     pub fn new(timeout_secs: u64) -> Result<Http, String> {
+        ensure_backend();
         ClientBuilder::default()
             .request_timeout(Duration::from_secs(timeout_secs))
             .max_response_buffer_size(MAX_BODY)

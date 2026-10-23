@@ -15,6 +15,13 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+/// 单文件超过该大小就走多连接分段下载（CDN 通常按连接限速）。
+const SEGMENT_THRESHOLD: i64 = 4 * 1024 * 1024;
+/// 单个大文件最多开多少条连接。
+const MAX_SEGMENTS: usize = 8;
+/// 读缓冲（64 KiB 在高延迟链路上会让 TCP 窗口喂不饱）。
+const READ_BUFFER: usize = 256 * 1024;
+
 /// 进度与日志回调（由 JNI 层实现）。
 pub trait Reporter {
     fn log(&self, message: &str);
@@ -57,6 +64,35 @@ struct Task {
     sha1: Option<String>,
     mirror: String,
     official: String,
+}
+
+/// 拉取远程版本清单（release/快照可选），返回 `{"ok":true,"versions":[...]}`。
+pub fn manifest(source: &SourceConfig, include_snapshots: bool) -> Result<Value, String> {
+    let http = Http::new(30)?;
+    let body = http.get_text_retry(&source.manifest_url(), 3)?;
+    let root = Value::parse(&body)?;
+    let versions = root
+        .get("versions")
+        .and_then(|v| v.as_arr())
+        .ok_or_else(|| "版本清单格式错误".to_string())?;
+    let mut out = Value::Arr(Vec::new());
+    for item in versions {
+        let id = item.str_or("id", "");
+        let kind = item.str_or("type", "release");
+        if id.is_empty() || (!include_snapshots && kind != "release") {
+            continue;
+        }
+        let mut entry = Value::obj();
+        entry.set("id", Value::Str(id));
+        entry.set("type", Value::Str(kind));
+        entry.set("url", Value::Str(item.str_or("url", "")));
+        entry.set("releaseTime", Value::Str(item.str_or("releaseTime", "")));
+        out.push(entry);
+    }
+    let mut result = Value::obj();
+    result.set("ok", Value::Bool(true));
+    result.set("versions", out);
+    Ok(result)
 }
 
 /// 执行完整安装流程。
@@ -605,10 +641,17 @@ fn download_all(
     let files_done = Arc::new(AtomicU64::new(0));
     let finished = Arc::new(AtomicUsize::new(0));
     let cancel = Arc::new(AtomicBool::new(false));
-    let failure: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
+    // 单个文件失败不再立刻中断整批（网络抖动很常见），先记下来，收尾时统一重试。
+    let failed: Arc<Mutex<Vec<(usize, String)>>> = Arc::new(Mutex::new(Vec::new()));
     let current: Arc<Mutex<String>> = Arc::new(Mutex::new(String::new()));
 
-    let workers = concurrency.clamp(1, 64).min(queue.len().max(1));
+    // 小文件靠并发掩盖延迟，大文件靠分段吃满带宽：分开算。
+    let big = queue.iter().filter(|t| t.size >= SEGMENT_THRESHOLD).count();
+    let small = queue.len() - big;
+    // 小文件（资源对象）一般几十 KB，16–32 路并发收益明显；大文件分段后每段再占一条连接。
+    let workers = concurrency.clamp(1, 32).max(16).min(if small > 0 { small } else { 1 })
+        .max(if big > 0 { (big * 4).min(24) } else { 0 })
+        .min(queue.len().max(1));
     let mut handles = Vec::new();
     for _ in 0..workers {
         let queue = Arc::clone(&queue);
@@ -617,13 +660,15 @@ fn download_all(
         let files_done = Arc::clone(&files_done);
         let finished = Arc::clone(&finished);
         let cancel = Arc::clone(&cancel);
-        let failure = Arc::clone(&failure);
+        let failed = Arc::clone(&failed);
         let current = Arc::clone(&current);
         handles.push(std::thread::spawn(move || {
             let http = match Http::new(60) {
                 Ok(h) => h,
                 Err(e) => {
-                    set_failure(&failure, e);
+                    if let Ok(mut slot) = failed.lock() {
+                        slot.push((usize::MAX, format!("初始化 HTTP 客户端失败：{e}")));
+                    }
                     cancel.store(true, Ordering::SeqCst);
                     finished.fetch_add(1, Ordering::SeqCst);
                     return;
@@ -641,14 +686,14 @@ fn download_all(
                 if let Ok(mut slot) = current.lock() {
                     *slot = task.name.clone();
                 }
-                match fetch_file(&http, task, verify_sha1, &done, &cancel) {
+                match fetch_task(&http, task, verify_sha1, &done, &cancel) {
                     Ok(()) => {
                         files_done.fetch_add(1, Ordering::SeqCst);
                     }
                     Err(e) => {
-                        set_failure(&failure, format!("{}：{}", task.name, e));
-                        cancel.store(true, Ordering::SeqCst);
-                        break;
+                        if let Ok(mut slot) = failed.lock() {
+                            slot.push((idx, format!("{}：{}", task.name, e)));
+                        }
                     }
                 }
             }
@@ -689,17 +734,33 @@ fn download_all(
     }
 
     if cancelled || cancel.load(Ordering::SeqCst) {
-        let message = failure
+        let first = failed
             .lock()
-            .map(|g| g.clone())
+            .map(|g| g.first().map(|(_, m)| m.clone()))
             .unwrap_or_default();
-        if let Some(err) = message {
-            return Err(err);
-        }
-        return Err("已取消".to_string());
+        return Err(first.unwrap_or_else(|| "已取消".to_string()));
     }
-    if let Some(err) = failure.lock().map(|g| g.clone()).unwrap_or_default() {
-        return Err(err);
+    // 收尾：对失败的少量文件再做一轮（每个文件内部还有 3 次重试）。
+    let mut remaining = failed.lock().map(|g| g.clone()).unwrap_or_default();
+    if !remaining.is_empty() {
+        rep.log(&format!("{} 个文件失败，正在重试…", remaining.len()));
+        let http = Http::new(60)?;
+        remaining.retain(|(idx, _)| {
+            let task = &queue[*idx];
+            match fetch_task(&http, task, verify_sha1, &done, &cancel) {
+                Ok(()) => {
+                    files_done.fetch_add(1, Ordering::SeqCst);
+                    false
+                }
+                Err(_) => true,
+            }
+        });
+    }
+    if let Some((_, err)) = remaining.first() {
+        return Err(err.clone());
+    }
+    for note in take_notes() {
+        rep.log(&note);
     }
     let scale = if total_bytes > 0 { total_bytes } else { file_total.max(1) };
     let _ = rep.progress(scale, scale, file_total, file_total, "");
@@ -709,6 +770,226 @@ fn download_all(
         start.elapsed().as_secs_f64()
     ));
     Ok(())
+}
+
+/// 单个任务的下载入口：大文件分段，小文件顺序流式。
+fn fetch_task(
+    http: &Http,
+    task: &Task,
+    verify_sha1: bool,
+    done: &Arc<AtomicU64>,
+    cancel: &Arc<AtomicBool>,
+) -> Result<(), String> {
+    if task.size < SEGMENT_THRESHOLD {
+        return fetch_file(http, task, verify_sha1, done, cancel);
+    }
+    match fetch_segmented(http, task, verify_sha1, done, cancel) {
+        Ok(()) => Ok(()),
+        Err(e) => {
+            // 分段失败（服务器不支持 Range、镜像 404 等）→ 退回顺序下载
+            done.fetch_sub(segmented_progress(task), Ordering::SeqCst);
+            rep_note(&format!("{}：分段下载失败（{}），改用单连接", task.name, e));
+            fetch_file(http, task, verify_sha1, done, cancel)
+        }
+    }
+}
+
+/// 分段下载的已写入字节（用于失败后修正累计进度）。
+fn segmented_progress(task: &Task) -> u64 {
+    fs::metadata(part_path(&task.dest))
+        .map(|m| m.len())
+        .unwrap_or(0)
+}
+
+static NOTE_SINK: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+fn rep_note(message: &str) {
+    if let Ok(mut list) = NOTE_SINK.lock() {
+        if list.len() < 64 {
+            list.push(message.to_string());
+        }
+    }
+}
+
+/// 取走并清空待打印的提示（由 download_all 汇总到日志）。
+fn take_notes() -> Vec<String> {
+    NOTE_SINK
+        .lock()
+        .map(|mut list| std::mem::take(&mut *list))
+        .unwrap_or_default()
+}
+
+/// 多连接分段下载：直接写 `.part` 文件的对应偏移，支持断点续传与分段重试。
+fn fetch_segmented(
+    http: &Http,
+    task: &Task,
+    verify_sha1: bool,
+    done: &Arc<AtomicU64>,
+    cancel: &Arc<AtomicBool>,
+) -> Result<(), String> {
+    let total = task.size as u64;
+    if total == 0 {
+        return Err("大小未知".to_string());
+    }
+    let urls = if task.mirror == task.official {
+        vec![task.mirror.clone()]
+    } else {
+        vec![task.mirror.clone(), task.official.clone()]
+    };
+    if let Some(parent) = task.dest.parent() {
+        fs::create_dir_all(parent).map_err(|e| format!("创建目录失败：{e}"))?;
+    }
+    let part = part_path(&task.dest);
+    // 预分配；已存在的 .part 视为断点续传的基础。
+    {
+        let f = fs::OpenOptions::new()
+            .create(true)
+            .truncate(true)
+            .write(true)
+            .open(&part)
+            .map_err(|e| format!("创建文件失败：{e}"))?;
+        f.set_len(total).map_err(|e| format!("预分配失败：{e}"))?;
+    }
+    let client = http.clone_client();
+    let segments = ((total as usize) / (2 * 1024 * 1024)).clamp(2, MAX_SEGMENTS);
+    let chunk = total.div_ceil(segments as u64).max(1);
+    let written = Arc::new(AtomicU64::new(0));
+    let failure: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
+    let mut handles = Vec::new();
+    for index in 0..segments {
+        let start = index as u64 * chunk;
+        if start >= total {
+            break;
+        }
+        let end = (start + chunk).min(total) - 1;
+        let url = urls.get(index % urls.len()).cloned().unwrap_or_default();
+        let part = part.clone();
+        let client = client.clone();
+        let cancel = Arc::clone(cancel);
+        let written = Arc::clone(&written);
+        let failure = Arc::clone(&failure);
+        let done = Arc::clone(done);
+        handles.push(std::thread::spawn(move || {
+            let mut attempt = 0;
+            let mut offset = start;
+            while offset <= end {
+                if cancel.load(Ordering::SeqCst) {
+                    return;
+                }
+                attempt += 1;
+                if attempt > 4 {
+                    if let Ok(mut slot) = failure.lock() {
+                        if slot.is_none() {
+                            *slot = Some(format!("分段 {start}-{end} 重试 4 次仍失败"));
+                        }
+                    }
+                    return;
+                }
+                match download_range(&client, &url, &part, offset, end, &written, &done, &cancel) {
+                    Ok(next) => {
+                        if next <= offset {
+                            return;
+                        }
+                        offset = next;
+                    }
+                    Err(_) => {
+                        std::thread::sleep(Duration::from_millis(200 * attempt as u64));
+                    }
+                }
+            }
+        }));
+    }
+    for handle in handles {
+        let _ = handle.join();
+    }
+    if cancel.load(Ordering::SeqCst) {
+        let _ = fs::remove_file(&part);
+        return Err("已取消".to_string());
+    }
+    if let Some(err) = failure.lock().map(|g| g.clone()).unwrap_or_default() {
+        let _ = fs::remove_file(&part);
+        return Err(err);
+    }
+    if fs::metadata(&part).map(|m| m.len()).unwrap_or(0) < total {
+        let _ = fs::remove_file(&part);
+        return Err("分段下载不完整".to_string());
+    }
+    if verify_sha1 {
+        if let Some(expected) = &task.sha1 {
+            match sha1::file_sha1(&part) {
+                Some(actual) if actual.eq_ignore_ascii_case(expected) => {}
+                Some(actual) => {
+                    let _ = fs::remove_file(&part);
+                    return Err(format!("SHA-1 校验失败：期望 {expected} 实际 {actual}"));
+                }
+                None => {
+                    let _ = fs::remove_file(&part);
+                    return Err("SHA-1 计算失败".to_string());
+                }
+            }
+        }
+    }
+    if task.dest.exists() {
+        let _ = fs::remove_file(&task.dest);
+    }
+    fs::rename(&part, &task.dest).map_err(|e| format!("重命名失败：{e}"))?;
+    Ok(())
+}
+
+/// 下载一个区间并写入文件偏移；返回下一个待下载的字节位置（支持中断续传）。
+#[allow(clippy::too_many_arguments)]
+fn download_range(
+    client: &nyquest::BlockingClient,
+    url: &str,
+    part: &Path,
+    start: u64,
+    end: u64,
+    written: &Arc<AtomicU64>,
+    done: &Arc<AtomicU64>,
+    cancel: &Arc<AtomicBool>,
+) -> Result<u64, String> {
+    use std::io::{Seek, SeekFrom};
+    let request = nyquest::blocking::Request::get(url.to_string())
+        .with_header("User-Agent", "Mozilla/5.0 (compatible; ForgottenMelodyLauncher/5.31)")
+        .with_header("Accept-Encoding", "identity")
+        .with_header("Range", format!("bytes={start}-{end}"));
+    let resp = client
+        .request(request)
+        .map_err(|e| format!("请求失败（{e}）"))?;
+    let code = resp.status().code();
+    if code != 206 && code != 200 {
+        return Err(format!("HTTP {code}"));
+    }
+    if code == 200 {
+        return Err("服务器忽略了 Range".to_string());
+    }
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .open(part)
+        .map_err(|e| format!("打开文件失败：{e}"))?;
+    file.seek(SeekFrom::Start(start))
+        .map_err(|e| format!("定位失败：{e}"))?;
+    let mut reader = resp.into_read();
+    let mut buf = vec![0u8; READ_BUFFER];
+    let mut offset = start;
+    while offset <= end {
+        if cancel.load(Ordering::SeqCst) {
+            return Ok(offset);
+        }
+        let want = ((end - offset) as usize + 1).min(buf.len());
+        let n = reader.read(&mut buf[..want]).map_err(|e| {
+            // 已写入的部分保留，外层用 offset 续传
+            format!("读取失败：{e}")
+        })?;
+        if n == 0 {
+            break;
+        }
+        file.write_all(&buf[..n]).map_err(|e| format!("写入失败：{e}"))?;
+        offset += n as u64;
+        written.fetch_add(n as u64, Ordering::SeqCst);
+        done.fetch_add(n as u64, Ordering::SeqCst);
+    }
+    Ok(offset)
 }
 
 fn set_failure(slot: &Arc<Mutex<Option<String>>>, message: String) {
@@ -794,7 +1075,8 @@ fn stream_to_file(
     cancel: &Arc<AtomicBool>,
 ) -> Result<(), String> {
     let request = nyquest::blocking::Request::get(url.to_string())
-        .with_header("User-Agent", "Mozilla/5.0 (compatible; ForgottenMelodyLauncher/5.31)");
+        .with_header("User-Agent", "Mozilla/5.0 (compatible; ForgottenMelodyLauncher/5.31)")
+        .with_header("Accept-Encoding", "identity");
     let resp = http
         .clone_client()
         .request(request)
@@ -809,7 +1091,7 @@ fn stream_to_file(
     let part = part_path(&task.dest);
     let mut file = fs::File::create(&part).map_err(|e| format!("创建文件失败：{e}"))?;
     let mut reader = resp.into_read();
-    let mut buf = vec![0u8; 64 * 1024];
+    let mut buf = vec![0u8; READ_BUFFER];
     let mut written: u64 = 0;
     loop {
         if cancel.load(Ordering::SeqCst) {

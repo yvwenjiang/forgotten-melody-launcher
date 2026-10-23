@@ -640,8 +640,14 @@ public final class MainFrame extends JFrame {
         workers.submit(new Runnable() {
             @Override
             public void run() {
-                final List<String> local = MinecraftLauncher.scanLocalVersions(dir);
-                final List<String> broken = MinecraftLauncher.scanIncompleteVersions(dir);
+                // 一次扫描同时拿到「已安装」与「未完成安装」，避免两次遍历 + 两次 JSON 解析
+                final MinecraftLauncher.VersionScan scan =
+                        MinecraftLauncher.scanVersionIndex(dir);
+                final List<String> local = scan.installedIds();
+                final List<String> broken = scan.incompleteIds();
+                log("版本列表：" + local.size() + " 个已安装"
+                        + (broken.isEmpty() ? "" : "、" + broken.size() + " 个未完成")
+                        + "（" + scan.source + " " + scan.elapsedMs + " ms）");
                 SwingUtilities.invokeLater(new Runnable() {
                     @Override
                     public void run() {

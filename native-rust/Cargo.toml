@@ -1,11 +1,11 @@
 [package]
 name = "mc_download"
-version = "0.1.0"
+version = "4.9.0"
 edition = "2021"
 description = "忘却的旋律启动器 · Rust JNI 多线程分段下载核心"
 
 [lib]
-crate-type = ["cdylib"]
+crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 jni = "0.21"

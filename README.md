@@ -22,7 +22,9 @@ forgotten-melody/
 │       ├── util/Json.java     # 零依赖 JSON 解析器
 │       └── ui/                # 重制版界面：Theme / Skin / Glyphs / MainFrame / 各对话框
 │                              # 含 VersionsDialog（实例设置 / 校验修复 / OptiFine）与结束游戏
-├── native-rust/               # Rust JNI 下载核心（cdylib → mc_download.dll）
+├── native-rust/               # Rust 下载核心（cdylib → mc_download.dll；JNI + C ABI）
+│   ├── include/mc_download.h  # C ABI 头文件（独立发布给其它程序用）
+│   ├── examples/mcx_cli.rs    # 独立命令行工具（不依赖 Java）
 │   ├── Cargo.toml             # nyquest 0.4 + jni 0.21；release 体积优化
 │   └── src/
 │       ├── lib.rs             # 模块聚合
@@ -32,6 +34,8 @@ forgotten-melody/
 │       ├── sha1.rs            # 纯 Rust SHA-1 校验
 │       ├── install.rs         # 完整安装流水线：依赖解析 → 任务规划 → 并发下载 → 校验
 │       ├── jni_core.rs        # nativeInstall / nativeManifest 入口 + 进度回调
+│       ├── versions.rs        # 本地版本列表扫描（并行 + 字段快扫 + 缓存）
+│       ├── capi.rs            # 纯 C ABI（mcx_*）：动态库可脱离 Java 单独使用
 │       ├── downloader.rs      # Range 探测 / 分段并发下载 / 临时文件合并 / 取消
 │       └── callback.rs        # JavaVM 线程附着 + 节流进度回调
 ├── scripts/
@@ -329,6 +333,55 @@ Java（含启动器下载的），可一键设默认或打开安装目录。2014
   微软雅黑等中文字体没有这个字形；改为 `RetroFrame` 里用 Java2D 画两条圆头线。
   同类风险符号一并替换：`✖/⚠/✔/✘` → `[X]/[!]/[OK]`、列表里的 `⚠` → 「（未完成）」前缀。
 
+**版本列表读取（v4.9.0 重写）**
+- Rust 核心新增 `versions::scan`：一次调用同时返回「已安装」与「未完成安装」，
+  多线程并行读目录、只取 4 个顶层字段（逐字节扫描，不解析整份 JSON），
+  并按 `(路径, 大小, mtime)` 做进程内缓存。
+- Java 侧 `MinecraftLauncher.scanVersionIndex()` 优先走 Rust，原生库缺失时回退到
+  「单次遍历 + 免完整解析」的 Java 实现；`MainFrame` / `VersionsDialog` 各只调用一次
+  （以前是两个方法各扫一遍目录、各解析一遍 JSON）。
+- 实测（60 个版本目录、2.3 MB JSON）：
+
+  | | Java 回退 | Rust 首次 | Rust 二次（缓存） |
+  | --- | --- | --- | --- |
+  | 55 个版本 | 41–74 ms | 33 ms | **4–5 ms** |
+
+- 扫描结果里带 `base`（基础 MC 版本）、`loader`（vanilla/fabric/forge/neoforge/…）、
+  `javaMajor`、`size`，日志会写一行
+  `版本列表：55 个已安装、1 个未完成（rust 4 ms）`。
+
+**下载提速与稳健性（v4.9.0）**
+- 大文件（≥4 MB）自动走**多连接分段**：`segments = clamp(大小/2MB, 2, 8)`，
+  每段独立连接、直接写偏移，省掉合并；小文件（资源对象）并发 16–32 路掩盖延迟。
+- 分段与顺序下载都支持**断点续传**：读超时/连接重置后用 `Range: bytes=<已写>-` 续传，
+  不再整文件重下；分段失败自动退回单连接。
+- 单个文件失败不再中断整批：收尾时统一重试一轮（每个文件内部还有 3 次重试）。
+- 读缓冲 64 KB → 256 KB，请求带 `Accept-Encoding: identity`。
+- 实测（同一个 1.20.1 完整安装，54 个文件 + 3598 个资源对象）：
+
+  | | 之前 | 现在 |
+  | --- | --- | --- |
+  | 客户端 jar + 运行库 | 0.43 MB/s，**182 s 后超时失败** | **3.57 MB/s，13 s 完成** |
+  | 全量（含资源对象，受服务器限速影响） | 失败 | 621 MB 全部成功 |
+
+- Java 侧 `downloadIfNeeded` 按文件大小自适应分段（2 MB→4、8 MB→6、32 MB→8）。
+
+**动态库可单独发布（v4.9.0）**
+- 下载/安装核心现在同时导出两套接口：
+  - JNI：`Java_..._NativeBridge_*`、`Java_..._NativeCore_{nativeInstall,nativeManifest,nativeScanVersions}`；
+  - **纯 C ABI**：`mcx_version` / `mcx_free` / `mcx_scan_versions` / `mcx_manifest` / `mcx_install`，
+    全部返回 UTF-8 JSON，`mcx_free` 释放，无 JVM 依赖。
+- 头文件 `native-rust/include/mc_download.h`；命令行示例
+  `cargo run --release --example mcx_cli -- scan <目录>`；
+  `scripts/test-capi.sh` 用 **Python ctypes** 做冒烟（并检查导出符号），已纳入
+  `selftest.sh` 第 8 步。
+- 顺带修掉一个只在「非 Java 宿主」出现的问题：nyquest 后端原本只在 `JNI_OnLoad` 里注册，
+  被 Python/C 直接加载时会 panic（`No backend registered`）；现在
+  `http::ensure_backend()` 幂等注册，首次 HTTP 调用前自动完成。
+- 迁移后 Rust 负责：版本清单/版本 JSON 解析与继承合并、依赖与资源规划、并发分段下载、
+  SHA-1 校验、本地版本列表扫描、安装结果（classpath/natives/参数）计算；
+  Java 只保留 UI、登录鉴权、Java 运行时探测、模组/整合包 API 与进程管理。
+
 **更智能的 Java 自动选择**（v4.8.0）
 - `mc.JavaPlan`：把「版本 JSON 声明 / 加载器规则 / 模组 `depends.java` / 经验库」合成一个
   需求（`required`）+ 建议上限（`maxSuggested`），并给出可读理由；选择时取
@@ -540,7 +593,7 @@ Launch4j 不用安装 —— `scripts/get-launch4j.sh` 会从 Maven Central 下�
 
 | 文件 | 说明 |
 |---|---|
-| `dist/windows/忘却的旋律.exe` | **单文件**：JAR（`classes.bin` + 资源）+ `mc_download.dll` + 图标全部内嵌；约 607 KB |
+| `dist/windows/忘却的旋律.exe` | **单文件**：JAR（`classes.bin` + 资源）+ `mc_download.dll` + 图标全部内嵌；约 630 KB |
 | `dist/linux/launcher.jar` | Linux/macOS 用 JAR |
 | `dist/linux/libmc_download.so.deflate` | Linux 原生库（zlib 预压缩，运行时解到缓存目录） |
 
@@ -583,6 +636,15 @@ Windows 上的 PowerShell 构建：
 ```powershell
 .\scripts\build.ps1                # 完整流水线（含单文件 EXE）
 .\scripts\build.ps1 -NoExe         # 只出 JAR
+```
+
+**动态库单独发布 / C ABI 测试**
+
+```bash
+./scripts/test-capi.sh        # 构建 cdylib → 检查导出符号 → Python ctypes 冒烟
+MCX_NET=1 ./scripts/test-capi.sh   # 额外联网验证 mcx_manifest
+cargo run --release --manifest-path native-rust/Cargo.toml \
+    --example mcx_cli -- scan ~/.minecraft
 ```
 
 **发布前自测**
@@ -696,8 +758,8 @@ WINDOWS_JRE=/path/to/win-jre ./scripts/wine-smoke.sh 1.5   # 150% 缩放（1366�
 
 | 发行形态 | 实测体积 |
 | --- | --- |
-| 单文件 EXE（内嵌 JAR + DLL） | **621,546 B（607 KB）** |
-| Linux（jar + `.so.deflate` + run.sh） | **542,942 B（530 KB）** |
+| 单文件 EXE（内嵌 JAR + DLL） | **644,642 B（630 KB）** |
+| Linux（jar + `.so.deflate` + run.sh） | **628,564 B（614 KB）** |
 两种都在 1 MB 预算内（白皮书硬性目标）。
 
 > 说明：v4.6–v4.7 曾提供「自带 JRE」与「GraalVM 原生」两种发行版，实测体积/构建成本都不划算

@@ -9,14 +9,16 @@
 //! 不使用 `unwrap` / `expect`，全部走显式 `match` / `?`；`catch_unwind` 仅作为
 //! dev 构建（默认 unwind）下的额外兜底保留。
 
-mod callback;
+pub mod callback;
+pub mod capi;
 mod downloader;
 mod http;
-mod install;
-mod json;
+pub mod install;
+pub mod json;
 mod jni_core;
 mod sha1;
-mod version;
+pub mod version;
+pub mod versions;
 
 use jni::objects::{JClass, JString};
 use jni::sys::{jint, jlong, JNI_VERSION_1_8};
@@ -46,11 +48,9 @@ pub extern "system" fn JNI_OnLoad(
     vm: *mut jni::sys::JavaVM,
     _reserved: *mut std::ffi::c_void,
 ) -> jint {
-    // nyquest 后端只能注册一次，重复注册会 panic。JNI_OnLoad 按规范只调用一次；
-    // dev 构建（unwind）下 catch_unwind 可捕获意外重复注册。
-    let _ = std::panic::catch_unwind(|| {
-        nyquest_preset::register();
-    });
+    // nyquest 后端只能注册一次，重复注册会 panic；用 http::ensure_backend 保证幂等
+    // （非 Java 程序直接加载本库时，也会在首次 HTTP 调用前自动注册）。
+    crate::http::ensure_backend();
 
     match unsafe { JavaVM::from_raw(vm) } {
         Ok(jvm) => {

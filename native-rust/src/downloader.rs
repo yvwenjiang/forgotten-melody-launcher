@@ -61,6 +61,7 @@ fn run_download(handle: &DownloadHandle, url: &str, segments: usize) -> Result<(
     let mut env = callback::attach_thread_env().map_err(|e| e.to_string())?;
 
     // 复用同一个客户端，连接池 / 会话由后端共享。
+    crate::http::ensure_backend();
     let client = ClientBuilder::default()
         .build_blocking()
         .map_err(|e| e.to_string())?;

@@ -200,6 +200,29 @@ pub extern "system" fn Java_com_forgottenmelody_download_NativeCore_nativeInstal
     }
 }
 
+/// 扫描本地 `versions/` 目录，返回
+/// `{"ok":true,"elapsedMs":N,"installed":[...],"incomplete":[...]}`。
+///
+/// 一次调用返回两个列表（Java 侧原本要扫两遍目录、逐个解析 JSON）。
+#[no_mangle]
+#[allow(non_snake_case)]
+pub extern "system" fn Java_com_forgottenmelody_download_NativeCore_nativeScanVersions(
+    mut env: JNIEnv,
+    _class: JObject,
+    game_dir: JString,
+) -> jstring {
+    let text = read_string(&mut env, &game_dir).unwrap_or_default();
+    let json = if text.is_empty() {
+        "{\"ok\":false,\"error\":\"缺少游戏目录\"}".to_string()
+    } else {
+        crate::versions::scan_json(std::path::Path::new(&text))
+    };
+    match env.new_string(json) {
+        Ok(value) => value.into_raw(),
+        Err(_) => std::ptr::null_mut(),
+    }
+}
+
 #[no_mangle]
 #[allow(non_snake_case)]
 pub extern "system" fn Java_com_forgottenmelody_download_NativeCore_nativeManifest(
@@ -212,32 +235,7 @@ pub extern "system" fn Java_com_forgottenmelody_download_NativeCore_nativeManife
     let result = (|| -> Result<Value, String> {
         let cfg = Value::parse(&text).unwrap_or_else(|_| Value::obj());
         let source = SourceConfig::from_json(&cfg);
-        let http = crate::http::Http::new(30)?;
-        let body = http.get_text_retry(&source.manifest_url(), 3)?;
-        let root = Value::parse(&body)?;
-        let versions = root
-            .get("versions")
-            .and_then(|v| v.as_arr())
-            .ok_or_else(|| "版本清单格式错误".to_string())?;
-        let include = include_snapshots != 0;
-        let mut out = Value::Arr(Vec::new());
-        for item in versions {
-            let id = item.str_or("id", "");
-            let kind = item.str_or("type", "release");
-            if id.is_empty() || (!include && kind != "release") {
-                continue;
-            }
-            let mut entry = Value::obj();
-            entry.set("id", Value::Str(id));
-            entry.set("type", Value::Str(kind));
-            entry.set("url", Value::Str(item.str_or("url", "")));
-            entry.set("releaseTime", Value::Str(item.str_or("releaseTime", "")));
-            out.push(entry);
-        }
-        let mut result = Value::obj();
-        result.set("ok", Value::Bool(true));
-        result.set("versions", out);
-        Ok(result)
+        crate::install::manifest(&source, include_snapshots != 0)
     })()
     .unwrap_or_else(|e| error_json(e));
 

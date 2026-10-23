@@ -107,68 +107,340 @@ public final class MinecraftLauncher {
      * <p>这类目录不能启动，但也不该被静默忽略：版本管理会把它们标成「未完成安装」，
      * 用户可以用「校验/修复」补齐版本 JSON 与缺失文件。
      */
-    public static List<String> scanIncompleteVersions(File gameDir) {
-        List<String> result = new ArrayList<String>();
-        File versionsDir = new File(gameDir, "versions");
-        File[] dirs = versionsDir.listFiles();
-        if (dirs == null) {
-            return result;
-        }
-        for (File d : dirs) {
-            if (!d.isDirectory() || new File(d, d.getName() + ".json").isFile()
-                    || Paths.isIntermediate(d)) {
-                continue;
+    /** 一个本地版本的摘要（Rust 扫描结果或 Java 回退结果）。 */
+    public static final class VersionEntry {
+        public String id = "";
+        public String kind = "release";
+        public String releaseTime = "";
+        public String inheritsFrom = "";
+        public String base = "";
+        public String loader = "vanilla";
+        public int javaMajor;
+        public long size;
+        public boolean intermediate;
+
+        public String label() {
+            StringBuilder sb = new StringBuilder(id);
+            if (!"vanilla".equals(loader)) {
+                sb.append(" · ").append(loader);
             }
-            File[] files = d.listFiles();
-            if (files == null || files.length == 0) {
-                continue;
+            if (javaMajor > 0) {
+                sb.append(" · Java ").append(javaMajor);
             }
-            result.add(d.getName());
+            return sb.toString();
         }
-        java.util.Collections.sort(result);
-        return result;
     }
 
-    public static List<String> scanLocalVersions(File gameDir) {
-        List<String> result = new ArrayList<String>();
-        final Map<String, String> released = new LinkedHashMap<String, String>();
-        File versionsDir = new File(gameDir, "versions");
-        if (!versionsDir.isDirectory()) {
-            return result;
+    /** 一次扫描的结果：已安装 + 未完成安装。 */
+    public static final class VersionScan {
+        public final List<VersionEntry> installed = new ArrayList<VersionEntry>();
+        public final List<VersionEntry> incomplete = new ArrayList<VersionEntry>();
+        public long elapsedMs;
+        /** 数据来源：{@code rust} 或 {@code java}。 */
+        public String source = "java";
+
+        public List<String> installedIds() {
+            List<String> out = new ArrayList<String>(installed.size());
+            for (VersionEntry entry : installed) {
+                out.add(entry.id);
+            }
+            return out;
         }
-        File[] dirs = versionsDir.listFiles();
-        if (dirs == null) {
-            return result;
+
+        public List<String> incompleteIds() {
+            List<String> out = new ArrayList<String>(incomplete.size());
+            for (VersionEntry entry : incomplete) {
+                out.add(entry.id);
+            }
+            return out;
         }
-        for (File d : dirs) {
-            File json = new File(d, d.getName() + ".json");
-            if (!d.isDirectory() || !json.isFile() || Paths.isIntermediate(d)) {
+    }
+
+    /**
+     * 扫描本地版本列表（已安装 + 未完成安装）。
+     *
+     * <p>优先走 Rust 核心：并行读目录、只取需要字段、进程内按
+     * {@code (文件, 大小, mtime)} 缓存，一次返回两个列表；
+     * 原生库不可用时回退到 Java 实现（同样是单次目录遍历 + 免完整 JSON 解析）。
+     */
+    public static VersionScan scanVersionIndex(File gameDir) {
+        VersionScan scan = scanNative(gameDir);
+        if (scan != null) {
+            return scan;
+        }
+        return scanJava(gameDir);
+    }
+
+    private static VersionScan scanNative(File gameDir) {
+        if (gameDir == null) {
+            return null;
+        }
+        String json;
+        try {
+            json = com.forgottenmelody.download.NativeCore.scanVersions(gameDir.getAbsolutePath());
+        } catch (Throwable t) {
+            return null;
+        }
+        if (json == null || json.isEmpty()) {
+            return null;
+        }
+        try {
+            Map<String, Object> root = Json.obj(Json.parse(json));
+            if (root == null || !Boolean.TRUE.equals(root.get("ok"))) {
+                return null;
+            }
+            VersionScan scan = new VersionScan();
+            scan.source = "rust";
+            scan.elapsedMs = Json.lng(root.get("elapsedMs"), 0);
+            fillEntries(scan.installed, Json.list(root.get("installed")));
+            fillEntries(scan.incomplete, Json.list(root.get("incomplete")));
+            return scan;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private static void fillEntries(List<VersionEntry> target, List<Object> list) {
+        if (list == null) {
+            return;
+        }
+        for (Object o : list) {
+            Map<String, Object> m = Json.obj(o);
+            if (m == null) {
                 continue;
             }
-            String id = d.getName();
-            result.add(id);
-            String key = "";
+            VersionEntry entry = new VersionEntry();
+            entry.id = Json.str(m.get("id"), "");
+            entry.kind = Json.str(m.get("type"), "release");
+            entry.releaseTime = Json.str(m.get("releaseTime"), "");
+            entry.inheritsFrom = Json.str(m.get("inheritsFrom"), "");
+            entry.base = Json.str(m.get("base"), "");
+            entry.loader = Json.str(m.get("loader"), "vanilla");
+            entry.javaMajor = (int) Json.lng(m.get("javaMajor"), 0);
+            entry.size = Json.lng(m.get("size"), 0);
+            entry.intermediate = Boolean.TRUE.equals(m.get("intermediate"));
+            if (!entry.id.isEmpty() && !entry.intermediate) {
+                target.add(entry);
+            }
+        }
+    }
+
+    /** 纯 Java 回退：一次遍历目录，只从 JSON 里取需要的少数字段。 */
+    public static VersionScan scanJava(File gameDir) {
+        long start = System.nanoTime();
+        VersionScan scan = new VersionScan();
+        File versionsDir = new File(gameDir, "versions");
+        File[] dirs = versionsDir.listFiles();
+        if (dirs == null) {
+            scan.elapsedMs = (System.nanoTime() - start) / 1000000L;
+            return scan;
+        }
+        for (File dir : dirs) {
+            if (!dir.isDirectory()) {
+                continue;
+            }
+            String id = dir.getName();
+            if (id.startsWith(".")) {
+                continue;
+            }
+            File json = new File(dir, id + ".json");
+            if (Paths.isIntermediate(dir)) {
+                continue;
+            }
+            if (!json.isFile()) {
+                File[] files = dir.listFiles();
+                if (files != null && files.length > 0) {
+                    VersionEntry broken = new VersionEntry();
+                    broken.id = id;
+                    scan.incomplete.add(broken);
+                }
+                continue;
+            }
+            VersionEntry entry = new VersionEntry();
+            entry.id = id;
+            entry.size = json.length();
+            entry.base = baseVersionGuess(id);
+            entry.loader = loaderGuess(id);
             try {
-                byte[] bytes = java.nio.file.Files.readAllBytes(json.toPath());
-                Map<String, Object> m = Json.obj(Json.parse(new String(bytes, "UTF-8")));
-                if (m != null) {
-                    key = Json.str(m.get("releaseTime"), Json.str(m.get("time"), ""));
+                byte[] bytes = readBytes(json);
+                entry.releaseTime = fastString(bytes, "releaseTime");
+                if (entry.releaseTime.isEmpty()) {
+                    entry.releaseTime = fastString(bytes, "time");
+                }
+                String kind = fastString(bytes, "type");
+                if (!kind.isEmpty()) {
+                    entry.kind = kind;
+                }
+                entry.inheritsFrom = fastString(bytes, "inheritsFrom");
+                if (!entry.inheritsFrom.isEmpty()) {
+                    entry.base = baseVersionGuess(entry.inheritsFrom);
+                }
+                String java = fastNumber(bytes, "majorVersion");
+                if (!java.isEmpty()) {
+                    try {
+                        entry.javaMajor = Integer.parseInt(java);
+                    } catch (NumberFormatException ignored) {
+                        entry.javaMajor = 0;
+                    }
                 }
             } catch (Exception ignored) {
-                // 损坏的版本 JSON 仍可列出，只影响排序。
+                // 损坏的 JSON 仍然列出，只是没有排序信息
             }
-            released.put(id, key == null ? "" : key);
+            scan.installed.add(entry);
         }
-        java.util.Collections.sort(result, new java.util.Comparator<String>() {
+        java.util.Collections.sort(scan.installed, new java.util.Comparator<VersionEntry>() {
             @Override
-            public int compare(String a, String b) {
-                String ka = released.get(a);
-                String kb = released.get(b);
-                int byTime = (kb == null ? "" : kb).compareTo(ka == null ? "" : ka);
-                return byTime != 0 ? byTime : b.compareToIgnoreCase(a);
+            public int compare(VersionEntry a, VersionEntry b) {
+                int byTime = b.releaseTime.compareTo(a.releaseTime);
+                return byTime != 0 ? byTime : b.id.compareToIgnoreCase(a.id);
             }
         });
-        return result;
+        java.util.Collections.sort(scan.incomplete, new java.util.Comparator<VersionEntry>() {
+            @Override
+            public int compare(VersionEntry a, VersionEntry b) {
+                return a.id.compareToIgnoreCase(b.id);
+            }
+        });
+        scan.elapsedMs = (System.nanoTime() - start) / 1000000L;
+        return scan;
+    }
+
+    /** 已安装版本 ID（新→旧）。 */
+    public static List<String> scanLocalVersions(File gameDir) {
+        return scanVersionIndex(gameDir).installedIds();
+    }
+
+    /** 目录存在但没有版本 JSON 的版本（未完成安装）。 */
+    public static List<String> scanIncompleteVersions(File gameDir) {
+        return scanVersionIndex(gameDir).incompleteIds();
+    }
+
+    /** 从 JSON 字节里取字符串字段（只取少数字段，避免完整解析）。 */
+    static String fastString(byte[] bytes, String key) {
+        int at = indexOfKey(bytes, key);
+        if (at < 0) {
+            return "";
+        }
+        int i = at;
+        int n = bytes.length;
+        while (i < n && bytes[i] != ':') {
+            i++;
+        }
+        i++;
+        while (i < n && (bytes[i] == ' ' || bytes[i] == '\t' || bytes[i] == '\r' || bytes[i] == '\n')) {
+            i++;
+        }
+        if (i >= n || bytes[i] != '"') {
+            return "";
+        }
+        i++;
+        StringBuilder sb = new StringBuilder(32);
+        while (i < n && bytes[i] != '"') {
+            char c = (char) (bytes[i] & 0xFF);
+            if (c == '\\' && i + 1 < n) {
+                char esc = (char) (bytes[i + 1] & 0xFF);
+                if (esc == 'u' && i + 5 < n) {
+                    try {
+                        sb.append((char) Integer.parseInt(
+                                new String(bytes, i + 2, 4, java.nio.charset.StandardCharsets.US_ASCII), 16));
+                        i += 6;
+                        continue;
+                    } catch (Exception ignored) {
+                        // 落到普通字符
+                    }
+                }
+                sb.append(esc);
+                i += 2;
+                continue;
+            }
+            sb.append(c);
+            i++;
+        }
+        return sb.toString();
+    }
+
+    /** 取数字字段（用于 {@code javaVersion.majorVersion}）。 */
+    static String fastNumber(byte[] bytes, String key) {
+        int at = indexOfKey(bytes, key);
+        if (at < 0) {
+            return "";
+        }
+        int i = at;
+        int n = bytes.length;
+        while (i < n && bytes[i] != ':') {
+            i++;
+        }
+        i++;
+        while (i < n && (bytes[i] == ' ' || bytes[i] == '\t')) {
+            i++;
+        }
+        int start = i;
+        while (i < n && (bytes[i] == '-' || (bytes[i] >= '0' && bytes[i] <= '9'))) {
+            i++;
+        }
+        return i > start
+                ? new String(bytes, start, i - start, java.nio.charset.StandardCharsets.US_ASCII) : "";
+    }
+
+    /** 找到 {@code "key"} 之后的位置。 */
+    private static int indexOfKey(byte[] bytes, String key) {
+        if (bytes == null || bytes.length == 0) {
+            return -1;
+        }
+        byte[] needle = ("\"" + key + "\"").getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+        outer:
+        for (int i = 0; i + needle.length <= bytes.length; i++) {
+            for (int j = 0; j < needle.length; j++) {
+                if (bytes[i + j] != needle[j]) {
+                    continue outer;
+                }
+            }
+            return i + needle.length;
+        }
+        return -1;
+    }
+
+    private static byte[] readBytes(File file) throws IOException {
+        java.io.InputStream in = new java.io.FileInputStream(file);
+        try {
+            byte[] out = new byte[(int) Math.min(Integer.MAX_VALUE, file.length())];
+            int read = 0;
+            while (read < out.length) {
+                int n = in.read(out, read, out.length - read);
+                if (n < 0) {
+                    break;
+                }
+                read += n;
+            }
+            return read == out.length ? out : java.util.Arrays.copyOf(out, read);
+        } finally {
+            in.close();
+        }
+    }
+
+    static String loaderGuess(String id) {
+        String lower = id.toLowerCase(java.util.Locale.ROOT);
+        if (lower.contains("neoforge")) {
+            return "neoforge";
+        }
+        if (lower.contains("forge")) {
+            return "forge";
+        }
+        if (lower.contains("quilt")) {
+            return "quilt";
+        }
+        if (lower.contains("fabric")) {
+            return "fabric";
+        }
+        if (lower.contains("optifine")) {
+            return "optifine";
+        }
+        return "vanilla";
+    }
+
+    static String baseVersionGuess(String id) {
+        String base = Compatibility.baseVersion(id);
+        return base == null ? "" : base;
     }
 
     /** 下载/安装结果：已就绪的版本信息与可直接执行的启动命令。 */
@@ -787,10 +1059,19 @@ public final class MinecraftLauncher {
         };
         boolean hasFallback = fallbackUrl != null && !fallbackUrl.isEmpty() && !fallbackUrl.equals(url);
         String[] candidates = hasFallback ? new String[]{url, fallbackUrl} : new String[]{url, url};
+        // 大文件按大小提高分段数：CDN 往往按连接限速，多连接能成倍提速。
+        int effectiveSegments = segments;
+        if (size >= 32L * 1024 * 1024) {
+            effectiveSegments = Math.max(segments, 8);
+        } else if (size >= 8L * 1024 * 1024) {
+            effectiveSegments = Math.max(segments, 6);
+        } else if (size >= 2L * 1024 * 1024) {
+            effectiveSegments = Math.max(segments, 4);
+        }
         IOException last = null;
         for (int i = 0; i < candidates.length; i++) {
             try {
-                FileDownloader.download(candidates[i], dest, segments, pc, cancel);
+                FileDownloader.download(candidates[i], dest, effectiveSegments, pc, cancel);
                 if (size > 0 && dest.length() != size) {
                     throw new IOException("文件大小不符（" + dest.length() + " ≠ " + size + "）");
                 }
