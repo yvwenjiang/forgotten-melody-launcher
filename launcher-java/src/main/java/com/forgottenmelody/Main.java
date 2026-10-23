@@ -17,12 +17,38 @@ public final class Main {
     private Main() {
     }
 
+    /**
+     * 后台预热：翻译通道握手 + 版本列表，让第一次打开模组中心不用等。
+     */
+    private static void warmup(final ConfigStore config) {
+        Thread thread = new Thread(new Runnable() {
+            @Override
+            public void run() {
+                if (config.getAutoTranslate()) {
+                    try {
+                        com.forgottenmelody.mc.Translator.toChinese("warmup");
+                    } catch (Exception ignored) {
+                        // 预热失败不影响启动
+                    }
+                }
+                try {
+                    com.forgottenmelody.mc.Modrinth.gameVersions();
+                } catch (Exception ignored) {
+                    // 预热失败不影响启动
+                }
+            }
+        }, "warmup");
+        thread.setDaemon(true);
+        thread.start();
+    }
+
     public static void main(String[] args) {
         // 必须最先执行：Linux 上 Swing 不会自动跟随桌面缩放（HiDPI 屏幕下界面会只有一半大）。
         final ConfigStore config = new ConfigStore();
         UiScale.apply(config);
         installLookAndFeel();
         Skin.installDefaults();
+        warmup(config);
         SwingUtilities.invokeLater(new Runnable() {
             @Override
             public void run() {

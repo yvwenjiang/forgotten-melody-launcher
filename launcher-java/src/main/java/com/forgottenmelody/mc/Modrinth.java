@@ -255,6 +255,77 @@ public final class Modrinth {
         return parseVersions(get(url.toString()));
     }
 
+    private static final Map<String, Project> PROJECT_CACHE =
+            new java.util.LinkedHashMap<String, Project>(64, 0.75f, true) {
+                @Override
+                protected boolean removeEldestEntry(Map.Entry<String, Project> eldest) {
+                    return size() > 200;
+                }
+            };
+
+    private static java.util.List<String> gameVersionCache;
+
+    /**
+     * 带内存缓存的 {@link #project(String)}：列表页 + 详情页共用一次请求。
+     */
+    public static Project projectCached(String slugOrId) throws IOException {
+        synchronized (PROJECT_CACHE) {
+            Project hit = PROJECT_CACHE.get(slugOrId);
+            if (hit != null) {
+                return hit;
+            }
+        }
+        Project project = project(slugOrId);
+        if (project != null) {
+            synchronized (PROJECT_CACHE) {
+                PROJECT_CACHE.put(slugOrId, project);
+            }
+        }
+        return project;
+    }
+
+    /**
+     * 可选的 Minecraft 版本列表（新 → 旧，仅正式版）；用于「自由选择版本」下拉框。
+     * 网络失败时返回内置的常用版本，保证界面可用。
+     */
+    public static java.util.List<String> gameVersions() {
+        synchronized (Modrinth.class) {
+            if (gameVersionCache != null) {
+                return gameVersionCache;
+            }
+        }
+        java.util.List<String> versions = new java.util.ArrayList<String>();
+        try {
+            java.util.List<Object> list = Json.list(Json.parse(get(API + "/tag/game_version")));
+            if (list != null) {
+                for (Object o : list) {
+                    Map<String, Object> m = Json.obj(o);
+                    if (m == null) {
+                        continue;
+                    }
+                    if (!"release".equals(Json.str(m.get("version_type"), "release"))) {
+                        continue;
+                    }
+                    String v = Json.str(m.get("version"), "");
+                    if (!v.isEmpty()) {
+                        versions.add(v);
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+            // 回退到内置列表
+        }
+        if (versions.isEmpty()) {
+            String[] fallback = {"1.21.4", "1.21.1", "1.20.6", "1.20.4", "1.20.1", "1.19.4",
+                    "1.19.2", "1.18.2", "1.17.1", "1.16.5", "1.15.2", "1.12.2", "1.8.9", "1.7.10"};
+            java.util.Collections.addAll(versions, fallback);
+        }
+        synchronized (Modrinth.class) {
+            gameVersionCache = versions;
+        }
+        return versions;
+    }
+
     /** 单个项目详情（含 project_type，用于区分模组与整合包）。 */
     public static Project project(String slugOrId) throws IOException {
         Map<String, Object> m = Json.obj(Json.parse(get(API + "/project/" + encode(slugOrId))));

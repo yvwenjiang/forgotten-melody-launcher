@@ -76,6 +76,7 @@ public final class ModsDialog extends JDialog {
     private final JButton installButton = Skin.button("安装所选", false);
     private final JButton moreButton = Skin.button("加载更多", false);
     private final JComboBox<Modrinth.Sort> sortCombo = new JComboBox<Modrinth.Sort>(Modrinth.Sort.values());
+    private final JComboBox<String> gameVersionCombo = new JComboBox<String>();
     private final JComboBox<Modrinth.Version> versionCombo = new JComboBox<Modrinth.Version>();
     private final JCheckBox withDeps = new JCheckBox("自动安装必需依赖", true);
     private final JLabel searchStatus = Skin.muted("输入关键词后回车搜索；未输入时显示热门推荐", 10.5f);
@@ -103,15 +104,16 @@ public final class ModsDialog extends JDialog {
             new DefaultListModel<Modrinth.Project>();
     private final JList<Modrinth.Project> packList = new JList<Modrinth.Project>(packModel);
     private final JLabel packOnlineHint = Skin.muted("从 Modrinth 直接下载整合包（.mrpack）", 10.5f);
-    private final JTextArea packDesc = Skin.textArea("", false);
+    private final JComboBox<Modrinth.Version> packVersionCombo =
+            new JComboBox<Modrinth.Version>();
     private final JButton installPackButton = Skin.button("安装整合包", true);
-    private final JTextField cfKeyField = Skin.field("");
-    private final JButton cfKeySave = Skin.button("保存 Key", false);
 
     private final JProgressBar progress = new JProgressBar();
     private final JLabel statusLabel = Theme.label(" ", 11f, Skin.MUTED);
 
     private volatile boolean busy;
+    private volatile boolean packBusy;
+    private int modsToken;
     private int packDetailToken;
     private File packFile;
     private String installedPackVersion;
@@ -152,6 +154,12 @@ public final class ModsDialog extends JDialog {
         tabs.addTab("光影包", new ContentBrowser(instance, mcForPacks, config,
                 "shader", "shaderpacks", "光影包"));
         tabs.addTab("整合包", buildPackPane());
+        tabs.addChangeListener(e -> {
+            // 首次切到「整合包」时才加载推荐，打开对话框更快。
+            if (tabs.getSelectedIndex() == 4 && packModel.isEmpty() && !packBusy) {
+                searchPacks("");
+            }
+        });
         root.add(tabs, BorderLayout.CENTER);
 
         JPanel south = new JPanel(new BorderLayout(0, 6));
@@ -207,28 +215,20 @@ public final class ModsDialog extends JDialog {
         packList.addListSelectionListener(e -> {
             packOnlineButton.setEnabled(!busy && packList.getSelectedValue() != null);
             if (!e.getValueIsAdjusting()) {
-                loadPackDetail(packList.getSelectedValue());
+                loadPackVersions(packList.getSelectedValue());
             }
         });
         Skin.styleList(packList);
-        packList.setCellRenderer(new javax.swing.DefaultListCellRenderer() {
-            @Override
-            public java.awt.Component getListCellRendererComponent(JList<?> list, Object value,
-                                                                   int index, boolean sel, boolean focus) {
-                super.getListCellRendererComponent(list, value, index, sel, focus);
-                if (value instanceof Modrinth.Project) {
-                    Modrinth.Project p = (Modrinth.Project) value;
-                    setText(p.title + "　↓ " + p.downloads);
-                }
-                return this;
-            }
-        });
+        packList.setFixedCellHeight(56);
+        packList.setCellRenderer(new ProjectRenderer());
         installPackButton.addActionListener(e -> installPack());
-        cfKeySave.addActionListener(e -> {
-            config.setCurseForgeKey(cfKeyField.getText().trim());
-            config.save();
-            statusLabel.setText(cfKeyField.getText().trim().isEmpty()
-                    ? "已清空 CurseForge API Key" : "已保存 CurseForge API Key");
+        gameVersionCombo.addActionListener(e -> {
+            if (!busy) {
+                doSearch();
+                if (!packQuery.getText().trim().isEmpty()) {
+                    searchPacks(packQuery.getText().trim());
+                }
+            }
         });
         moreButton.addActionListener(e -> loadMore());
         filterToggle.addActionListener(e -> {
@@ -271,7 +271,6 @@ public final class ModsDialog extends JDialog {
                 searchSplit.setDividerLocation(0.66);
             }
             autoLoadRecommendations();
-            searchPacks(null);
             if (autoPack != null) {
                 selectPackFile(autoPack);
                 installPack();
@@ -402,8 +401,13 @@ public final class ModsDialog extends JDialog {
         Skin.styleCombo(sortCombo);
         sortCombo.setPreferredSize(new Dimension(104, 30));
         sortCombo.setToolTipText("排序方式");
+        Skin.styleCombo(gameVersionCombo);
+        gameVersionCombo.setPreferredSize(new Dimension(116, 30));
+        gameVersionCombo.setToolTipText("按哪个 Minecraft 版本搜索 / 下载（可自由选择）");
+        fillGameVersions();
         JPanel searchRow = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
         searchRow.setOpaque(false);
+        searchRow.add(gameVersionCombo);
         searchRow.add(sortCombo);
         searchRow.add(searchButton);
         top.add(searchRow, BorderLayout.EAST);
@@ -442,6 +446,7 @@ public final class ModsDialog extends JDialog {
         p.add(top, BorderLayout.NORTH);
 
         Skin.styleList(resultList);
+        resultList.setFixedCellHeight(58);
         resultList.setSelectionMode(ListSelectionModel.MULTIPLE_INTERVAL_SELECTION);
         resultList.setCellRenderer(new ProjectRenderer());
         JScrollPane scroll = new JScrollPane(resultList);
@@ -495,8 +500,25 @@ public final class ModsDialog extends JDialog {
         queryRow.setOpaque(false);
         packQuery.setToolTipText("搜索 Modrinth 上的整合包，例如 fabulously-optimized");
         queryRow.add(packQuery, BorderLayout.CENTER);
+        Skin.styleCombo(packVersionCombo);
+        packVersionCombo.setRenderer(new javax.swing.DefaultListCellRenderer() {
+            @Override
+            public java.awt.Component getListCellRendererComponent(JList<?> list, Object value,
+                                                                   int index, boolean sel, boolean focus) {
+                super.getListCellRendererComponent(list, value, index, sel, focus);
+                if (value instanceof Modrinth.Version) {
+                    setText(((Modrinth.Version) value).toString());
+                } else {
+                    setText("最新版本");
+                }
+                return this;
+            }
+        });
+        packVersionCombo.setPreferredSize(new Dimension(178, 30));
+        packVersionCombo.setToolTipText("选择要下载的整合包版本（默认最新）");
         JPanel queryButtons = new JPanel(new java.awt.FlowLayout(java.awt.FlowLayout.RIGHT, 6, 0));
         queryButtons.setOpaque(false);
+        queryButtons.add(packVersionCombo);
         queryButtons.add(packSearchButton);
         queryButtons.add(packOnlineButton);
         queryRow.add(queryButtons, BorderLayout.EAST);
@@ -508,28 +530,13 @@ public final class ModsDialog extends JDialog {
         JScrollPane listScroll = new JScrollPane(packList);
         listScroll.setBorder(BorderFactory.createLineBorder(Skin.LINE));
         listScroll.setPreferredSize(new Dimension(10, 96));
-        packDesc.setRows(4);
-        packDesc.setEditable(false);
-        packDesc.setLineWrap(true);
-        packDesc.setWrapStyleWord(true);
-        packDesc.setFont(Theme.font(Font.PLAIN, 10.5f));
-        packDesc.setText("选中一个整合包查看简介（英文会自动翻译）。");
-        JScrollPane descScroll = Skin.scroll(packDesc);
-        descScroll.setBorder(BorderFactory.createLineBorder(Skin.LINE));
-        descScroll.setPreferredSize(new Dimension(10, 84));
-        packLog.setRows(4);
+        packLog.setRows(6);
         packLog.setEditable(false);
         JScrollPane logScroll = Skin.scroll(packLog);
         logScroll.setBorder(BorderFactory.createLineBorder(Skin.LINE));
-        javax.swing.JSplitPane lower = new javax.swing.JSplitPane(
-                javax.swing.JSplitPane.VERTICAL_SPLIT, descScroll, logScroll);
-        lower.setResizeWeight(0.5);
-        lower.setDividerSize(6);
-        lower.setBorder(null);
-        lower.setOpaque(false);
         javax.swing.JSplitPane split = new javax.swing.JSplitPane(
-                javax.swing.JSplitPane.VERTICAL_SPLIT, listScroll, lower);
-        split.setResizeWeight(0.32);
+                javax.swing.JSplitPane.VERTICAL_SPLIT, listScroll, logScroll);
+        split.setResizeWeight(0.42);
         split.setDividerSize(6);
         split.setBorder(null);
         split.setOpaque(false);
@@ -537,13 +544,6 @@ public final class ModsDialog extends JDialog {
 
         JPanel south = new JPanel(new BorderLayout(0, 6));
         south.setOpaque(false);
-        JPanel keyRow = new JPanel(new BorderLayout(6, 0));
-        keyRow.setOpaque(false);
-        cfKeyField.setToolTipText("可选：填写官方 CurseForge API Key 可提升稳定性；留空自动使用公共反代（无需 Key）");
-        cfKeyField.setText(config.getCurseForgeKey());
-        keyRow.add(cfKeyField, BorderLayout.CENTER);
-        keyRow.add(cfKeySave, BorderLayout.EAST);
-        south.add(keyRow, BorderLayout.NORTH);
         JPanel actions = new JPanel(new BorderLayout(8, 0));
         actions.setOpaque(false);
         actions.add(Skin.muted("支持 Modrinth .mrpack / MultiMC·Prism / CurseForge / 纯压缩包；"
@@ -564,9 +564,29 @@ public final class ModsDialog extends JDialog {
     }
 
     private void reloadMods() {
-        File dir = modsDir();
+        final File dir = modsDir();
         modsPath.setText("目录：" + dir.getAbsolutePath());
-        List<Mods.ModFile> all = Mods.list(dir);
+        // 先立刻显示文件名（不解析 jar），再后台补齐加载器/版本，避免大整合包卡住界面。
+        List<Mods.ModFile> fast = Mods.listFast(dir);
+        applyMods(fast, false);
+        final int token = ++modsToken;
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                final List<Mods.ModFile> full = Mods.list(dir);
+                SwingUtilities.invokeLater(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (token == modsToken) {
+                            applyMods(full, true);
+                        }
+                    }
+                });
+            }
+        }, "mods-scan").start();
+    }
+
+    private void applyMods(List<Mods.ModFile> all, boolean detailed) {
         String text = filter.getText().trim().toLowerCase();
         Mods.ModFile keep = modList.getSelectedValue();
         modModel.clear();
@@ -711,6 +731,57 @@ public final class ModsDialog extends JDialog {
         return sourceCombo.getSelectedIndex() == 1;
     }
 
+    /** 填充「游戏版本」下拉框：本实例版本 + 全部正式版，首项为“全部版本”。 */
+    private void fillGameVersions() {
+        final String current = Mods.mcVersionOf(gameDir, versionId);
+        gameVersionCombo.removeAllItems();
+        gameVersionCombo.addItem("全部版本");
+        if (current != null && !current.isEmpty()) {
+            gameVersionCombo.addItem(current);
+        }
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                final java.util.List<String> versions = Modrinth.gameVersions();
+                SwingUtilities.invokeLater(new Runnable() {
+                    @Override
+                    public void run() {
+                        Object selected = gameVersionCombo.getSelectedItem();
+                        for (String v : versions) {
+                            boolean exists = false;
+                            for (int i = 0; i < gameVersionCombo.getItemCount(); i++) {
+                                if (v.equals(gameVersionCombo.getItemAt(i))) {
+                                    exists = true;
+                                    break;
+                                }
+                            }
+                            if (!exists) {
+                                gameVersionCombo.addItem(v);
+                            }
+                        }
+                        if (selected != null) {
+                            gameVersionCombo.setSelectedItem(selected);
+                        } else {
+                            gameVersionCombo.setSelectedIndex(0);
+                        }
+                    }
+                });
+            }
+        }, "game-versions").start();
+    }
+
+    /** 当前选择的 Minecraft 版本；「全部版本」或过滤关闭时返回 null。 */
+    private String targetMcVersion() {
+        if (!filterToggle.isSelected()) {
+            return null;
+        }
+        Object value = gameVersionCombo.getSelectedItem();
+        if (value == null || "全部版本".equals(value)) {
+            return Mods.mcVersionOf(gameDir, versionId);
+        }
+        return String.valueOf(value);
+    }
+
     /**
      * CurseForge 访问凭据：留空也能用（自动走 api.curse.tools 公共反代），
      * 填了 Key 则走官方 API（更稳定、限速更宽松）。
@@ -734,7 +805,7 @@ public final class ModsDialog extends JDialog {
         }
         final boolean filter = filterToggle.isSelected();
         final String loader = filter ? Mods.loaderOf(gameDir, versionId) : null;
-        final String mc = filter ? Mods.mcVersionOf(gameDir, versionId) : null;
+        final String mc = targetMcVersion();
         final Modrinth.Sort sort = recommend ? Modrinth.Sort.DOWNLOADS
                 : (Modrinth.Sort) sortCombo.getSelectedItem();
         final int offset = append ? searchOffset : 0;
@@ -787,6 +858,13 @@ public final class ModsDialog extends JDialog {
                                 resultIndex.add(p);
                             }
                         }
+                        java.util.List<String> icons = new java.util.ArrayList<String>();
+                        for (Modrinth.Project p : resultIndex) {
+                            if (p.iconUrl != null) {
+                                icons.add(p.iconUrl);
+                            }
+                        }
+                        IconCache.prefetch(icons, 44);
                         searchOffset = resultIndex.size();
                         canLoadMore = result.size() >= 20;
                         installButton.setEnabled(false);
@@ -817,7 +895,7 @@ public final class ModsDialog extends JDialog {
         }
         final boolean filter = filterToggle.isSelected();
         final String loader = filter ? Mods.loaderOf(gameDir, versionId) : null;
-        final String mc = filter ? Mods.mcVersionOf(gameDir, versionId) : null;
+        final String mc = targetMcVersion();
         final boolean cf = "curseforge".equals(project.source);
         detail.setText("正在加载简介…");
         new Thread(new Runnable() {
@@ -832,7 +910,7 @@ public final class ModsDialog extends JDialog {
                         description = CurseForge.description(key, project.cfId);
                     } else {
                         versions = Modrinth.versions(project.slug, loader, mc);
-                        Modrinth.Project full = Modrinth.project(project.slug);
+                        Modrinth.Project full = Modrinth.projectCached(project.slug);
                         description = full == null ? project.description : plain(full.body);
                     }
                 } catch (Exception e) {
@@ -845,7 +923,15 @@ public final class ModsDialog extends JDialog {
                     translated = Translator.toChinese(description);
                 }
                 final List<Modrinth.Version> result = versions;
-                final String desc = translated == null ? description : "【机器翻译】\n" + translated;
+                final String bilingual;
+                if (translated == null) {
+                    bilingual = description;
+                } else if (Translator.isMostlyChinese(description)) {
+                    bilingual = "【中文】\n" + description;
+                } else {
+                    bilingual = "【中文】\n" + translated + "\n\n【English 原文】\n" + description;
+                }
+                final String desc = bilingual;
                 SwingUtilities.invokeLater(new Runnable() {
                     @Override
                     public void run() {
@@ -892,7 +978,8 @@ public final class ModsDialog extends JDialog {
         final boolean cf = "curseforge".equals(selected.get(0).source);
         final boolean filter = filterToggle.isSelected();
         final String loader = Mods.loaderOf(gameDir, versionId);
-        final String mc = Mods.mcVersionOf(gameDir, versionId);
+        final String mc = targetMcVersion() == null ? Mods.mcVersionOf(gameDir, versionId)
+                : targetMcVersion();
         final File dir = modsDir();
         final Modrinth.Version chosen = (Modrinth.Version) versionCombo.getSelectedItem();
         final boolean deps = withDeps.isSelected();
@@ -1358,9 +1445,10 @@ public final class ModsDialog extends JDialog {
 
     /** 搜索整合包；query 为空时加载热门推荐。 */
     private void searchPacks(String query) {
-        if (busy) {
+        if (packBusy) {
             return;
         }
+        packBusy = true;
         final String text = query == null ? "" : query;
         final boolean recommend = text.isEmpty();
         packSearchButton.setEnabled(false);
@@ -1381,6 +1469,7 @@ public final class ModsDialog extends JDialog {
                 SwingUtilities.invokeLater(new Runnable() {
                     @Override
                     public void run() {
+                        packBusy = false;
                         packSearchButton.setEnabled(true);
                         packModel.clear();
                         for (Modrinth.Project p : result) {
@@ -1396,43 +1485,52 @@ public final class ModsDialog extends JDialog {
         }, "pack-search").start();
     }
 
-    /** 选中在线整合包时显示简介（英文自动翻译）。 */
-    private void loadPackDetail(final Modrinth.Project project) {
+    /** 选中在线整合包时拉取可用版本，供「自由选择版本」使用。 */
+    private void loadPackVersions(final Modrinth.Project project) {
+        final int token = ++packDetailToken;
+        packVersionCombo.removeAllItems();
         if (project == null) {
-            packDesc.setText("");
             return;
         }
-        final int token = ++packDetailToken;
-        packDesc.setText("正在加载整合包简介…");
         new Thread(new Runnable() {
             @Override
             public void run() {
-                String text = project.description == null ? "" : project.description;
+                java.util.List<Modrinth.Version> versions;
                 try {
-                    Modrinth.Project full = Modrinth.project(project.slug);
-                    if (full != null && full.body != null && !full.body.trim().isEmpty()) {
-                        text = plain(full.body);
-                    }
-                } catch (Exception ignored) {
-                    // 用搜索结果的短简介
+                    versions = Modrinth.allVersions(project.slug);
+                } catch (Exception e) {
+                    versions = new ArrayList<Modrinth.Version>();
                 }
-                String translated = null;
-                if (config.getAutoTranslate()) {
-                    translated = Translator.toChinese(text);
-                }
-                final String show = translated == null ? text : "【机器翻译】\n" + translated;
+                final java.util.List<Modrinth.Version> result = versions;
                 SwingUtilities.invokeLater(new Runnable() {
                     @Override
                     public void run() {
                         if (token != packDetailToken) {
                             return;
                         }
-                        packDesc.setText(show.trim().isEmpty() ? "（没有简介）" : show);
-                        packDesc.setCaretPosition(0);
+                        packVersionCombo.removeAllItems();
+                        int shown = 0;
+                        for (Modrinth.Version v : result) {
+                            if (v.fileName == null
+                                    || !v.fileName.toLowerCase(java.util.Locale.ROOT).endsWith(".mrpack")) {
+                                continue;
+                            }
+                            packVersionCombo.addItem(v);
+                            shown++;
+                            if (shown >= 60) {
+                                break;
+                            }
+                        }
+                        if (shown == 0) {
+                            packOnlineHint.setText(project.title + "：没有 .mrpack 文件，可尝试其它整合包");
+                        } else {
+                            packOnlineHint.setText(project.title + " · " + shown
+                                    + " 个版本可选（默认最新），点「下载并安装」");
+                        }
                     }
                 });
             }
-        }, "pack-detail").start();
+        }, "pack-versions").start();
     }
 
     /** 从 Modrinth 下载所选整合包并直接进入安装流程。 */
@@ -1447,7 +1545,9 @@ public final class ModsDialog extends JDialog {
             @Override
             public void run() {
                 try {
-                    Modrinth.Version version = Modrinth.newestPack(project.slug, mc);
+                    Object picked = packVersionCombo.getSelectedItem();
+                    Modrinth.Version version = picked instanceof Modrinth.Version
+                            ? (Modrinth.Version) picked : Modrinth.newestPack(project.slug, mc);
                     if (version == null) {
                         throw new Exception("该整合包没有提供 .mrpack 文件");
                     }
@@ -1575,7 +1675,8 @@ public final class ModsDialog extends JDialog {
                 filterToggle.setEnabled(!value);
                 versionCombo.setEnabled(!value);
                 withDeps.setEnabled(!value);
-                cfKeySave.setEnabled(!value);
+                gameVersionCombo.setEnabled(!value);
+                packVersionCombo.setEnabled(!value);
                 choosePackButton.setEnabled(!value);
                 packSearchButton.setEnabled(!value);
                 packOnlineButton.setEnabled(!value && packList.getSelectedValue() != null);
@@ -1699,20 +1800,26 @@ public final class ModsDialog extends JDialog {
         private final JLabel meta = new JLabel();
 
         ProjectRenderer() {
-            super(new BorderLayout(8, 0));
+            super(new BorderLayout(10, 0));
             setOpaque(true);
-            icon.setPreferredSize(new Dimension(40, 40));
-            icon.setBorder(BorderFactory.createEmptyBorder(2, 0, 2, 0));
-            JPanel text = new JPanel(new BorderLayout());
+            icon.setPreferredSize(new Dimension(44, 44));
+            icon.setOpaque(true);
+            icon.setBackground(new Color(0xEA, 0xE4, 0xDA));
+            icon.setMinimumSize(new Dimension(44, 44));
+            icon.setHorizontalAlignment(JLabel.CENTER);
+            icon.setVerticalAlignment(JLabel.CENTER);
+            javax.swing.JPanel text = new javax.swing.JPanel(new java.awt.GridLayout(2, 1, 0, 0));
             text.setOpaque(false);
             title.setFont(Theme.font(Font.BOLD, 12f));
+            title.setVerticalAlignment(JLabel.BOTTOM);
             meta.setFont(Theme.font(Font.PLAIN, 10.5f));
+            meta.setVerticalAlignment(JLabel.TOP);
             meta.setForeground(Skin.MUTED);
-            text.add(title, BorderLayout.NORTH);
-            text.add(meta, BorderLayout.CENTER);
+            text.add(title);
+            text.add(meta);
             add(icon, BorderLayout.WEST);
             add(text, BorderLayout.CENTER);
-            setBorder(BorderFactory.createEmptyBorder(4, 6, 4, 8));
+            setBorder(BorderFactory.createEmptyBorder(6, 8, 6, 10));
         }
 
         @Override
@@ -1725,16 +1832,17 @@ public final class ModsDialog extends JDialog {
                 icon.setIcon(null);
                 return this;
             }
-            icon.setIcon(IconCache.get(value.iconUrl, 40, new Runnable() {
+            icon.setIcon(IconCache.get(value.iconUrl, 44, new Runnable() {
                 @Override
                 public void run() {
                     resultList.repaint();
+                    packList.repaint();
                 }
             }));
             title.setText(value.title);
             String desc = value.description == null ? "" : value.description;
-            if (desc.length() > 110) {
-                desc = desc.substring(0, 110) + "…";
+            if (desc.length() > 64) {
+                desc = desc.substring(0, 64) + "…";
             }
             meta.setText("↓ " + compact(value.downloads) + "　" + desc);
             title.setForeground(Skin.TEXT);

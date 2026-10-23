@@ -47,6 +47,7 @@ public final class SettingsDialog extends JDialog {
             new javax.swing.JCheckBox("启动前把游戏语言设为简体中文（含强制 Unicode 字体）");
     private final javax.swing.JCheckBox translateBox =
             new javax.swing.JCheckBox("自动把模组 / 整合包的英文简介翻译成中文");
+    private final javax.swing.JTextField cfKeyField = Skin.field("");
     private final JComboBox<String> scaleCombo = new JComboBox<String>(
             new String[]{"自动", "100%", "125%", "150%", "175%", "200%"});
     private String chosenJava;
@@ -261,6 +262,19 @@ public final class SettingsDialog extends JDialog {
         c.gridx = 0;
         c.gridy = ++row;
         c.weightx = 0;
+        form.add(Skin.strong("CurseForge Key", 12f), c);
+        c.gridx = 1;
+        c.weightx = 1;
+        c.gridwidth = 2;
+        cfKeyField.setToolTipText("可留空：默认自动使用公共反代下载 CurseForge 内容；"
+                + "填入官方 API Key 可获得更稳定的官方通道");
+        cfKeyField.setText(config.getCurseForgeKey());
+        form.add(cfKeyField, c);
+        c.gridwidth = 1;
+
+        c.gridx = 0;
+        c.gridy = ++row;
+        c.weightx = 0;
         form.add(Skin.strong("版本隔离", 12f), c);
         c.gridx = 1;
         c.weightx = 1;
@@ -387,6 +401,7 @@ public final class SettingsDialog extends JDialog {
         String isolationLabel = String.valueOf(isolationCombo.getSelectedItem());
         config.setAutoChinese(chineseBox.isSelected());
         config.setAutoTranslate(translateBox.isSelected());
+        config.setCurseForgeKey(cfKeyField.getText().trim());
         config.setIsolation(Isolation.FULL.equals(modeOf(isolationLabel)) ? Isolation.FULL
                 : Isolation.VERSION.equals(modeOf(isolationLabel)) ? Isolation.VERSION
                 : Isolation.OFF);

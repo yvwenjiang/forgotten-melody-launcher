@@ -47,6 +47,22 @@ public final class Skin {
         UIManager.put("Table.font", Theme.font(Font.PLAIN, 12f));
         UIManager.put("Spinner.font", Theme.font(Font.PLAIN, 12f));
         UIManager.put("OptionPane.messageFont", Theme.font(Font.PLAIN, 12f));
+        // 统一底色，避免 Swing 默认的淡蓝灰面板色与浅色卡片不协调。
+        UIManager.put("Panel.background", CARD);
+        UIManager.put("TabbedPane.background", CARD);
+        UIManager.put("TabbedPane.selected", FIELD);
+        UIManager.put("TabbedPane.contentAreaColor", CARD);
+        UIManager.put("TabbedPane.highlight", LINE);
+        UIManager.put("TabbedPane.shadow", LINE);
+        UIManager.put("TabbedPane.darkShadow", LINE);
+        UIManager.put("SplitPane.background", CARD);
+        UIManager.put("SplitPane.dividerSize", 6);
+        UIManager.put("ScrollPane.background", CARD);
+        UIManager.put("Viewport.background", FIELD);
+        UIManager.put("List.background", FIELD);
+        UIManager.put("List.foreground", TEXT);
+        UIManager.put("TextArea.background", FIELD);
+        UIManager.put("CheckBox.background", CARD);
     }
 
     public static JButton button(String text, boolean accent) {

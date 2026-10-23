@@ -196,9 +196,11 @@ OptiFabric）→ 生成继承加载器版本的版本 JSON，启动时 `--gameDi
 **整合包推荐 + 简介**：整合包页签打开时自动加载热门整合包（按下载量），选中后
 显示整合包简介并自动翻译；英文简介会先机器翻译再展示，原文过长时按句切块。
 
-**自动翻译**：新模块 `mc.Translator` 使用 MyMemory 免费接口（无需 Key），
-按句切块（≤420 字符、最多 6 段）翻译，失败时静默保留原文；中文内容自动跳过。
-可在「启动设置」关闭。
+**自动翻译**：新模块 `mc.Translator` 走有道智云演示通道（`aidemo.youdao.com`，无需 Key），
+按句切块（≤380 字符、最多 8 段、4 线程并行），实测首次约 300 ms、命中缓存 1 ms；
+失败时回退 MyMemory，再失败静默保留原文；中文内容自动跳过。翻译结果走三级缓存
+（内存 LRU 400 + 磁盘 `~/.forgotten-melody/cache/translation`），列表里的简介统一
+按「【中文】译文 / 【English 原文】」双语展示。可在「启动设置」关闭。
 
 **拖入安装**：把 `.jar` 拖进主窗口或模组中心 → 自动复制到当前实例 `mods/`
 （同名不覆盖，自动加 `-2/-3`）；把 `.mrpack` / `.zip` 整合包拖进窗口 →
@@ -210,19 +212,36 @@ OptiFabric）→ 生成继承加载器版本的版本 JSON，启动时 `--gameDi
 `-javaagent`，登录失败会直接显示服务端返回的中文错误。
 
 **在线下载整合包**：「模组和整合包 → 整合包」新增 Modrinth 在线搜索框，选中项目后
-「下载并安装」会取该项目最新的 `.mrpack`（自动回退到全版本列表），下载到
-`~/.forgotten-melody/cache/` 并直接进入安装流程；本地 `.mrpack/.zip` 选择仍然保留。
+可在「整合包版本」下拉框里自由挑选任意历史版本（默认最新的 `.mrpack`），
+「下载并安装」下载到 `~/.forgotten-melody/cache/` 并直接进入安装流程；本地
+`.mrpack/.zip` 选择仍然保留。
 实测搜索 `fabulously` 得到 5 个项目，下载 `Fabulously.Optimized-5.4.1.mrpack`
 （58960 B）并解析为 Minecraft 1.20.1 + Fabric + 51 个文件。
 
-**体积继续压缩（双平台）**：Rust 用 `panic="immediate-abort"` 重新编译
-（nightly + rust-src，去掉整块 panic/格式化代码），`.so` 422104 → **217904 B**，
-Windows DLL 315392 → **248320 B**；EXE 图标改为 48/32/16 三档（32 KB → 15 KB）。
+**图标加载（本版重写）**：Modrinth 的缩略图绝大多数是 WebP，JDK 8 的 ImageIO 无法解码，
+此前只能靠猜 PNG 变体地址（命中率约 56%，失败就一直是灰格子）。现在内置纯 Java 的
+VP8L 无损 WebP 解码器 `ui.WebP`（约 15 KB class，逐字节对齐 `image-webp` / ffmpeg
+输出），四级缓存为 **内存 LRU 400 → 已缩放磁盘（`cache/icons/s44-*`）→ 原图磁盘 → 网络**，
+6 线程 `icon-loader` 池；搜索完成即 `IconCache.prefetch()` 预热，下载完成后还会回调
+重绘已经画过占位图的行。实测 25 个整合包图标全部显示（PNG/WebP 混合），
+首次整页约 2 s、二次打开 < 100 ms。
 
-| 发行物 | 之前 | 现在 |
-|---|---|---|
-| `dist/windows/忘却的旋律.exe` | 616028 B | **592295 B（578 KB）** |
-| `dist/linux`（jar + so + run.sh） | 775271 B | **594121 B（580 KB）** |
+**列表可读性**：模组 / 整合包 / 材质 / 光影列表改为两行网格（粗体标题 12 pt +
+灰色元信息 10.5 pt，行高 56/58 px，44×44 图标），修掉了简介行被「强压缩」看不清的问题；
+下载量按 `1.2M / 34K` 简写。
+
+**异步模组列表**：已安装模组先由 `Mods.listFast()` 秒开首屏，后台再用
+`Mods.list()` 补齐元数据；元数据按 `路径|大小|修改时间` 缓存在 `META_CACHE`（最多 2000 条）。
+
+**下载版本自由选择**：模组 / 材质 / 光影 / 整合包四个页签都新增独立的「Minecraft 版本」
+下拉框（`全部版本` + 本实例版本 + 全部正式版），不再被实例版本写死；
+整合包还可单独挑整合包版本。
+
+**CurseForge Key 归位**：Key 输入框从模组中心移到「启动设置 → CurseForge Key」
+（可留空，默认走公共反代 `api.curse.tools`）。
+
+**体积**：本版新增 WebP 解码器与双语简介，同时把 Rust 侧的 `image-webp` 依赖整块删掉
+（原生库回到 549440 B 基线，Linux `.so` 仍是 217904 B）。
 
 **重复依赖（ASM/Mixin）修复**：Fabric 会因为 classpath 上同时存在
 `asm:9.6` 与 `asm:9.10.1` 而抛出
@@ -454,7 +473,7 @@ Launch4j 不用安装 —— `scripts/get-launch4j.sh` 会从 Maven Central 下�
 
 | 文件 | 说明 |
 |---|---|
-| `dist/windows/忘却的旋律.exe` | **单文件**：JAR（`classes.bin` + 资源）+ `mc_download.dll` + 图标全部内嵌；约 548 KB |
+| `dist/windows/忘却的旋律.exe` | **单文件**：JAR（`classes.bin` + 资源）+ `mc_download.dll` + 图标全部内嵌；约 596 KB |
 | `dist/linux/launcher.jar` | Linux/macOS 用 JAR |
 | `dist/linux/libmc_download.so` | Linux 原生库 |
 
@@ -497,9 +516,9 @@ Windows 上的 PowerShell 构建：
   `panic = "abort"` 下 `catch_unwind` 实际不生效（进程直接终止）。本实现的真正防护是
   「库代码内零 panic」——全程 `match` / `?` 显式错误处理，`unwrap`/`expect` 禁用；
   `catch_unwind` 仅作为 dev 构建（默认 unwind）下的额外兜底保留，并已在 `lib.rs` 注释中说明。
-- **体积（实测）**：单文件 `dist/windows/忘却的旋律.exe` **592295 B（578 KB）**
-  （内含 `launcher.exe.jar` + Launch4j 头/图标）；Linux `launcher.jar` 375970 B +
-  `libmc_download.so` 217904 B + `run.sh` 233 B = **594121 B（580 KB）**。手段：
+- **体积（实测）**：单文件 `dist/windows/忘却的旋律.exe` **610729 B（596 KB）**
+  （内含 `launcher.exe.jar` + Launch4j 头/图标）；Linux `launcher.jar` 394418 B +
+  `libmc_download.so` 217904 B + `run.sh` 233 B = **612555 B（598 KB）**。手段：
   - `scripts/packjar.py`：除 `Boot` 与 `OptiFineHeadless` 外的全部 class 拼成一条
     Deflate 流（`classes.bin`），避免每个 class 独立压缩常量池；`Boot` 在启动时解包并
     用自定义类加载器加载（约 330 KB → 240 KB）。

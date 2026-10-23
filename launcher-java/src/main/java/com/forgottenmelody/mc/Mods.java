@@ -80,7 +80,55 @@ public final class Mods {
         return dir;
     }
 
-    /** 列出模组，启用与禁用都包含；按名称排序。 */
+    /** 已解析过的元数据缓存：key = 路径|大小|修改时间。 */
+    private static final java.util.Map<String, String[]> META_CACHE =
+            java.util.Collections.synchronizedMap(
+                    new java.util.LinkedHashMap<String, String[]>(128, 0.75f, true) {
+                        @Override
+                        protected boolean removeEldestEntry(java.util.Map.Entry<String, String[]> e) {
+                            return size() > 2000;
+                        }
+                    });
+
+    private static String metaKey(File file) {
+        return file.getAbsolutePath() + '|' + file.length() + '|' + file.lastModified();
+    }
+
+    /**
+     * 快速列出模组（只读文件名/大小，不解析 jar 元数据），用于界面先出列表。
+     */
+    public static List<ModFile> listFast(File modsDir) {
+        List<ModFile> result = new ArrayList<ModFile>();
+        File[] files = modsDir == null ? null : modsDir.listFiles();
+        if (files == null) {
+            return result;
+        }
+        for (File f : files) {
+            String lower = f.getName().toLowerCase();
+            boolean disabled = lower.endsWith(".jar" + DISABLED_SUFFIX);
+            if (!f.isFile() || !(lower.endsWith(".jar") || disabled)) {
+                continue;
+            }
+            ModFile mod = new ModFile();
+            mod.file = f;
+            mod.enabled = !disabled;
+            mod.size = f.length();
+            mod.name = stripName(f.getName());
+            mod.loader = "";
+            mod.version = "";
+            mod.description = "";
+            result.add(mod);
+        }
+        Collections.sort(result, new Comparator<ModFile>() {
+            @Override
+            public int compare(ModFile a, ModFile b) {
+                return a.name.compareToIgnoreCase(b.name);
+            }
+        });
+        return result;
+    }
+
+    /** 列出模组，启用与禁用都包含；按名称排序（元数据有磁盘缓存）。 */
     public static List<ModFile> list(File modsDir) {
         List<ModFile> result = new ArrayList<ModFile>();
         File[] files = modsDir == null ? null : modsDir.listFiles();
@@ -101,7 +149,7 @@ public final class Mods {
             mod.loader = "未知";
             mod.version = "";
             mod.description = "";
-            readMetadata(mod);
+            readCached(mod);
             result.add(mod);
         }
         Collections.sort(result, new Comparator<ModFile>() {
@@ -241,6 +289,19 @@ public final class Mods {
     }
 
     // ---------------------------------------------------------------- 元数据
+
+    /** 读取并缓存 jar 内的模组元数据（Fabric/Quilt/Forge/NeoForge/mcmod.info）。 */
+    private static void readCached(ModFile mod) {
+        String key = metaKey(mod.file);
+        String[] cached = META_CACHE.get(key);
+        if (cached != null) {
+            mod.loader = cached[0];
+            mod.version = cached[1];
+            return;
+        }
+        readMetadata(mod);
+        META_CACHE.put(key, new String[]{mod.loader, mod.version});
+    }
 
     private static void readMetadata(ModFile mod) {
         ZipFile zip = null;
