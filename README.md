@@ -183,16 +183,27 @@ OptiFabric）→ 生成继承加载器版本的版本 JSON，启动时 `--gameDi
   验证并缓存，缺少中文字体的机器会给出控制台提示而不是静默显示方框；日志窗口改用
   带中文字形的等宽字体。
 
+**启动失败自动建议 + 一键修复**：启动失败（异常、异常退出、兼容性硬错误）会弹出
+`ui.RepairDialog`：上半部分是按优先级排列的中文错误结论与建议，按钮为
+「一键自动修复 / 重试启动 / 关闭」。自动修复由 `mc.AutoRepair` 执行：
+① 校验并删除损坏文件 → ② 重新下载缺失内容（含版本 JSON）→ ③ 读取实例模组元数据
+补全依赖 → ④ 版本要求 Java 8/17/21 时自动切换到合适的已安装 Java，
+没有就自动下载（Adoptium → Mojang 官方运行时回退）→ ⑤ 复检并提示是否可重试。
+实测：删掉 1.7.10 的版本 JSON 与 guava 后修复 4/4 通过，兼容性复检通过。
+
 **更智能的错误分析**：`mc.LogAnalyzer` 规则扩到 20 类，新增「找不到主类 / 启动参数错」
 「Mixin 注入冲突」「模组运行期崩溃（Ticking entity / crashed whilst …）」「文件权限不足」
 「OpenGL 调用失败」「元空间不足（-XX:MaxMetaspaceSize）」等，并按优先级输出；
 「运行日志 → 分析报错」与异常退出弹窗都会给出中文结论 + 可执行建议（补全依赖 / 校验修复 /
 实例设置换 Java / 关闭隔离 …）。
 
-**Java 自动下载**：`mc.JavaDownloader` 通过 Adoptium 公开 API 下载 Temurin JRE
-（Windows zip / Linux·macOS tar.gz，内置极简 tar 解析），解压到
-`~/.forgotten-melody/jre/<主版本>/`，自动加入 Java 检测列表；
-「启动设置 → 下载 Java」可选 8 / 17 / 21，带进度显示。
+**Java 自动下载**：`mc.JavaDownloader` 先用 Adoptium 公开 API 下载 Temurin JRE
+（Windows zip / Linux·macOS tar.gz，内置极简 tar 解析）；Adoptium 不可达时自动退回
+**Mojang 官方 `java-runtime` 清单**（逐文件下载 + SHA-1 校验，BMCLAPI 镜像兜底）。
+解压到 `~/.forgotten-melody/jre/<主版本>/` 并自动加入 Java 检测列表；
+「启动设置 → 下载 Java」可选 8 / 17 / 21，带进度显示。实测：
+Adoptium 下载 Java 8（41.8 MB）成功；Mojang 回退下载 Java 17（133 个文件 / 99.8 MB）
+后 `java -version` 输出 17.0.15。
 
 **CurseForge 免 Key**：没有填写 API Key 时自动使用 `api.curse.tools` 的公共反代
 （`/v1/cf`），搜索、文件列表、简介、下载全部可用；填了 Key 则走官方 API。
@@ -425,9 +436,9 @@ Windows 上的 PowerShell 构建：
   `panic = "abort"` 下 `catch_unwind` 实际不生效（进程直接终止）。本实现的真正防护是
   「库代码内零 panic」——全程 `match` / `?` 显式错误处理，`unwrap`/`expect` 禁用；
   `catch_unwind` 仅作为 dev 构建（默认 unwind）下的额外兜底保留，并已在 `lib.rs` 注释中说明。
-- **体积（实测）**：单文件 `dist/windows/忘却的旋律.exe` **598917 B（585 KB）**
-  （内含 `launcher.exe.jar` + Launch4j 头/图标）；Linux `launcher.jar` 335823 B +
-  `libmc_download.so` 419192 B + `run.sh` 233 B = **755248 B（738 KB）**。手段：
+- **体积（实测）**：单文件 `dist/windows/忘却的旋律.exe` **611607 B（597 KB）**
+  （内含 `launcher.exe.jar` + Launch4j 头/图标）；Linux `launcher.jar` 348513 B +
+  `libmc_download.so` 419192 B + `run.sh` 233 B = **767938 B（750 KB）**。手段：
   - `scripts/packjar.py`：除 `Boot` 与 `OptiFineHeadless` 外的全部 class 拼成一条
     Deflate 流（`classes.bin`），避免每个 class 独立压缩常量池；`Boot` 在启动时解包并
     用自定义类加载器加载（约 330 KB → 240 KB）。

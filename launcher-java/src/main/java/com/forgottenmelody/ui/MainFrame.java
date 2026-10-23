@@ -647,8 +647,13 @@ public final class MainFrame extends JFrame {
                 log("用户选择忽略兼容性错误继续启动");
             } else {
                 setStatus(report.summary(), Theme.STATUS_ERROR);
-                new MessageDialog(this, "兼容性检查未通过", report.text() + hint, true)
-                        .setVisible(true);
+                RepairDialog.show(this, config, gameDir, version, "兼容性检查未通过",
+                        report.text() + hint, null, new Runnable() {
+                            @Override
+                            public void run() {
+                                doLaunch();
+                            }
+                        });
                 return;
             }
         }
@@ -725,7 +730,15 @@ public final class MainFrame extends JFrame {
                             updateRunningState(false);
                             setStatus("启动失败：" + brief(ex.getMessage()), Theme.STATUS_ERROR);
                             log("启动失败：" + ex.getMessage());
-                            showError("启动失败", ex.getMessage());
+                            java.util.List<LogAnalyzer.Finding> findings =
+                                    LogAnalyzer.analyze(ex.getMessage());
+                            RepairDialog.show(MainFrame.this, config, gameDir, version,
+                                    "启动失败", ex.getMessage(), findings, new Runnable() {
+                                        @Override
+                                        public void run() {
+                                            doLaunch();
+                                        }
+                                    });
                         }
                     });
                 } finally {
@@ -760,12 +773,16 @@ public final class MainFrame extends JFrame {
                     String combined = tail + "\n" + readGameLog();
                     String analysis = LogAnalyzer.report(LogAnalyzer.analyze(combined),
                             LogAnalyzer.rootCauseLine(combined));
-                    new MessageDialog(MainFrame.this, "游戏异常退出",
-                            "退出码 " + code + "\n\n" + analysis
-                                    + "\n\n最近输出：\n" + tail
-                                    + "\n完整日志："
-                                    + MinecraftLauncher.gameLogFile().getAbsolutePath(), true)
-                            .setVisible(true);
+                    java.util.List<LogAnalyzer.Finding> findings = LogAnalyzer.analyze(combined);
+                    RepairDialog.show(MainFrame.this, config, gameDir,
+                            selectedVersion() == null ? config.getVersion() : selectedVersion(),
+                            "游戏异常退出（代码 " + code + "）",
+                            analysis + "\n\n最近输出：\n" + tail, findings, new Runnable() {
+                                @Override
+                                public void run() {
+                                    doLaunch();
+                                }
+                            });
                 } else {
                     setStatus("游戏已退出", Theme.STATUS_OK);
                     log("游戏已退出（代码 0）");
