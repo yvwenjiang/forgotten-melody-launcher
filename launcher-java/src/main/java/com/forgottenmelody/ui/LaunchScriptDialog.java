@@ -91,7 +91,10 @@ public final class LaunchScriptDialog extends JDialog {
         row.setOpaque(false);
         Skin.styleCombo(kindCombo);
         kindCombo.setPreferredSize(new Dimension(190, 30));
-        kindCombo.setToolTipText("生成哪种平台的脚本（命令内容一致，只是引号/换行不同）");
+        kindCombo.setToolTipText("生成哪种平台的脚本；路径来自本机的游戏目录，"
+                + "所以一般只在本机使用（默认已选当前系统）");
+        kindCombo.setSelectedItem(MinecraftLauncher.isWindows()
+                ? LaunchScript.Kind.WINDOWS : LaunchScript.Kind.UNIX);
         row.add(kindCombo, BorderLayout.WEST);
         row.add(statusLabel, BorderLayout.CENTER);
         JPanel buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
