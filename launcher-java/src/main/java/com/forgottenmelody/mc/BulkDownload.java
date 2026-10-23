@@ -53,7 +53,7 @@ public final class BulkDownload {
     /**
      * 并发下载全部文件。
      *
-     * @param threads 并发数（会被限制在 1–8）
+     * @param threads 并发数（会被限制在 1–16）
      * @return 实际写入/复用的文件数
      */
     public static int fetch(final List<Item> items, int threads,
@@ -82,7 +82,7 @@ public final class BulkDownload {
             return items.size();
         }
 
-        int workers = Math.max(1, Math.min(8, threads));
+        int workers = Math.max(1, Math.min(16, threads));
         workers = Math.min(workers, pending.size());
         final ExecutorService pool = Executors.newFixedThreadPool(workers, new java.util.concurrent.ThreadFactory() {
             @Override

@@ -52,7 +52,7 @@ public final class RetroFrame extends JFrame {
     private final JLabel watermark;
     private final RetroButton launchButton;
     private final JComponent backgroundLayer;
-    private final JLabel closeLabel;
+    private final JComponent closeLabel;
     private final JPanel actionPanel;
     private final Component openDirLabel;
 
@@ -90,14 +90,34 @@ public final class RetroFrame extends JFrame {
         ui.setBounds(0, 0, getWidth(), getHeight());
         layers.add(ui, Integer.valueOf(100));
 
-        // 右上角关闭
-        JLabel close = new JLabel("✕");
-        close.setFont(Theme.font(Font.PLAIN, 16f));
-        close.setForeground(Color.WHITE);
-        close.setHorizontalAlignment(JLabel.CENTER);
+        // 右上角关闭：叉号用 Java2D 画出来。
+        // 用 JLabel("✕") 时，Windows 上「微软雅黑」等字体没有 U+2715，
+        // 会显示成方框 □，所以这里改为绘制两条线。
+        final JComponent close = new JComponent() {
+            @Override
+            protected void paintComponent(Graphics g) {
+                Graphics2D g2 = (Graphics2D) g.create();
+                try {
+                    g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING,
+                            RenderingHints.VALUE_ANTIALIAS_ON);
+                    g2.setColor(new Color(255, 255, 255, 210));
+                    g2.setStroke(new java.awt.BasicStroke(1.7f, java.awt.BasicStroke.CAP_ROUND,
+                            java.awt.BasicStroke.JOIN_ROUND));
+                    int w = getWidth();
+                    int h = getHeight();
+                    int pad = Math.max(9, w / 3);
+                    g2.drawLine(pad, pad, w - pad, h - pad);
+                    g2.drawLine(w - pad, pad, pad, h - pad);
+                } finally {
+                    g2.dispose();
+                }
+            }
+        };
+        close.setOpaque(false);
         closeLabel = close;
         close.setBounds(getWidth() - 10 - 32, 10, 32, 32);
         close.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        close.setToolTipText("关闭");
         close.addMouseListener(new MouseAdapter() {
             @Override
             public void mouseClicked(MouseEvent e) {

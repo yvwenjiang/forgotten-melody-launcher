@@ -42,7 +42,8 @@ public final class Compatibility {
 
         @Override
         public String toString() {
-            return (error ? "✖ " : "⚠ ") + text;
+            // 只用 ASCII 记号：✖ / ⚠ 在 Windows 默认中文字体里常常缺字，会显示成方框。
+            return (error ? "[X] " : "[!] ") + text;
         }
     }
 

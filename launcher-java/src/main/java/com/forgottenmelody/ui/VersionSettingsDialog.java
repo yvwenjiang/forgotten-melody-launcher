@@ -159,7 +159,7 @@ public final class VersionSettingsDialog extends JDialog {
         new Thread(new Runnable() {
             @Override
             public void run() {
-                final java.util.List<JavaRuntime> all = JavaRuntime.detectAll();
+                final java.util.List<JavaRuntime> all = JavaRuntime.detectAllBlocking(20000L);
                 JavaRuntime custom = null;
                 if (current != null && !current.isEmpty()) {
                     boolean found = false;

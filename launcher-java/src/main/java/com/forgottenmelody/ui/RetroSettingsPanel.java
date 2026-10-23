@@ -108,7 +108,18 @@ final class RetroSettingsPanel extends JPanel {
         form.setOpaque(false);
         int row = 0;
         row = addRow(form, row, "游戏目录", dirField, browse(dirField, true));
-        row = addRow(form, row, "Java 运行时", javaCombo, reloadJavaButton());
+        JPanel javaActions = new JPanel(new java.awt.FlowLayout(java.awt.FlowLayout.LEFT, 4, 0));
+        javaActions.setOpaque(false);
+        javaActions.add(reloadJavaButton());
+        JButton javaManage = Skin.button("Java 管理…", false);
+        javaManage.setToolTipText("多版本 Java 下载面板（Adoptium / Mojang 运行时）");
+        javaManage.addActionListener(e -> {
+            new JavaDialog(javax.swing.SwingUtilities.getWindowAncestor(this), config)
+                    .setVisible(true);
+            reloadJava();
+        });
+        javaActions.add(javaManage);
+        row = addRow(form, row, "Java 运行时", javaCombo, javaActions);
         row = addRow(form, row, "分配内存 (MB)", memorySpinner, null);
         row = addRow(form, row, "下载源", sourceCombo, null);
         row = addRow(form, row, "分段并发", segmentSpinner, null);
@@ -270,20 +281,29 @@ final class RetroSettingsPanel extends JPanel {
         return button;
     }
 
+    /** 异步填充 Java 下拉框：绝不在 EDT 上探测进程（会造成「打开设置卡死」）。 */
     private void reloadJava() {
+        final Object previous = javaCombo.getSelectedItem();
+        final String configured = config.getJavaPath();
         javaCombo.removeAllItems();
-        String configured = config.getJavaPath();
-        JavaRuntime selected = null;
-        for (JavaRuntime rt : JavaRuntime.detectAll()) {
-            javaCombo.addItem(rt);
-            if (selected == null && !configured.isEmpty()
-                    && rt.path.equalsIgnoreCase(configured)) {
-                selected = rt;
+        JavaRuntime.scanAsync(new Runnable() {
+            @Override
+            public void run() {
+                javaCombo.removeAllItems();
+                JavaRuntime selected = previous instanceof JavaRuntime
+                        ? (JavaRuntime) previous : null;
+                for (JavaRuntime rt : JavaRuntime.snapshot()) {
+                    javaCombo.addItem(rt);
+                    if (selected == null && !configured.isEmpty()
+                            && rt.path.equalsIgnoreCase(configured)) {
+                        selected = rt;
+                    }
+                }
+                if (selected != null) {
+                    javaCombo.setSelectedItem(selected);
+                }
             }
-        }
-        if (selected != null) {
-            javaCombo.setSelectedItem(selected);
-        }
+        });
     }
 
     private void save() {

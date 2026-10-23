@@ -32,7 +32,27 @@ public final class JavaDownloader {
         void onLog(String line);
     }
 
+    /** Adoptium 当前提供的主流 LTS / 常用主版本（下载面板按此顺序展示）。 */
+    private static final int[] CATALOG = {8, 11, 16, 17, 21, 25};
+
+    /** 正在下载的主版本，避免同一版本被并发下载两次写坏同一个包。 */
+    private static final java.util.Set<Integer> ACTIVE = new java.util.HashSet<Integer>();
+
     private JavaDownloader() {
+    }
+
+    /** 可自动下载的 Java 主版本列表。 */
+    public static int[] catalog() {
+        return CATALOG.clone();
+    }
+
+    /** 删除自动下载的 Java（先关掉占用它的进程）。 */
+    public static boolean remove(int major) {
+        File dir = home(major);
+        deleteTree(dir);
+        boolean ok = !dir.exists();
+        JavaRuntime.clearCache();
+        return ok;
     }
 
     /** 安装目录：~/.forgotten-melody/jre/<major>。 */
@@ -53,6 +73,22 @@ public final class JavaDownloader {
      * @return 可执行的 java 路径
      */
     public static File download(int major, Listener listener, HttpUtil.CancelCheck cancel)
+            throws Exception {
+        synchronized (ACTIVE) {
+            if (!ACTIVE.add(major)) {
+                throw new IOException("Java " + major + " 正在下载中，请等待完成");
+            }
+        }
+        try {
+            return downloadNow(major, listener, cancel);
+        } finally {
+            synchronized (ACTIVE) {
+                ACTIVE.remove(major);
+            }
+        }
+    }
+
+    private static File downloadNow(int major, Listener listener, HttpUtil.CancelCheck cancel)
             throws Exception {
         File existing = installed(major);
         if (existing != null) {

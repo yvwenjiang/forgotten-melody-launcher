@@ -23,6 +23,22 @@ import sys
 import zipfile
 import zlib
 
+# 可选：zopfli 比 zlib -9 再多压 3–5%。构建机没装时自动退回 zlib（结果稍大但一致）。
+try:
+    from zopfli import zlib as _zopfli_zlib
+except Exception:                                    # pragma: no cover
+    _zopfli_zlib = None
+
+
+def deflate(data):
+    """zlib 格式的 deflate 流（兼容 java.util.zip.InflaterInputStream）。"""
+    if _zopfli_zlib is not None:
+        try:
+            return _zopfli_zlib.compress(data), "zopfli"
+        except Exception:
+            pass
+    return zlib.compress(data, 9), "zlib"
+
 MAIN_CLASS = "com.forgottenmelody.Boot"
 
 # 必须保持普通 class 形式：Boot 自身要能被系统类加载器加载，
@@ -63,7 +79,7 @@ def build_blob(packed):
         chunks.append(struct.pack(">I", len(data)))
         chunks.append(data)
     blob = b"".join(chunks)
-    return zlib.compress(blob, 9)
+    return deflate(blob)
 
 
 def collect_resources(resources_dir):
@@ -114,21 +130,26 @@ def main():
         "Created-By: packjar.py\r\n\r\n"
     ).encode("utf-8")
 
+    payload, method = blob
     with zipfile.ZipFile(out_jar, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as jar:
         jar.writestr("META-INF/MANIFEST.MF", manifest)
         for path, data in loose:
             jar.writestr(path, data)
-        jar.writestr("classes.bin", blob)
+        # classes.bin 已经是 deflate 流：ZIP_STORED 存放，避免二次压缩（Boot 用
+        # InflaterInputStream 解它，因此 zopfli/zlib 生成的流都能直接读）。
+        jar.writestr("classes.bin", payload, compress_type=zipfile.ZIP_STORED)
         embedded = collect_native(native)
         if embedded is not None:
             name, data = embedded
-            jar.writestr(f"native/{name}", data, compress_type=zipfile.ZIP_DEFLATED)
-            print(f"native: {name} ({len(data)} B -> compressed)")
+            packed, native_method = deflate(data)
+            # 原生库同样预先压缩，运行时由 NativeCore 解到缓存目录。
+            jar.writestr(f"native/{name}.deflate", packed, compress_type=zipfile.ZIP_STORED)
+            print(f"native: {name} ({len(data)} B -> {len(packed)} B {native_method})")
         for path, data in resources:
             jar.writestr(path, data)
 
     total = os.path.getsize(out_jar)
-    print(f"classes: loose={len(loose)} packed={len(packed)} blob={len(blob)} B")
+    print(f"classes: loose={len(loose)} packed={len(packed)} blob={len(payload)} B ({method})")
     print(f"resources: {len(resources)}")
     print(f"jar: {out_jar} ({total} B)")
     return 0

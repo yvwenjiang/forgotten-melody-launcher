@@ -4,6 +4,7 @@ import com.forgottenmelody.config.ConfigStore;
 import com.forgottenmelody.download.HttpUtil;
 import com.forgottenmelody.mc.BulkDownload;
 import com.forgottenmelody.mc.CurseForge;
+import com.forgottenmelody.mc.Favorites;
 import com.forgottenmelody.mc.DownloadSources;
 import com.forgottenmelody.mc.Isolation;
 import com.forgottenmelody.mc.Modpack;
@@ -111,6 +112,17 @@ public final class ModsDialog extends JDialog {
     private final JProgressBar progress = new JProgressBar();
     private final JLabel statusLabel = Theme.label(" ", 11f, Skin.MUTED);
 
+    // 收藏
+    private final DefaultListModel<Favorites.Item> favModel =
+            new DefaultListModel<Favorites.Item>();
+    private final JList<Favorites.Item> favList = new JList<Favorites.Item>(favModel);
+    private final JComboBox<Modrinth.Version> favVersionCombo = new JComboBox<Modrinth.Version>();
+    private final JButton favInstallButton = Skin.button("安装收藏", false);
+    private final JButton favRemoveButton = Skin.button("取消收藏", false);
+    private final JLabel favStatus = Skin.muted("收藏的模组 / 整合包 / 材质包 / 光影包会列在这里", 10.5f);
+    private final JButton favoriteButton = Skin.button("收藏", false);
+    private volatile int favToken;
+
     private volatile boolean busy;
     private volatile boolean packBusy;
     private int modsToken;
@@ -154,10 +166,14 @@ public final class ModsDialog extends JDialog {
         tabs.addTab("光影包", new ContentBrowser(instance, mcForPacks, config,
                 "shader", "shaderpacks", "光影包"));
         tabs.addTab("整合包", buildPackPane());
+        tabs.addTab("收藏", buildFavoritesPane());
         tabs.addChangeListener(e -> {
             // 首次切到「整合包」时才加载推荐，打开对话框更快。
             if (tabs.getSelectedIndex() == 4 && packModel.isEmpty() && !packBusy) {
                 searchPacks("");
+            }
+            if (tabs.getSelectedIndex() == 5) {
+                reloadFavorites();
             }
         });
         root.add(tabs, BorderLayout.CENTER);
@@ -251,8 +267,19 @@ public final class ModsDialog extends JDialog {
             if (e.getValueIsAdjusting()) {
                 return;
             }
+            updateFavoriteButton();
             loadVersionsForSelection();
         });
+        favoriteButton.addActionListener(e -> toggleFavorite());
+        favList.addListSelectionListener(e -> {
+            favInstallButton.setEnabled(!busy && favList.getSelectedValue() != null);
+            favRemoveButton.setEnabled(favList.getSelectedValue() != null);
+            if (!e.getValueIsAdjusting()) {
+                loadFavoriteVersions(favList.getSelectedValue());
+            }
+        });
+        favInstallButton.addActionListener(e -> installFavorite());
+        favRemoveButton.addActionListener(e -> removeFavorite());
         versionCombo.setRenderer(new javax.swing.DefaultListCellRenderer() {
             @Override
             public java.awt.Component getListCellRendererComponent(JList<?> list, Object value,
@@ -475,10 +502,253 @@ public final class ModsDialog extends JDialog {
         installButton.setEnabled(false);
         moreButton.setEnabled(false);
         south.add(installButton);
+        south.add(favoriteButton);
         south.add(moreButton);
         south.add(speedLabel);
         p.add(south, BorderLayout.SOUTH);
         return p;
+    }
+
+    // ---------------------------------------------------------------- 收藏
+
+    private JPanel buildFavoritesPane() {
+        JPanel p = new JPanel(new BorderLayout(0, 8));
+        p.setOpaque(false);
+        p.setBorder(BorderFactory.createEmptyBorder(10, 0, 6, 0));
+
+        final JLabel head = Skin.muted(
+                "在「下载模组 / 材质包 / 光影包 / 整合包」里点「收藏」即可加入这里，"
+                        + "换版本或重装时不必再搜索。", 10.5f);
+        p.add(head, BorderLayout.NORTH);
+
+        Skin.styleList(favList);
+        favList.setFixedCellHeight(58);
+        favList.setCellRenderer(new FavoriteRenderer());
+        JScrollPane scroll = new JScrollPane(favList);
+        scroll.setBorder(BorderFactory.createLineBorder(Skin.LINE));
+        p.add(scroll, BorderLayout.CENTER);
+
+        JPanel bottom = new JPanel(new BorderLayout(6, 0));
+        bottom.setOpaque(false);
+        Skin.styleCombo(favVersionCombo);
+        favVersionCombo.setToolTipText("选择要安装的文件版本（默认最新适配版）");
+        bottom.add(favVersionCombo, BorderLayout.CENTER);
+        JPanel buttons = new JPanel(new java.awt.FlowLayout(java.awt.FlowLayout.RIGHT, 6, 0));
+        buttons.setOpaque(false);
+        favInstallButton.setEnabled(false);
+        favRemoveButton.setEnabled(false);
+        buttons.add(favInstallButton);
+        buttons.add(favRemoveButton);
+        bottom.add(buttons, BorderLayout.EAST);
+        p.add(bottom, BorderLayout.SOUTH);
+        return p;
+    }
+
+    private void reloadFavorites() {
+        favModel.clear();
+        for (Favorites.Item item : Favorites.all()) {
+            favModel.addElement(item);
+        }
+        if (favModel.isEmpty()) {
+            favStatus.setText("还没有收藏。在下载列表选中资源后点「收藏」即可加入。");
+        }
+        updateFavoriteButton();
+    }
+
+    /** 当前选中的搜索结果是否已收藏 → 切换按钮文字。 */
+    private void updateFavoriteButton() {
+        Modrinth.Project project = resultList.getSelectedValue();
+        if (project == null) {
+            favoriteButton.setText("收藏");
+            favoriteButton.setEnabled(false);
+            return;
+        }
+        favoriteButton.setEnabled(true);
+        Favorites.Item probe = Favorites.from(project, "mod");
+        favoriteButton.setText(Favorites.contains(probe) ? "取消收藏" : "收藏");
+    }
+
+    private void toggleFavorite() {
+        Modrinth.Project project = resultList.getSelectedValue();
+        if (project == null) {
+            return;
+        }
+        boolean added = Favorites.toggle(project, "mod");
+        updateFavoriteButton();
+        reloadFavorites();
+        status(added ? "已收藏：" + project.title : "已取消收藏：" + project.title);
+    }
+
+    private void removeFavorite() {
+        Favorites.Item item = favList.getSelectedValue();
+        if (item == null) {
+            return;
+        }
+        Favorites.remove(item);
+        reloadFavorites();
+        favStatus.setText("已取消收藏：" + item.title);
+    }
+
+    /** 加载收藏项的可下载文件（按当前实例的加载器 / 版本过滤）。 */
+    private void loadFavoriteVersions(final Favorites.Item item) {
+        final int token = ++favToken;
+        favVersionCombo.removeAllItems();
+        if (item == null) {
+            return;
+        }
+        final String loader = "mod".equals(item.type) ? Mods.loaderOf(gameDir, versionId) : null;
+        final String mc = Mods.mcVersionOf(gameDir, versionId);
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                List<Modrinth.Version> versions;
+                try {
+                    versions = Modrinth.versions(item.slug, loader, mc);
+                } catch (Exception e) {
+                    versions = new ArrayList<Modrinth.Version>();
+                }
+                final List<Modrinth.Version> result = versions;
+                SwingUtilities.invokeLater(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (token != favToken) {
+                            return;
+                        }
+                        favVersionCombo.removeAllItems();
+                        for (Modrinth.Version v : result) {
+                            favVersionCombo.addItem(v);
+                        }
+                        favInstallButton.setEnabled(!result.isEmpty());
+                        favStatus.setText(result.isEmpty()
+                                ? item.title + "：没有适配当前版本的文件"
+                                : item.title + " · " + result.size() + " 个文件可选");
+                    }
+                });
+            }
+        }, "favorite-versions").start();
+    }
+
+    private void installFavorite() {
+        final Favorites.Item item = favList.getSelectedValue();
+        if (item == null || busy) {
+            return;
+        }
+        Object picked = favVersionCombo.getSelectedItem();
+        final Modrinth.Version target = picked instanceof Modrinth.Version
+                ? (Modrinth.Version) picked : null;
+        if (target == null) {
+            favStatus.setText("请先选择要安装的文件版本");
+            return;
+        }
+        setBusy(true, "正在下载 " + target.fileName + " …");
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    if ("modpack".equals(item.type)) {
+                        File file = Modrinth.install(target, Paths.cache(), null,
+                                new HttpUtil.ProgressCallback() {
+                                    @Override
+                                    public void onProgress(long done, long total) {
+                                        progress(done, total);
+                                    }
+                                }, NEVER);
+                        SwingUtilities.invokeLater(new Runnable() {
+                            @Override
+                            public void run() {
+                                setBusy(false, "已下载整合包：" + file.getName());
+                                selectPackFile(file);
+                                installPack();
+                            }
+                        });
+                        return;
+                    }
+                    File parent = modsDir().getParentFile();
+                    File dir;
+                    if ("resourcepack".equals(item.type)) {
+                        dir = new File(parent, "resourcepacks");
+                    } else if ("shader".equals(item.type)) {
+                        dir = new File(parent, "shaderpacks");
+                    } else {
+                        dir = modsDir();
+                    }
+                    final File file = Modrinth.install(target, dir, null,
+                            new HttpUtil.ProgressCallback() {
+                                @Override
+                                public void onProgress(long done, long total) {
+                                    progress(done, total);
+                                }
+                            }, NEVER);
+                    SwingUtilities.invokeLater(new Runnable() {
+                        @Override
+                        public void run() {
+                            setBusy(false, "已安装到 " + file.getParent() + "：" + file.getName());
+                            reloadMods();
+                        }
+                    });
+                } catch (final Exception ex) {
+                    SwingUtilities.invokeLater(new Runnable() {
+                        @Override
+                        public void run() {
+                            setBusy(false, "安装失败：" + brief(ex.getMessage()));
+                            showError("安装收藏失败", ex.getMessage());
+                        }
+                    });
+                }
+            }
+        }, "favorite-install").start();
+    }
+
+    /** 收藏列表渲染：44px 图标 + 标题 + 类型/简介。 */
+    private final class FavoriteRenderer extends JPanel
+            implements javax.swing.ListCellRenderer<Favorites.Item> {
+        private final JLabel icon = new JLabel();
+        private final JLabel title = new JLabel();
+        private final JLabel meta = new JLabel();
+
+        FavoriteRenderer() {
+            super(new BorderLayout(8, 0));
+            setBorder(BorderFactory.createEmptyBorder(6, 8, 6, 8));
+            icon.setPreferredSize(new Dimension(44, 44));
+            icon.setHorizontalAlignment(JLabel.CENTER);
+            icon.setOpaque(true);
+            icon.setBackground(new Color(0xEA, 0xE4, 0xDA));
+            add(icon, BorderLayout.WEST);
+            JPanel text = new JPanel(new java.awt.GridLayout(2, 1, 0, 2));
+            text.setOpaque(false);
+            title.setFont(Theme.font(Font.BOLD, 12f));
+            meta.setFont(Theme.font(Font.PLAIN, 10.5f));
+            text.add(title);
+            text.add(meta);
+            add(text, BorderLayout.CENTER);
+        }
+
+        @Override
+        public java.awt.Component getListCellRendererComponent(JList<? extends Favorites.Item> list,
+                                                               Favorites.Item value, int index,
+                                                               boolean selected, boolean focus) {
+            setBackground(selected ? new Color(0xEF, 0xE2, 0xD8) : Skin.CARD);
+            title.setForeground(Skin.TEXT);
+            meta.setForeground(Skin.MUTED);
+            if (value == null) {
+                return this;
+            }
+            title.setText(value.title == null ? value.slug : value.title);
+            String desc = value.description == null ? "" : value.description.replace('\n', ' ');
+            if (desc.length() > 90) {
+                desc = desc.substring(0, 90) + "…";
+            }
+            meta.setText(value.typeLabel() + " · " + desc);
+            javax.swing.ImageIcon cached = IconCache.get(value.iconUrl, 44, new Runnable() {
+                @Override
+                public void run() {
+                    favList.repaint();
+                }
+            });
+            icon.setIcon(cached);
+            icon.setText(cached == null ? "" : "");
+            return this;
+        }
     }
 
     private JPanel buildPackPane() {
@@ -983,7 +1253,7 @@ public final class ModsDialog extends JDialog {
         final File dir = modsDir();
         final Modrinth.Version chosen = (Modrinth.Version) versionCombo.getSelectedItem();
         final boolean deps = withDeps.isSelected();
-        final int threads = Math.max(2, Math.min(8, config.getSegmentCount()));
+        final int threads = Math.max(6, Math.min(16, config.getSegmentCount() * 3));
         setBusy(true, "正在准备 " + selected.size() + " 个模组…");
         speed.reset();
         new Thread(new Runnable() {

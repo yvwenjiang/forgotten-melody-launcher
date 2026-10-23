@@ -2,6 +2,7 @@ package com.forgottenmelody.ui;
 
 import com.forgottenmelody.config.ConfigStore;
 import com.forgottenmelody.download.HttpUtil;
+import com.forgottenmelody.mc.Favorites;
 import com.forgottenmelody.mc.Modrinth;
 import com.forgottenmelody.mc.Translator;
 
@@ -48,6 +49,7 @@ final class ContentBrowser extends JPanel {
     private final JList<Modrinth.Project> list = new JList<Modrinth.Project>(model);
     private final JComboBox<Modrinth.Version> fileCombo = new JComboBox<Modrinth.Version>();
     private final JButton installButton = Skin.button("安装所选", true);
+    private final JButton favoriteButton = Skin.button("收藏", false);
     private final JLabel status = Skin.muted("正在加载推荐…", 10.5f);
     private final JTextArea detail = Skin.textArea("", false);
 
@@ -126,8 +128,11 @@ final class ContentBrowser extends JPanel {
             }
         });
         installButton.setEnabled(false);
+        favoriteButton.setEnabled(false);
+        favoriteButton.setToolTipText("把选中项加入「模组和整合包 → 收藏」，换版本时可直接安装");
         left.add(fileCombo);
         left.add(installButton);
+        left.add(favoriteButton);
         south.add(left, BorderLayout.WEST);
         south.add(Skin.muted("安装到 " + targetDirName + "/，进游戏即可在选项里选择", 10.5f),
                 BorderLayout.CENTER);
@@ -141,7 +146,9 @@ final class ContentBrowser extends JPanel {
             }
         });
         installButton.addActionListener(e -> install());
+        favoriteButton.addActionListener(e -> toggleFavorite());
         list.addListSelectionListener(e -> {
+            updateFavoriteButton();
             Modrinth.Project p = list.getSelectedValue();
             if (!e.getValueIsAdjusting()) {
                 loadDetail(p);
@@ -315,6 +322,30 @@ final class ContentBrowser extends JPanel {
                 });
             }
         }, "browser-detail").start();
+    }
+
+    /** 收藏 / 取消收藏当前选中项。 */
+    private void toggleFavorite() {
+        Modrinth.Project project = list.getSelectedValue();
+        if (project == null) {
+            return;
+        }
+        boolean added = Favorites.toggle(project, projectType);
+        updateFavoriteButton();
+        status.setText(added ? "已收藏：" + project.title + "（可在「模组和整合包 → 收藏」找到）"
+                : "已取消收藏：" + project.title);
+    }
+
+    private void updateFavoriteButton() {
+        Modrinth.Project project = list.getSelectedValue();
+        if (project == null) {
+            favoriteButton.setText("收藏");
+            favoriteButton.setEnabled(false);
+            return;
+        }
+        favoriteButton.setEnabled(true);
+        favoriteButton.setText(Favorites.contains(Favorites.from(project, projectType))
+                ? "取消收藏" : "收藏");
     }
 
     private void install() {

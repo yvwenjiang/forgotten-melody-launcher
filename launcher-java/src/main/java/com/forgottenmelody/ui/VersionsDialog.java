@@ -1035,7 +1035,7 @@ public final class VersionsDialog extends JDialog {
                                                       boolean cellHasFocus) {
             boolean broken = value != null && incomplete.contains(value);
             String kind = broken ? "未完成安装" : tagOf(value);
-            name.setText(broken ? "⚠ " + value : value);
+            name.setText(broken ? "（未完成）" + value : value);
             name.setForeground(broken ? Theme.STATUS_ERROR : Skin.TEXT);
             tag.setText(kind);
             tag.setForeground(broken ? Theme.STATUS_ERROR

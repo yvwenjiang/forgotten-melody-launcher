@@ -11,7 +11,7 @@ forgotten-melody/
 ├── launcher-java/             # Java 8 Swing UI
 │   ├── pom.xml                # shade + ProGuard + femtojar 流水线
 │   ├── proguard.pro           # ProGuard 保留规则（JNI 回调、入口、native 方法）
-│   ├── src/main/resources/    # mclauncher.png / bgskin.jpg / banner.jpg（原版资源）
+│   ├── src/main/resources/    # mclauncher.png / bgskin.jpg（原版资源）
 │   └── src/main/java/com/forgottenmelody/
 │       ├── Main.java          # 入口：Windows Classic L&F + EDT
 │       ├── auth/              # Account / AccountStore（正版+离线账号管理）/ MicrosoftAuth（微软设备码）
@@ -35,7 +35,8 @@ forgotten-melody/
 │       ├── downloader.rs      # Range 探测 / 分段并发下载 / 临时文件合并 / 取消
 │       └── callback.rs        # JavaVM 线程附着 + 节流进度回调
 ├── scripts/
-│   ├── packjar.py             # 无 Maven 时的单 JAR 打包（classes.bin 共享压缩流）
+│   ├── packjar.py             # 无 Maven 时的单 JAR 打包（classes.bin 共享压缩流 + 可选 zopfli）
+│   ├── deflate.py             # 原生库预压缩（Linux 发行版用 .so.deflate）
 │   ├── launch4j.xml           # 三文件版（EXE + JAR + DLL 同目录）
 │   ├── launch4j-single.xml    # 单文件 EXE（JAR + DLL 全部内嵌）
 │   ├── get-launch4j.sh        # 从 Maven Central 拉取 Launch4j（无需安装）
@@ -277,13 +278,38 @@ VP8L 无损 WebP 解码器 `ui.WebP`（约 15 KB class，逐字节对齐 `image-
 「运行日志 → 分析报错」与异常退出弹窗都会给出中文结论 + 可执行建议（补全依赖 / 校验修复 /
 实例设置换 Java / 关闭隔离 …）。
 
-**Java 自动下载**：`mc.JavaDownloader` 先用 Adoptium 公开 API 下载 Temurin JRE
+**Java 管理面板 / 自动下载**：`mc.JavaDownloader` 先用 Adoptium 公开 API 下载 Temurin JRE
 （Windows zip / Linux·macOS tar.gz，内置极简 tar 解析）；Adoptium 不可达时自动退回
 **Mojang 官方 `java-runtime` 清单**（逐文件下载 + SHA-1 校验，BMCLAPI 镜像兜底）。
-解压到 `~/.forgotten-melody/jre/<主版本>/` 并自动加入 Java 检测列表；
-「启动设置 → 下载 Java」可选 8 / 17 / 21，带进度显示。实测：
-Adoptium 下载 Java 8（41.8 MB）成功；Mojang 回退下载 Java 17（133 个文件 / 99.8 MB）
+解压到 `~/.forgotten-melody/jre/<主版本>/` 并自动加入 Java 检测列表。
+
+「启动设置 → Java 管理」打开 `ui.JavaDialog`：一页列出 **Java 8 / 11 / 16 / 17 / 21 / 25**
+六个主版本，各自独立进度条，可逐个下载、重试、删除、设为默认；面板同时列出本机已检测到的
+Java（含启动器下载的），可一键设默认或打开安装目录。2014 界面的「设置 → Java 运行时」也有
+「Java 管理…」入口。
+
+启动时若发现目标版本要求的 Java 缺失或过低（`Compatibility.requiredJava`），会弹窗询问
+「自动下载 Java N 吗」，确认后在后台下载（带进度与取消），完成后自动继续启动。
+实测：Adoptium 下载 Java 8（41.8 MB）成功；Mojang 回退下载 Java 17（133 个文件 / 99.8 MB）
 后 `java -version` 输出 17.0.15。
+
+**收藏下载资源**：`mc.Favorites` 把搜索结果（模组 / 整合包 / 材质包 / 光影包）以
+「类型 + slug」为单位存到 `~/.forgotten-melody/favorites.json`，只记标识与展示信息，
+重装或换版本时直接复用。「下载模组」与材质/光影页都有「收藏 / 取消收藏」按钮，
+「模组和整合包 → 收藏」页签按类型列出收藏项，选中即加载适配当前实例的文件版本，
+可直接安装（模组装 `mods/`、材质装 `resourcepacks/`、光影装 `shaderpacks/`、
+整合包走完整安装流程）。
+
+**启动不卡死**：Java 探测改为「后台单线程扫描 + 只读快照」——`JavaRuntime.detectAll()`
+不再 `synchronized` 阻塞，EDT 调它只读快照（0 ms），完整列表用
+`detectAllBlocking()` 在后台等待；单个 `java -version` 探测超时从 8 s 收紧到 2.5 s，
+候选路径并行探测。启动流程也拆成「后台准备（选 Java / 兼容性检查 / authlib-injector 下载）
+→ EDT 弹窗 → 后台启动」，避免在 EDT 上做网络与子进程调用；
+`FileDownloader` 增加 120 s 无进展看门狗，原生下载僵死时自动取消并回退。
+
+**整合包下载提速**：CurseForge 整合包的「fileID → 下载地址」解析改为 8 路并发
+（200+ 模组的包以前要串行解析几十秒），随后统一并发下载；并发上限从 8 提到 16
+（`Modpack.downloadThreads` = segments×3，6–16 路）。
 
 **CurseForge 免 Key**：没有填写 API Key 时自动使用 `api.curse.tools` 的公共反代
 （`/v1/cf`），搜索、文件列表、简介、下载全部可用；填了 Key 则走官方 API。
@@ -298,7 +324,10 @@ Adoptium 下载 Java 8（41.8 MB）成功；Mojang 回退下载 Java 17（133 �
   920×615 / 530×410 / 692×517 等；
 - 2014「更新及下载」卡片放大到 700×430，说明文字改用 HTML 自动换行
   （之前被压成 1px 高，几乎看不见）；
-- 「模组和整合包」按首选尺寸撑到 **880×693**（原来固定 820×560，底部按钮/文字被裁）。
+- 「模组和整合包」按首选尺寸撑到 **880×693**（原来固定 820×560，底部按钮/文字被裁）；
+- **Windows 上 2014 界面右上角的叉号不再变成方框 □**：原来用 `JLabel("✕")`（U+2715），
+  微软雅黑等中文字体没有这个字形；改为 `RetroFrame` 里用 Java2D 画两条圆头线。
+  同类风险符号一并替换：`✖/⚠/✔/✘` → `[X]/[!]/[OK]`、列表里的 `⚠` → 「（未完成）」前缀。
 
 **其它窗口的毛玻璃**：`ui.GlassDialog` 在对话框打开时截取所属窗口并模糊，
 作为对话框背景，卡片做成半透明（`rgba(250,248,244,0.80)`）并留 8px 模糊边框；
@@ -313,7 +342,7 @@ Adoptium 下载 Java 8（41.8 MB）成功；Mojang 回退下载 Java 17（133 �
   版本下拉与弹出列表都使用**真毛玻璃**（取窗口背景的模糊版本按控件位置裁剪，
   再叠白色玻璃与直角白边）；弹出列表**每一行都是一块玻璃面板**，悬停/选中渐亮，
   展开时有 150ms 淡入 + 轻微下滑过渡；
-  右上角 ✕、左下角红色等宽水印（无侧边栏）；「打开目录」为 **20px 单线条（骨架）字体**，
+  右上角叉号（Java2D 绘制，避免字体缺字显示成 □）、左下角红色等宽水印（无侧边栏）；「打开目录」为 **20px 单线条（骨架）字体**，
   1.7px 纯白线 + 深色描边光晕 + 右下投影（亮背景也清晰），占版本行右侧 90px；
 - **2014 界面直接使用原版启动器里提取的背景**（`assets/original/bgskin.jpg`，
   720×450，md5 `758f7705b163a00f8f3a3ea6228be1d9`），**不再做对比度/饱和度加工，
@@ -522,9 +551,9 @@ Windows 上的 PowerShell 构建：
   「运行库下载不完整」并引导到「校验/修复」，而不是让 Fabric 抛出
   `NoClassDefFoundError: MixinBootstrap` 这种看不出原因的崩溃。
   0 字节文件一律视为未完成（镜像返回空包时的典型残骸）。
-- **体积（实测）**：单文件 `dist/windows/忘却的旋律.exe` **611346 B（597 KB）**
-  （内含 `launcher.exe.jar` + Launch4j 头/图标）；Linux `launcher.jar` 395035 B +
-  `libmc_download.so` 221136 B + `run.sh` 233 B = **616404 B（602 KB）**。手段：
+- **体积（实测，v4.6.0）**：单文件 `dist/windows/忘却的旋律.exe` **603350 B（589 KB）**
+  （内含 `launcher.exe.jar` + Launch4j 头/图标）；Linux `launcher.jar` 403735 B +
+  `libmc_download.so.deflate` 120934 B + `run.sh` 233 B = **524902 B（513 KB）**。手段：
   - `scripts/packjar.py`：除 `Boot` 与 `OptiFineHeadless` 外的全部 class 拼成一条
     Deflate 流（`classes.bin`），避免每个 class 独立压缩常量池；`Boot` 在启动时解包并
     用自定义类加载器加载（约 330 KB → 240 KB）。
@@ -533,6 +562,14 @@ Windows 上的 PowerShell 构建：
     脚本自动回退稳定版构建。
   - Linux/macOS 追加 `-C force-unwind-tables=no`（MSVC 目标不允许关闭）：去掉
     `.eh_frame`/`.eh_frame_hdr` 约 78 KB，`.so` 480 → 404 KB。
+  - `scripts/packjar.py` 支持 **zopfli**（构建机装了 `python3 -m pip install zopfli` 时
+    自动启用，否则退回 zlib）：`classes.bin` 与内嵌 DLL 都存成预压缩的 deflate 流
+    （`ZIP_STORED`），class 流 362 KB → 351 KB，DLL 136 KB → 131 KB。
+  - 图标改为 **PNG 压缩的 ICO**（15 KB → 3.9 KB），窗口图标缩到 64 px（3.3 KB → 2.8 KB）。
+  - Linux 发行目录不再放未压缩的 `.so`：`scripts/deflate.py` 生成
+    `libmc_download.so.deflate`（221 KB → 121 KB），运行时由 `NativeCore` 解到缓存目录
+    再 `System.load`（`loadBesideJar()` 同时支持原样 `.so` 与 `.deflate`，
+    `NativeBridge` 也会回退到 `NativeCore` 的加载结果，单 EXE 下分段下载不再退化成纯 Java）。
   - `dist/linux/run.sh` 加 `-Xms16m -Xmx256m -XX:+UseSerialGC`：启动器只做 UI 与调度，
     常驻内存更低（游戏进程内存仍由设置页单独分配）。
 

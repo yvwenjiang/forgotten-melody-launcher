@@ -23,8 +23,14 @@ public final class NativeBridge {
         try {
             System.loadLibrary("mc_download");
             ok = true;
-        } catch (UnsatisfiedLinkError ignored) {
-            ok = false;
+        } catch (UnsatisfiedLinkError first) {
+            // 单 EXE 发行时库在 JAR 里，需要先释放到缓存目录；交给 NativeCore 统一处理
+            // （否则分段下载永远走 Java 回退，速度只有原生的几分之一）。
+            try {
+                ok = NativeCore.isAvailable();
+            } catch (Throwable ignored) {
+                ok = false;
+            }
         }
         AVAILABLE = ok;
     }

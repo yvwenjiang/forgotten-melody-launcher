@@ -75,6 +75,11 @@ else
 fi
 echo "     -> dist/linux/$LIB"
 
+# Linux/macOS 发行目录不再放未压缩的 .so：压成 .deflate（221 KB → 约 90 KB），
+# 运行时由 NativeCore 解到缓存目录再 System.load。
+python3 "$ROOT/scripts/deflate.py" "$DIST/linux/$LIB" "$DIST/linux/$LIB.deflate"
+rm -f "$DIST/linux/$LIB"
+
 echo "== [2/5] 编译 Java（--release 8 -g:none） =="
 CLASSES="$BUILD/classes"
 rm -rf "$CLASSES"
@@ -121,7 +126,7 @@ if [[ "$DO_EXE" -eq 1 ]]; then
         L4J="$BUILD/launch4j"
         sed -e "s|<jar>launcher.exe.jar</jar>|<jar>$BUILD/launcher.exe.jar</jar>|" \
             -e "s|<outfile>忘却的旋律.exe</outfile>|<outfile>$DIST/windows/忘却的旋律.exe</outfile>|" \
-            -e "s|<icon>assets/original/mclauncher.ico</icon>|<icon>$ROOT/assets/original/mclauncher.ico</icon>|" \
+            -e "s|<icon>assets/original/mclauncher.ico</icon>|<icon>$ROOT/assets/icon/mclauncher.ico</icon>|" \
             "$ROOT/scripts/launch4j-single.xml" > "$BUILD/launch4j-single.xml"
         java -cp "$L4J/launch4j.jar:$L4J/launch4j-core.jar:$L4J/lib/xstream.jar:$L4J/lib/xmlpull.jar:$L4J/lib/kxml2.jar" \
             net.sf.launch4j.Main "$BUILD/launch4j-single.xml" 2>&1 \
@@ -147,7 +152,7 @@ if [[ -f "$DIST/windows/忘却的旋律.exe" ]]; then
     WIN_TOTAL=$((WIN_TOTAL + SZ))
     printf "%-34s %10s B\n" "dist/windows/忘却的旋律.exe" "$SZ"
 fi
-for f in "launcher.jar" "$LIB" "run.sh"; do
+for f in "launcher.jar" "$LIB.deflate" "run.sh"; do
     if [[ -f "$DIST/linux/$f" ]]; then
         SZ=$(size_of "$DIST/linux/$f")
         LINUX_TOTAL=$((LINUX_TOTAL + SZ))

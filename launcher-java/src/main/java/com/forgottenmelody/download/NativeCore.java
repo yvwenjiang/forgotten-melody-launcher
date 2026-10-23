@@ -58,10 +58,62 @@ public final class NativeCore {
                     System.load(candidate.getAbsolutePath());
                     return true;
                 }
+                // Linux/macOS 发行目录用压缩形式存放（体积约 1/2.4）。
+                File packed = new File(candidate.getPath() + ".deflate");
+                if (packed.isFile()) {
+                    File unpacked = inflateToCache(packed, mapped);
+                    if (unpacked != null) {
+                        System.load(unpacked.getAbsolutePath());
+                        return true;
+                    }
+                }
             }
             return false;
         } catch (Throwable ignored) {
             return false;
+        }
+    }
+
+    /** 把 {@code .deflate} 压缩的原生库解到缓存目录，返回可加载的文件。 */
+    private static File inflateToCache(File packed, String mapped) {
+        java.io.InputStream in = null;
+        try {
+            File dir = new File(com.forgottenmelody.mc.Paths.cache(),
+                    "native" + File.separator + mapped.replace('.', '_'));
+            if (!dir.isDirectory() && !dir.mkdirs() && !dir.isDirectory()) {
+                return null;
+            }
+            File target = new File(dir, mapped);
+            if (target.isFile() && target.length() > 0) {
+                return target;
+            }
+            in = new java.util.zip.InflaterInputStream(new java.io.FileInputStream(packed));
+            File tmp = new File(dir, mapped + ".tmp");
+            java.io.OutputStream out = new java.io.FileOutputStream(tmp);
+            try {
+                byte[] buf = new byte[65536];
+                int n;
+                while ((n = in.read(buf)) > 0) {
+                    out.write(buf, 0, n);
+                }
+            } finally {
+                out.close();
+            }
+            if (!tmp.renameTo(target)) {
+                tmp.delete();
+                return target.isFile() ? target : null;
+            }
+            return target;
+        } catch (Throwable ignored) {
+            return null;
+        } finally {
+            if (in != null) {
+                try {
+                    in.close();
+                } catch (Exception ignored) {
+                    // 忽略。
+                }
+            }
         }
     }
 
@@ -73,7 +125,14 @@ public final class NativeCore {
         String mapped = System.mapLibraryName("mc_download");
         java.io.InputStream in = null;
         try {
-            in = NativeCore.class.getResourceAsStream("/native/" + mapped);
+            // 打包脚本把原生库预先 deflate 成 native/<name>.deflate（体积更小），
+            // 老格式 native/<name> 原样保留兼容。
+            in = NativeCore.class.getResourceAsStream("/native/" + mapped + ".deflate");
+            if (in != null) {
+                in = new java.util.zip.InflaterInputStream(in);
+            } else {
+                in = NativeCore.class.getResourceAsStream("/native/" + mapped);
+            }
             if (in == null) {
                 return false;
             }

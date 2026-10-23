@@ -52,6 +52,9 @@ public final class FileDownloader {
         HttpUtil.downloadToFile(url, dest, progress, cancel);
     }
 
+    /** 原生下载无进展多久后判定卡死（毫秒）。 */
+    private static final long STALL_TIMEOUT_MS = 120000L;
+
     private enum NativeOutcome {
         OK, FAILED, NOT_STARTED
     }
@@ -63,10 +66,14 @@ public final class FileDownloader {
         final CountDownLatch latch = new CountDownLatch(1);
         final AtomicBoolean ok = new AtomicBoolean(false);
         final AtomicBoolean started = new AtomicBoolean(false);
+        // 进度时间戳：用于检测「Rust 线程没结束也不再回调」的僵死状态。
+        final java.util.concurrent.atomic.AtomicLong lastActivity =
+                new java.util.concurrent.atomic.AtomicLong(System.currentTimeMillis());
         final DownloadTask task = new DownloadTask(url, dest.getAbsolutePath(), segments);
         task.setListener(new DownloadTask.Listener() {
             @Override
             public void onProgress(long downloaded, long total) {
+                lastActivity.set(System.currentTimeMillis());
                 if (progress != null) {
                     progress.onProgress(downloaded, total);
                 }
@@ -99,6 +106,12 @@ public final class FileDownloader {
         while (!latch.await(250, TimeUnit.MILLISECONDS)) {
             if (cancel != null && cancel.isCancelled()) {
                 task.cancel();
+            }
+            // 120 秒没有任何进展就认为原生下载卡死：主动取消并回退，避免
+            // 后台线程永久挂在 while 循环里（界面表现为「卡在准备启动」）。
+            if (System.currentTimeMillis() - lastActivity.get() > STALL_TIMEOUT_MS) {
+                task.cancel();
+                return NativeOutcome.FAILED;
             }
         }
         return ok.get() ? NativeOutcome.OK : NativeOutcome.FAILED;

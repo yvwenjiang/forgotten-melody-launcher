@@ -386,14 +386,10 @@ public final class Modpack {
         writeVersionJson(gameDir, result.packId, result.loaderVersionId);
 
         if (files != null) {
-            List<BulkDownload.Item> items = new ArrayList<BulkDownload.Item>();
-            long total = files.size();
-            long done = 0;
+            // 每个文件都要向 CurseForge 解析一次真实下载地址：串行解析在 200+ 模组的
+            // 整合包上会多花几十秒，这里改成并发解析（8 路），再统一并发下载。
+            final List<long[]> wanted = new ArrayList<long[]>();
             for (Object o : files) {
-                if (cancelled(cancel)) {
-                    throw new IOException("已取消安装");
-                }
-                done++;
                 Map<String, Object> fm = Json.obj(o);
                 if (fm == null) {
                     continue;
@@ -403,9 +399,56 @@ public final class Modpack {
                 if (projectId <= 0 || fileId <= 0) {
                     continue;
                 }
-                CurseForge.FileRef ref = CurseForge.resolve(apiKey, projectId, fileId);
+                wanted.add(new long[]{projectId, fileId});
+            }
+            status(l, "正在解析 " + wanted.size() + " 个文件的下载地址…");
+            final CurseForge.FileRef[] refs = new CurseForge.FileRef[wanted.size()];
+            final java.util.concurrent.atomic.AtomicInteger cursor =
+                    new java.util.concurrent.atomic.AtomicInteger(0);
+            final java.util.concurrent.atomic.AtomicInteger resolved =
+                    new java.util.concurrent.atomic.AtomicInteger(0);
+            int resolvers = Math.max(2, Math.min(8, wanted.size()));
+            List<Thread> pool = new ArrayList<Thread>();
+            for (int i = 0; i < resolvers; i++) {
+                Thread thread = new Thread(new Runnable() {
+                    @Override
+                    public void run() {
+                        int index;
+                        while ((index = cursor.getAndIncrement()) < wanted.size()) {
+                            if (cancelled(cancel)) {
+                                return;
+                            }
+                            long[] ids = wanted.get(index);
+                            try {
+                                refs[index] = CurseForge.resolve(apiKey, ids[0], ids[1]);
+                            } catch (Exception ignored) {
+                                refs[index] = null;
+                            }
+                            progress(l, resolved.incrementAndGet(), wanted.size());
+                        }
+                    }
+                }, "cf-resolve");
+                thread.setDaemon(true);
+                pool.add(thread);
+                thread.start();
+            }
+            for (Thread thread : pool) {
+                try {
+                    thread.join();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    break;
+                }
+            }
+            if (cancelled(cancel)) {
+                throw new IOException("已取消安装");
+            }
+            List<BulkDownload.Item> items = new ArrayList<BulkDownload.Item>();
+            for (int i = 0; i < refs.length; i++) {
+                CurseForge.FileRef ref = refs[i];
                 if (ref == null) {
-                    log(l, "跳过（作者关闭了第三方下载）：project=" + projectId + " file=" + fileId);
+                    long[] ids = wanted.get(i);
+                    log(l, "跳过（作者关闭了第三方下载）：project=" + ids[0] + " file=" + ids[1]);
                     continue;
                 }
                 File dest = new File(new File(result.instanceDir, "mods"),
@@ -414,7 +457,6 @@ public final class Modpack {
                 item.label = ref.fileName;
                 item.checkJar = true;
                 items.add(item);
-                progress(l, done, total);
             }
             status(l, "正在并行下载 " + items.size() + " 个文件…");
             BulkDownload.fetch(items, downloadThreads(segments), new HttpUtil.ProgressCallback() {
@@ -852,8 +894,9 @@ public final class Modpack {
     }
 
     /** 多文件并发数：按分段数缩放，限制在 2–8。 */
+    /** 整合包内多为小文件，并发开大一些（网络等待占主导，16 路仍很安全）。 */
     static int downloadThreads(int segments) {
-        return Math.max(2, Math.min(8, segments));
+        return Math.max(6, Math.min(16, segments * 3));
     }
 
     private static boolean cancelled(HttpUtil.CancelCheck cancel) {

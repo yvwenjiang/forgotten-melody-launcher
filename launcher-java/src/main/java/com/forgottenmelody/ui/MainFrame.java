@@ -9,6 +9,7 @@ import com.forgottenmelody.mc.AuthlibInjector;
 import com.forgottenmelody.mc.Compatibility;
 import com.forgottenmelody.mc.DownloadSources;
 import com.forgottenmelody.mc.Isolation;
+import com.forgottenmelody.mc.JavaDownloader;
 import com.forgottenmelody.mc.JavaRuntime;
 import com.forgottenmelody.mc.LogAnalyzer;
 import com.forgottenmelody.mc.MinecraftLauncher;
@@ -16,6 +17,7 @@ import com.forgottenmelody.mc.Mods;
 
 import javax.imageio.ImageIO;
 import javax.swing.BorderFactory;
+import javax.swing.JButton;
 import javax.swing.JComponent;
 import javax.swing.JFrame;
 import javax.swing.JLabel;
@@ -113,6 +115,8 @@ public final class MainFrame extends JFrame {
         setMinimumSize(new Dimension(880, 560));
         setLocationRelativeTo(null);
         versionCombo.addItem("正在扫描版本…");
+        // 启动即后台扫描本机 Java：真正点「启动游戏」时不必再等探测（避免界面卡顿）。
+        JavaRuntime.warmUp();
         loadConfig();
         refreshAccounts();
         refreshInstalledVersions();
@@ -688,29 +692,122 @@ public final class MainFrame extends JFrame {
             setStatus("请先选择游戏版本", Theme.STATUS_ERROR);
             return;
         }
-        if (current == null) {
+        final Account account = current;
+        if (account == null) {
             setStatus("请先添加账户", Theme.STATUS_ERROR);
             openAccounts();
             return;
         }
 
-        // 每个实例可以单独指定 Java；未指定时依次回退到启动设置、当前 JVM、自动检测。
-        int required = Compatibility.requiredJava(gameDir, version);
+        startBusy("正在检查运行环境…");
+        stoppingGame = false;
+        // Java 探测 / 兼容性检查 / 外置登录组件下载都可能联网或起子进程，
+        // 一律放到后台线程，EDT 只负责弹框和更新状态（否则会「概率性卡死」）。
+        workers.submit(new Runnable() {
+            @Override
+            public void run() {
+                LaunchPrep prep;
+                try {
+                    prep = prepareLaunch(version, account);
+                } catch (final Exception ex) {
+                    SwingUtilities.invokeLater(new Runnable() {
+                        @Override
+                        public void run() {
+                            endBusy();
+                            setStatus("启动前检查失败：" + brief(ex.getMessage()), Theme.STATUS_ERROR);
+                            log("启动前检查失败：" + ex.getMessage());
+                        }
+                    });
+                    return;
+                }
+                final LaunchPrep result = prep;
+                SwingUtilities.invokeLater(new Runnable() {
+                    @Override
+                    public void run() {
+                        continueLaunch(version, account, result);
+                    }
+                });
+            }
+        });
+    }
+
+    /** 后台阶段产出的启动参数。 */
+    private static final class LaunchPrep {
+        JavaRuntime java;
+        Compatibility.Report report;
+        int requiredJava;
+        String authlibInjector = "";
+        String authlibError;
+    }
+
+    /** 后台：选 Java、跑兼容性检查、准备外置登录组件。 */
+    private LaunchPrep prepareLaunch(String version, Account account) throws Exception {
+        LaunchPrep prep = new LaunchPrep();
+        prep.requiredJava = Compatibility.requiredJava(gameDir, version);
         String configured = config.getJavaForVersion(version);
         if (configured == null || configured.trim().isEmpty()) {
             configured = config.getJavaPath();
         }
-        final JavaRuntime java = JavaRuntime.forVersion(configured, required);
-        final Compatibility.Report report = Compatibility.check(
-                gameDir, version, java, config.getMemoryMb());
+        // 有必要时才等一次完整扫描；配置了路径的直接探测即可。
+        if (configured == null || configured.trim().isEmpty()) {
+            JavaRuntime.detectAllBlocking(12000L);
+        } else {
+            JavaRuntime.warmUp();
+        }
+        prep.java = JavaRuntime.forVersion(configured, prep.requiredJava);
+        prep.report = Compatibility.check(gameDir, version, prep.java, config.getMemoryMb());
+        String server = account.server;
+        if (server != null && !server.trim().isEmpty()) {
+            try {
+                prep.authlibInjector = AuthlibInjector.ensure().getAbsolutePath();
+            } catch (IOException e) {
+                prep.authlibError = e.getMessage();
+            }
+        }
+        return prep;
+    }
+
+    /** EDT：展示检查结果，必要时提示自动下载 Java，然后真正启动。 */
+    private void continueLaunch(final String version, final Account account, final LaunchPrep prep) {
+        final Compatibility.Report report = prep.report;
         log("兼容性检查：" + report.summary());
         for (Compatibility.Issue issue : report.issues) {
             log(issue.toString());
         }
+        if (prep.authlibError != null) {
+            endBusy();
+            setStatus("外置登录组件下载失败", Theme.STATUS_ERROR);
+            new MessageDialog(this, "外置登录组件下载失败",
+                    prep.authlibError + "\n\n请检查网络后重试，或改用离线 / 微软账号。", true)
+                    .setVisible(true);
+            return;
+        }
+        // Java 缺失或版本过低：主动提示自动下载（Adoptium / Mojang 运行时）。
+        if (prep.requiredJava > 0
+                && (prep.java == null || prep.java.major < prep.requiredJava)) {
+            final int target = prep.requiredJava;
+            endBusy();
+            boolean go = ConfirmDialog.ask(this, "需要安装 Java " + target,
+                    "该版本需要 Java " + target + " 或更高版本，"
+                            + (prep.java == null ? "当前没有可用的 Java。"
+                                    : "当前只有 Java " + prep.java.major + "。")
+                            + "\n\n要现在自动下载 Java " + target + " 吗？"
+                            + "（约 40–80 MB，下载后自动继续启动）", "自动下载");
+            if (!go) {
+                setStatus("已取消：缺少 Java " + target, Theme.STATUS_ERROR);
+                openJavaManager();
+                return;
+            }
+            autoDownloadJava(version, account, target);
+            return;
+        }
+        if (prep.java != null) {
+            log("使用 Java " + prep.java.major + "：" + prep.java.path);
+        }
         if (report.hasError()) {
             String hint = "\n\n可在「切换版本 → 实例设置」中为该版本单独指定 Java。";
             if (report.overrideable()) {
-                // Java 版本偏差一类问题允许用户自行承担风险继续，客户端缺失等硬错误不允许。
+                endBusy();
                 boolean go = ConfirmDialog.ask(this, "兼容性检查未通过",
                         report.text() + hint + "\n\n仍然尝试启动吗？", "仍然启动");
                 if (!go) {
@@ -720,6 +817,7 @@ public final class MainFrame extends JFrame {
                 }
                 log("用户选择忽略兼容性错误继续启动");
             } else {
+                endBusy();
                 setStatus(report.summary(), Theme.STATUS_ERROR);
                 RepairDialog.show(this, config, gameDir, version, "兼容性检查未通过",
                         report.text() + hint, null, new Runnable() {
@@ -730,13 +828,112 @@ public final class MainFrame extends JFrame {
                         });
                 return;
             }
-        }
-        if (report.hasWarning()) {
+        } else if (report.hasWarning()) {
             setStatus(report.summary(), Theme.STATUS_BUSY);
             log("兼容性提示共 " + report.warnings() + " 条（不阻止启动）");
         }
+        startGame(version, account, prep.java, prep.authlibInjector);
+    }
 
-        final AuthResult auth = current.toAuthResult();
+    /** EDT：后台下载 Java（带进度条），完成后再走一次完整的启动流程。 */
+    private void autoDownloadJava(final String version, final Account account, final int major) {
+        endBusy();
+        final ProgressPanel panel = new ProgressPanel();
+        final javax.swing.JDialog dialog = new javax.swing.JDialog(this, "正在下载 Java " + major, false);
+        final JButton cancelButton = new JButton("取消");
+        final java.util.concurrent.atomic.AtomicBoolean cancelled =
+                new java.util.concurrent.atomic.AtomicBoolean(false);
+        cancelButton.addActionListener(e -> {
+            cancelled.set(true);
+            cancelButton.setEnabled(false);
+            panel.setStatus("正在取消…");
+        });
+        JPanel south = new JPanel(new java.awt.FlowLayout(java.awt.FlowLayout.RIGHT));
+        south.add(cancelButton);
+        JPanel wrap = new JPanel(new BorderLayout(0, 6));
+        wrap.setBorder(BorderFactory.createEmptyBorder(12, 14, 10, 14));
+        wrap.add(panel, BorderLayout.CENTER);
+        wrap.add(south, BorderLayout.SOUTH);
+        dialog.setContentPane(wrap);
+        panel.setStatus("正在连接 Adoptium…");
+        dialog.pack();
+        dialog.setLocationRelativeTo(this);
+        dialog.setVisible(true);
+        workers.submit(new Runnable() {
+            @Override
+            public void run() {
+                String error = null;
+                try {
+                    JavaDownloader.download(major, new JavaDownloader.Listener() {
+                        @Override
+                        public void onStatus(final String text) {
+                            SwingUtilities.invokeLater(new Runnable() {
+                                @Override
+                                public void run() {
+                                    panel.setStatus(text);
+                                }
+                            });
+                        }
+
+                        @Override
+                        public void onProgress(final long done, final long total) {
+                            SwingUtilities.invokeLater(new Runnable() {
+                                @Override
+                                public void run() {
+                                    panel.setProgress(done, total);
+                                }
+                            });
+                        }
+
+                        @Override
+                        public void onLog(final String line) {
+                            log(line);
+                        }
+                    }, new HttpUtil.CancelCheck() {
+                        @Override
+                        public boolean isCancelled() {
+                            return cancelled.get();
+                        }
+                    });
+                } catch (Exception e) {
+                    error = e.getMessage();
+                }
+                final String fail = error;
+                SwingUtilities.invokeLater(new Runnable() {
+                    @Override
+                    public void run() {
+                        dialog.dispose();
+                        if (fail != null) {
+                            setStatus("Java " + major + " 下载失败", Theme.STATUS_ERROR);
+                            boolean retry = ConfirmDialog.ask(MainFrame.this, "Java 下载失败",
+                                    fail + "\n\n可以打开「Java 管理」重新下载，或手动选择已安装的 Java。",
+                                    "打开 Java 管理");
+                            if (retry) {
+                                openJavaManager();
+                            }
+                            return;
+                        }
+                        if (cancelled.get()) {
+                            setStatus("已取消 Java 下载", Theme.STATUS_ERROR);
+                            return;
+                        }
+                        log("Java " + major + " 下载完成，重新检查后启动");
+                        doLaunch();
+                    }
+                });
+            }
+        });
+    }
+
+    /** 打开 Java 运行时管理面板（多版本下载 / 删除 / 设为默认）。 */
+    void openJavaManager() {
+        new JavaDialog(this, config).setVisible(true);
+    }
+
+    /** 组装并启动游戏进程（后台线程）。 */
+    private void startGame(final String version, final Account account, final JavaRuntime java,
+                           final String authlibInjector) {
+        final AuthResult auth = account.toAuthResult();
         final MinecraftLauncher.Config cfg = new MinecraftLauncher.Config();
         cfg.gameDir = gameDir;
         cfg.javaPath = java == null ? config.getJavaPath() : java.path;
@@ -750,23 +947,12 @@ public final class MainFrame extends JFrame {
         cfg.auth = auth;
         cfg.authlibServer = auth.authlibServer == null ? "" : auth.authlibServer;
         if (!cfg.authlibServer.isEmpty()) {
-            try {
-                cfg.authlibInjector = AuthlibInjector.ensure().getAbsolutePath();
-                log("外置登录：authlib-injector = " + cfg.authlibInjector + " → " + cfg.authlibServer);
-            } catch (IOException e) {
-                setStatus("外置登录组件下载失败", Theme.STATUS_ERROR);
-                new MessageDialog(this, "外置登录组件下载失败",
-                        e.getMessage() + "\n\n请检查网络后重试，或改用离线 / 微软账号。", true)
-                        .setVisible(true);
-                return;
-            }
+            cfg.authlibInjector = authlibInjector;
+            log("外置登录：authlib-injector = " + authlibInjector + " → " + cfg.authlibServer);
         }
         cfg.source = DownloadSources.byId(config.getDownloadSource());
         config.setVersion(version);
         config.save();
-        if (java != null) {
-            log("使用 Java " + java.major + "：" + java.path);
-        }
         if (cfg.instanceDir != null && !cfg.instanceDir.equals(gameDir)) {
             log("版本隔离（" + Isolation.label(config.getIsolation()) + "）："
                     + cfg.instanceDir.getAbsolutePath());
@@ -774,7 +960,6 @@ public final class MainFrame extends JFrame {
                     + "如需全部共享，可在「启动设置 → 版本隔离」切换。");
         }
         startBusy("准备启动 " + version + " …");
-        stoppingGame = false;
         workers.submit(new Runnable() {
             @Override
             public void run() {

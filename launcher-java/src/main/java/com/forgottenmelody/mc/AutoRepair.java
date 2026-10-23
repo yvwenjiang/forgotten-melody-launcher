@@ -36,7 +36,7 @@ public final class AutoRepair {
 
         @Override
         public String toString() {
-            return (ok ? "✔ " : "✘ ") + name + (detail == null || detail.isEmpty()
+            return (ok ? "[OK] " : "[X] ") + name + (detail == null || detail.isEmpty()
                     ? "" : "：" + detail);
         }
     }
