@@ -10,8 +10,11 @@ import com.forgottenmelody.mc.Compatibility;
 import com.forgottenmelody.mc.DownloadSources;
 import com.forgottenmelody.mc.Isolation;
 import com.forgottenmelody.mc.JavaDownloader;
+import com.forgottenmelody.mc.JavaMemory;
+import com.forgottenmelody.mc.JavaPlan;
 import com.forgottenmelody.mc.JavaRuntime;
 import com.forgottenmelody.mc.LogAnalyzer;
+import com.forgottenmelody.mc.LaunchScript;
 import com.forgottenmelody.mc.MinecraftLauncher;
 import com.forgottenmelody.mc.Mods;
 
@@ -94,6 +97,9 @@ public final class MainFrame extends JFrame {
     private volatile long lastProgressUi;
     private volatile boolean busy;
     private volatile MinecraftLauncher.LaunchHandle activeGame;
+    /** 最近一次启动使用的 Java / 版本（游戏退出后写入经验库）。 */
+    private String lastLaunchJava = "";
+    private String lastLaunchVersion = "";
     private volatile boolean stoppingGame;
 
     private final ExecutorService workers = Executors.newCachedThreadPool(new ThreadFactory() {
@@ -735,6 +741,7 @@ public final class MainFrame extends JFrame {
     private static final class LaunchPrep {
         JavaRuntime java;
         Compatibility.Report report;
+        JavaPlan plan;
         int requiredJava;
         String authlibInjector = "";
         String authlibError;
@@ -743,7 +750,9 @@ public final class MainFrame extends JFrame {
     /** 后台：选 Java、跑兼容性检查、准备外置登录组件。 */
     private LaunchPrep prepareLaunch(String version, Account account) throws Exception {
         LaunchPrep prep = new LaunchPrep();
-        prep.requiredJava = Compatibility.requiredJava(gameDir, version);
+        // 更智能的 Java 选择：版本 JSON 声明 + 加载器规则 + 模组 depends.java + 经验库
+        prep.plan = JavaPlan.forInstance(gameDir, version);
+        prep.requiredJava = prep.plan.required;
         String configured = config.getJavaForVersion(version);
         if (configured == null || configured.trim().isEmpty()) {
             configured = config.getJavaPath();
@@ -754,7 +763,7 @@ public final class MainFrame extends JFrame {
         } else {
             JavaRuntime.warmUp();
         }
-        prep.java = JavaRuntime.forVersion(configured, prep.requiredJava);
+        prep.java = prep.plan.pick(configured);
         prep.report = Compatibility.check(gameDir, version, prep.java, config.getMemoryMb());
         String server = account.server;
         if (server != null && !server.trim().isEmpty()) {
@@ -770,6 +779,12 @@ public final class MainFrame extends JFrame {
     /** EDT：展示检查结果，必要时提示自动下载 Java，然后真正启动。 */
     private void continueLaunch(final String version, final Account account, final LaunchPrep prep) {
         final Compatibility.Report report = prep.report;
+        if (prep.plan != null) {
+            log("Java 需求：" + prep.plan.summary());
+            for (String reason : prep.plan.reasons) {
+                log("  · " + reason);
+            }
+        }
         log("兼容性检查：" + report.summary());
         for (Compatibility.Issue issue : report.issues) {
             log(issue.toString());
@@ -802,7 +817,7 @@ public final class MainFrame extends JFrame {
             return;
         }
         if (prep.java != null) {
-            log("使用 Java " + prep.java.major + "：" + prep.java.path);
+            log("使用 Java " + prep.java.major + "（" + prep.java.vendor + "）：" + prep.java.path);
         }
         if (report.hasError()) {
             String hint = "\n\n可在「切换版本 → 实例设置」中为该版本单独指定 Java。";
@@ -951,6 +966,8 @@ public final class MainFrame extends JFrame {
             log("外置登录：authlib-injector = " + authlibInjector + " → " + cfg.authlibServer);
         }
         cfg.source = DownloadSources.byId(config.getDownloadSource());
+        lastLaunchJava = cfg.javaPath;
+        lastLaunchVersion = version;
         config.setVersion(version);
         config.save();
         if (cfg.instanceDir != null && !cfg.instanceDir.equals(gameDir)) {
@@ -1040,10 +1057,20 @@ public final class MainFrame extends JFrame {
                 for (String line : handle.tail(12)) {
                     tail.append(line).append('\n');
                 }
+                final String exitVersion = lastLaunchVersion == null ? config.getVersion() : lastLaunchVersion;
+                final String exitJava = lastLaunchJava;
                 if (code != 0) {
                     setStatus("游戏异常退出（代码 " + code + "）", Theme.STATUS_ERROR);
                     log("游戏异常退出（代码 " + code + "），最近输出：\n" + tail);
                     String combined = tail + "\n" + readGameLog();
+                    int learned = JavaMemory.learnFromLog(exitVersion, combined);
+                    if (learned > 0) {
+                        log("经验库：从崩溃日志学到该实例需要 Java " + learned
+                                + "，下次启动会自动选择更高的 Java");
+                    } else if (!combined.contains("UnsupportedClassVersionError")) {
+                        // JVM 正常起来了（只是模组/游戏崩了），这个 Java 可以继续用
+                        JavaMemory.recordGood(exitVersion, exitJava);
+                    }
                     String analysis = LogAnalyzer.report(LogAnalyzer.analyze(combined),
                             LogAnalyzer.rootCauseLine(combined));
                     java.util.List<LogAnalyzer.Finding> findings = LogAnalyzer.analyze(combined);
@@ -1057,6 +1084,7 @@ public final class MainFrame extends JFrame {
                                 }
                             });
                 } else {
+                    JavaMemory.recordGood(exitVersion, exitJava);
                     setStatus("游戏已退出", Theme.STATUS_OK);
                     log("游戏已退出（代码 0）");
                 }
@@ -1290,6 +1318,25 @@ public final class MainFrame extends JFrame {
             new DownloadDialog(this, config).setVisible(true);
         } catch (Throwable t) {
             reportOpenFailure("下载工具", t);
+        }
+    }
+
+    /** 2014 界面的「生成启动脚本」入口：用当前选中版本与当前账户。 */
+    void openLaunchScriptFromRetro() {
+        openLaunchScript();
+    }
+
+    /** 生成启动脚本（现代界面菜单/2014 卡片共用）。 */
+    private void openLaunchScript() {
+        String version = selectedVersion();
+        if (version == null) {
+            setStatus("请先选择游戏版本", Theme.STATUS_ERROR);
+            return;
+        }
+        try {
+            new LaunchScriptDialog(this, config, gameDir, version, current).setVisible(true);
+        } catch (Throwable t) {
+            reportOpenFailure("启动脚本", t);
         }
     }
 

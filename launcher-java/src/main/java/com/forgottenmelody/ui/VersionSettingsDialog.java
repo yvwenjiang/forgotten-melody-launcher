@@ -2,6 +2,8 @@ package com.forgottenmelody.ui;
 
 import com.forgottenmelody.config.ConfigStore;
 import com.forgottenmelody.mc.Compatibility;
+import com.forgottenmelody.mc.JavaMemory;
+import com.forgottenmelody.mc.JavaPlan;
 import com.forgottenmelody.mc.JavaRuntime;
 
 import javax.swing.BorderFactory;
@@ -106,8 +108,18 @@ public final class VersionSettingsDialog extends JDialog {
         browse.addActionListener(e -> browseJava());
         JButton check = Skin.button("重新检查", false);
         check.addActionListener(e -> updateReport());
+        JButton auto = Skin.button("重新自动选择", false);
+        auto.setToolTipText("清除该实例的 Java 经验记录（上次可用/崩溃学到的版本），重新按规则挑选");
+        auto.addActionListener(e -> {
+            JavaMemory.forget(versionId);
+            config.setJavaForVersion(versionId, "");
+            initialJava = "";
+            reload();
+            updateReport();
+        });
         buttons.add(browse);
         buttons.add(check);
+        buttons.add(auto);
         form.add(buttons, c);
 
         c.gridx = 0;

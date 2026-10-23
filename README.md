@@ -329,6 +329,27 @@ Java（含启动器下载的），可一键设默认或打开安装目录。2014
   微软雅黑等中文字体没有这个字形；改为 `RetroFrame` 里用 Java2D 画两条圆头线。
   同类风险符号一并替换：`✖/⚠/✔/✘` → `[X]/[!]/[OK]`、列表里的 `⚠` → 「（未完成）」前缀。
 
+**更智能的 Java 自动选择**（v4.8.0）
+- `mc.JavaPlan`：把「版本 JSON 声明 / 加载器规则 / 模组 `depends.java` / 经验库」合成一个
+  需求（`required`）+ 建议上限（`maxSuggested`），并给出可读理由；选择时取
+  「满足要求的最低主版本」，避免用 Java 21 去跑 1.16.5 的 Forge。
+- `mc.JavaMemory`：`~/.forgotten-melody/java-learn.json` 记录每个实例的
+  「学到的最低 Java」与「上次成功使用的 Java」；启动崩溃日志里出现
+  `UnsupportedClassVersionError … class file version 61.0` 时自动反推需要的 Java 并升级，
+  下次启动直接换 Java。重复安装产生的 `-2/-3` 副本共享同一份经验。
+- 实测：`1.16.5-forge-*` → 8、`1.19.2-forge-*` → 17、`1.20.1-neoforge-*` → 17、
+  `1.21-neoforge-*` → 21；`fabric.mod.json` 的 `">=21 <23"` 取下界 21（不是 23）。
+
+**启动脚本生成**（v4.8.0）
+- `mc.LaunchScript` 把 `MinecraftLauncher.prepare()` 的命令固化成 `.bat` / `.sh`：
+  Windows 侧 UTF-8 + `chcp 65001` + CRLF + `%` 转义 + 多 Java 候选；
+  Unix 侧 LF + POSIX 单引号转义 + 可执行位。
+- 类路径超过 7000 字符时生成 pathing jar（`Class-Path` 里用 `file:` URL，
+  空格转成 `%20`），`-cp` 只剩一个参数，绕开 Windows 8191 上限。实测
+  `java -cp <pathing.jar> Hello` 能正常加载目标类。
+- 真机验证：生成的 `.bat` 在 Windows `cmd.exe`（Wine）里跑通
+  ——打印「使用 Java: …」并执行 `java -version`，含空格/中文路径参数均正确。
+
 **Windows：部分环境下「下载页面打不开」**（v4.7.0 修复）
 - 现象：1366×768 笔记本常见 125%–150% 缩放，逻辑分辨率只有 1093×614 / 911×512；
   而「版本管理 / 下载」的最小尺寸是 960×570、「模组和整合包」880×690，2014 界面更硬编码
@@ -528,50 +549,34 @@ Launch4j 不用安装 —— `scripts/get-launch4j.sh` 会从 Maven Central 下�
 `%USERPROFILE%\.forgotten-melody\cache\native\` 并 `System.load`，
 因此分发时只需要一个 exe，不需要 JAR/DLL 同目录。
 
-**自带 Java 运行时版（38 MB zip，目标机器免装 Java）**
+**启动脚本生成 / 智能 Java 选择**
 
-```bash
-./scripts/build.sh              # 先生成 build/launcher.exe.jar
-./scripts/build-bundled.sh      # 下载 Zulu 17 JRE → 组装 → 打 zip
-```
+启动器内不再内置「自带 JRE」或「GraalVM 原生」两种发行版（体积/性能都不划算）；
+需要脱离启动器启动时，用**生成启动脚本**功能：
 
-| 文件 | 说明 |
-|---|---|
-| `dist/windows-bundled/忘却的旋律.exe` | 与单文件版同一个 EXE（JAR + DLL 内嵌） |
-| `dist/windows-bundled/runtime/` | Zulu 17 JRE（Windows x64，已删 CDS 归档与 `*.lib`，104 MB） |
-| `dist/忘却的旋律-内置Java17-win64.zip` | 上面两者的 zip（**38,053,706 B ≈ 36 MB**） |
+- 入口：「版本管理 → 生成启动脚本…」（2014 界面在「更新及下载」卡片底部）；
+- 命令来自 `MinecraftLauncher.prepare()`，与启动器实际启动**完全一致**
+  （继承链合并、natives、authlib-injector、新旧参数都在内）；
+- 一次生成两种目标：`.bat`（Windows，UTF-8 + `chcp 65001` + CRLF）与
+  `.sh`（Linux/macOS，LF，自动加可执行位），可保存或复制；
+- 脚本内写**多个 Java 候选**（生成时选中的 → 同目录 javaw → 启动器自己的 JVM →
+  `JAVA_HOME` → `PATH`），换机器也能跑；
+- 类路径超过 Windows 8191 字符上限时，自动生成 **pathing jar**
+  （只含 `Class-Path` 清单的 jar，`-cp` 只留一个参数）。
 
-Launch4j 用 `scripts/launch4j-bundled.xml`：`<path>runtime</path>` +
-`<bundledJre64Bit>true</bundledJre64Bit>` + `<bundledJreAsFallback>false</bundledJreAsFallback>`，
-即**只用**随包 JRE，不依赖系统 Java。JRE 来源见 `scripts/get-windows-jre.sh`
-（Azul Zulu 17，GPLv2+CE，可再分发；固定 URL + sha256 校验）。
+Java 自动选择升级为 `mc.JavaPlan` + `mc.JavaMemory`：
+1. 版本 JSON 的 `javaVersion.majorVersion`（沿 `inheritsFrom` 链）；
+2. 加载器规则：NeoForge 1.20.5+ → 21、1.20.1 → 17；Forge 1.18+ → 17、1.17 → 16、
+   LaunchWrapper 时代 → 8；Fabric/Quilt 交给版本 JSON；
+3. 模组声明：扫实例 `mods/*.jar` 里 `fabric.mod.json` / `quilt.mod.json` 的
+   `depends.java`（`">=17"`、`">=21 <23"`，按下界算）；
+4. 经验库 `~/.forgotten-melody/java-learn.json`：上次 `UnsupportedClassVersionError`
+   的 class 版本反推需要的主版本（61→17、65→21），以及每个实例「上次成功用过的 Java」；
+5. 选择策略：用户显式指定（满足要求时优先）→ 经验库里可用的 → **满足要求的最低主版本**
+   （避免用 Java 21 启动 1.16.5 Forge）→ 都没有就取机器上最高的并提示一键下载。
 
-**GraalVM 原生版（实验，免 JVM）**
-
-```bash
-export GRAALVM_HOME=/path/to/graalvm     # GraalVM 21+（自带 native-image）
-./scripts/build-native.sh                # Linux/macOS
-# Windows（必须在 Windows 上跑，要求 VS 生成工具 / MSVC）：
-.\scripts\build-native.ps1
-```
-
-- 产物在 `build/native-out/`：`forgotten-melody-native(.exe)` + native-image 生成的
-  `libawt*.so` / `libfontmanager.so` 等 **必须同目录**分发；
-- 原生构建**不使用** `classes.bin`（native-image 要求在构建期确定全部类），
-  直接把 `javac` 产物喂给它，`Boot` 打包器不参与；
-- 配置在 `scripts/native-image/`：`reflect-config.json`（`Main` / `OptiFineHeadless` /
-  `NativeBridge` / `NativeCore` / 三种 L&F）、`jni-config.json`（JNI 回调）、
-  `native-image.properties`（`--no-fallback`、`-H:+AddAllCharsets`、
-  `-H:EnableURLProtocols=http,https`、必要时把 `bgskin.jpg`/`mclauncher.png`/`native/*` 打进镜像）；
-- 原生运行时 `NativeCore`/`NativeBridge` 会跳过 `System.loadLibrary`（改为定位绝对路径后
-  `System.load`），因为 SubstrateVM 的 `loadLibraryRelative` 在部分环境会直接 FatalError。
-
-> **已知限制**：GraalVM 的 AWT 支持依赖其自带的 `libawt*.so`。在本机（Arch + GraalVM
-> 21.0.12 / 24.0.2）实测，任何 Swing 原生镜像一启动就报
-> `Fatal error reported via JNI: Could not allocate library name`
-> （连 10 行 `new JFrame()` 的 HelloSwing 也一样），属于 GraalVM 与该 glibc 组合的已知问题，
-> 不是本项目的代码问题。因此本项目**没有随包发布**原生版二进制；流水线与配置已就绪，
-> 在 Windows + 官方支持的 MSVC 环境下执行 `build-native.ps1` 即可产出。
+实例设置里新增「重新自动选择」（清空该实例经验），报告区会显示
+`Java 需求：需要 Java 17+（版本 JSON 声明 Java 17；加载器要求 Java 17；模组 xxx 要求 Java 17）`。
 
 Windows 上的 PowerShell 构建：
 
@@ -583,16 +588,14 @@ Windows 上的 PowerShell 构建：
 **发布前自测**
 
 ```bash
-./scripts/selftest.sh        # 编译、Java 单测 + Rust 15 项、打包 JAR 校验、离屏渲染、收藏页/Java 面板
+./scripts/selftest.sh        # 编译、Java 54 项单测 + Rust 15 项、打包 JAR 校验、离屏渲染
 ```
 
 **Windows 环境冒烟（无需 Windows 机器）**
 
 ```bash
-./scripts/get-windows-jre.sh     # 取一份 Windows x64 JRE（Zulu 17）到 build/windows-runtime
-./scripts/wine-smoke.sh 1        # Wine + Xvfb 下真实构造各下载页面，断言窗口在屏幕内
-./scripts/wine-smoke.sh 1.5      # 150% 缩放（1366×768 笔记本常见）
-./scripts/wine-smoke.sh 2        # 200% 缩放
+WINDOWS_JRE=/path/to/win-jre ./scripts/wine-smoke.sh 1     # 100%
+WINDOWS_JRE=/path/to/win-jre ./scripts/wine-smoke.sh 1.5   # 150% 缩放（1366×768 笔记本常见）
 ```
 
 `tools/WinProbe` 通过 `Boot` 的打包类加载器反射创建
@@ -695,11 +698,11 @@ Windows 上的 PowerShell 构建：
 | --- | --- |
 | 单文件 EXE（内嵌 JAR + DLL） | **621,546 B（607 KB）** |
 | Linux（jar + `.so.deflate` + run.sh） | **542,942 B（530 KB）** |
-| 自带 Java 17 版（EXE + runtime/） | zip **36 MB**（runtime 104 MB 解压后） |
-| GraalVM 原生版（实验） | 可执行文件约 56 MB + `libawt*.so` 若干 |
+两种都在 1 MB 预算内（白皮书硬性目标）。
 
-前两种都在 1 MB 预算内（白皮书硬性目标）；后两种是为了「目标机器完全没有 Java」的另一种
-取舍，单独发布，不参与 1 MB 约束。
+> 说明：v4.6–v4.7 曾提供「自带 JRE」与「GraalVM 原生」两种发行版，实测体积/构建成本都不划算
+> （38 MB / 56 MB 量级、且原生版依赖 GraalVM 的 AWT 支持），v4.8.0 起已移除这两条流水线；
+> 需要脱离启动器启动时改用「生成启动脚本」（一个几 KB 的 .bat/.sh）。
 
 Rust release profile 已启用 `opt-level="z"`、`lto=true`、`codegen-units=1`、
 `panic="abort"`、`strip=true`。

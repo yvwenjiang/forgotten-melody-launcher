@@ -20,17 +20,10 @@ public final class NativeBridge {
         // Windows 分发时 mc_download.dll 必须与 EXE/JAR 同目录；
         // Launch4j 的 chdir=. 保证工作目录正确，System.loadLibrary 可按平台查找。
         boolean ok = false;
-        // 原生镜像里跳过 System.loadLibrary（见 NativeCore 的说明），直接交给 NativeCore。
-        boolean nativeImage = System.getProperty("org.graalvm.nativeimage.imagecode") != null;
-        if (!nativeImage) {
-            try {
-                System.loadLibrary("mc_download");
-                ok = true;
-            } catch (UnsatisfiedLinkError ignored) {
-                ok = false;
-            }
-        }
-        if (!ok) {
+        try {
+            System.loadLibrary("mc_download");
+            ok = true;
+        } catch (UnsatisfiedLinkError first) {
             // 单 EXE 发行时库在 JAR 里，需要先释放到缓存目录；交给 NativeCore 统一处理
             // （否则分段下载永远走 Java 回退，速度只有原生的几分之一）。
             try {

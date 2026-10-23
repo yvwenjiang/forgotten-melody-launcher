@@ -24,30 +24,16 @@ public final class NativeCore {
 
     static {
         boolean loaded = false;
-        // GraalVM native-image 里 System.loadLibrary 会走 NativeLibrarySupport 并调用
-        // 库的 JNI_OnLoad，某些情况下会直接 FatalError（不可捕获）。原生镜像下改为
-        // 先定位绝对路径再 System.load，等价且没有这个问题。
-        if (!isNativeImage()) {
-            try {
-                System.loadLibrary("mc_download");
-                loaded = true;
-            } catch (Throwable ignored) {
-                loaded = false;
-            }
-        }
-        if (!loaded) {
+        try {
+            System.loadLibrary("mc_download");
+            loaded = true;
+        } catch (Throwable ignored) {
             loaded = loadBesideJar();
         }
         if (!loaded) {
             loaded = loadFromJar();
         }
         AVAILABLE = loaded;
-    }
-
-    /** 是否运行在 GraalVM native-image 生成的可执行文件里。 */
-    public static boolean isNativeImage() {
-        String code = System.getProperty("org.graalvm.nativeimage.imagecode");
-        return code != null && !code.isEmpty();
     }
 
     /** 兜底：从 JAR 同目录、{@code native/} 子目录或工作目录加载原生库。 */

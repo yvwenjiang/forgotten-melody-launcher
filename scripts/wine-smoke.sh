@@ -8,18 +8,24 @@
 #   2. 编译 tools/WinProbe（通过 Boot 的打包类加载器反射构造各下载页面）；
 #   3. 在 Xvfb 上以指定 DPI 缩放运行 WinProbe，报告每个窗口的尺寸/位置是否落在屏幕内。
 #
-# 前置：wine、Xvfb、以及一份 Windows JRE（默认 build/windows-runtime，
-#       可用环境变量 WINDOWS_JRE 指定 JRE 根目录）。
+# 前置：wine、Xvfb、以及一份 Windows JRE（用环境变量 WINDOWS_JRE 指定 JRE 根目录）。
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 SCALE="${1:-1}"
-JRE="${WINDOWS_JRE:-$ROOT/build/windows-runtime}"
+JRE="${WINDOWS_JRE:-}"
 STAGE="$ROOT/build/wine-smoke"
 JAR="$STAGE/probe.jar"
 
 command -v wine >/dev/null || { echo "!!! 未安装 wine" >&2; exit 1; }
-[[ -x "$JRE/bin/java.exe" ]] || { echo "!!! 找不到 Windows JRE：$JRE（先跑 scripts/get-windows-jre.sh）" >&2; exit 1; }
+if [[ -z "$JRE" || ! -x "$JRE/bin/java.exe" ]]; then
+    cat >&2 <<'MSG'
+!!! 需要一份 Windows x64 JRE（只用于冒烟测试）。
+    例如：WINDOWS_JRE=/path/to/zulu17-win64 ./scripts/wine-smoke.sh 1.5
+    可用 Azul Zulu / Adoptium 的 Windows JRE 压缩包，解压后把根目录传进来即可。
+MSG
+    exit 1
+fi
 
 rm -rf "$STAGE" && mkdir -p "$STAGE/classes"
 

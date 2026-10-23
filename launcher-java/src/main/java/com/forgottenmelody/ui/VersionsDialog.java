@@ -312,13 +312,37 @@ public final class VersionsDialog extends JDialog {
         left.add(progressBar, BorderLayout.CENTER);
         p.add(left, BorderLayout.CENTER);
 
+        JButton script = Skin.button("生成启动脚本…", false);
+        script.setToolTipText("把当前版本的启动命令导出成 .bat / .sh，双击即可直接进游戏");
+        script.addActionListener(e -> generateLaunchScript());
         JButton close = Skin.button("关闭", false);
         close.addActionListener(e -> dispose());
-        JPanel closeRow = new JPanel(new FlowLayout(FlowLayout.RIGHT, 0, 0));
+        JPanel closeRow = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
         closeRow.setOpaque(false);
+        closeRow.add(script);
         closeRow.add(close);
         p.add(closeRow, BorderLayout.EAST);
         return p;
+    }
+
+    /** 生成启动脚本：用当前选中的版本 + 当前账户，命令与启动器实际启动一致。 */
+    private void generateLaunchScript() {
+        String id = selectedVersion == null || selectedVersion.trim().isEmpty()
+                ? (list.getSelectedValue() == null ? config.getVersion() : list.getSelectedValue())
+                : selectedVersion;
+        if (id == null || id.trim().isEmpty()) {
+            new MessageDialog(this, "提示", "请先在左侧选择一个已安装的版本。", false).setVisible(true);
+            return;
+        }
+        File json = new File(new File(new File(gameDir, "versions"), id), id + ".json");
+        if (!json.isFile()) {
+            new MessageDialog(this, "提示",
+                    "该版本尚未完成安装（缺少版本 JSON）：\n" + id
+                            + "\n\n请先「校验/修复」或重新下载。", true).setVisible(true);
+            return;
+        }
+        new LaunchScriptDialog(this, config, gameDir, id,
+                accounts == null ? null : accounts.selected()).setVisible(true);
     }
 
     // ---------------------------------------------------------------- 已安装版本

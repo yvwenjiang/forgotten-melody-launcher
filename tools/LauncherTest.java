@@ -59,6 +59,124 @@ public class LauncherTest {
         check(ar.userPropertiesJson().contains("textures"), "userProperties JSON");
         check("token:tok:uuid".equals(ar.legacySession()), "旧版会话格式");
 
+        // ---- 更智能的 Java 选择（JavaPlan / JavaMemory） ----
+        check(com.forgottenmelody.mc.JavaPlan.loaderJava("1.16.5-forge-36.2.34") == 8,
+                "Forge 1.16.5 → Java 8");
+        check(com.forgottenmelody.mc.JavaPlan.loaderJava("1.19.2-forge-43.2.0") == 17,
+                "Forge 1.19.2 → Java 17");
+        check(com.forgottenmelody.mc.JavaPlan.loaderJava("1.20.1-neoforge-47.1.3") == 17,
+                "NeoForge 1.20.1 → Java 17");
+        check(com.forgottenmelody.mc.JavaPlan.loaderJava("1.21-neoforge-21.0.1") == 21,
+                "NeoForge 1.21 → Java 21");
+        check(com.forgottenmelody.mc.JavaPlan.loaderJava("fabric-loader-0.15.0-1.20.1") == 0,
+                "Fabric 交给版本 JSON 决定");
+        check(com.forgottenmelody.mc.JavaPlan.javaFromMetadata(
+                "{\"depends\":{\"minecraft\":\"1.20.1\",\"java\":\">=17\"}}") == 17,
+                "fabric.mod.json depends.java >=17");
+        check(com.forgottenmelody.mc.JavaPlan.javaFromMetadata(
+                "{\"quilt_loader\":{\"depends\":{\"java\":\">=21 <23\"}}}") == 21,
+                "quilt.mod.json depends.java >=21 <23");
+        check(com.forgottenmelody.mc.JavaPlan.javaFromMetadata("{\"depends\":{}}") == 0,
+                "没有 java 依赖时返回 0");
+        check(com.forgottenmelody.mc.JavaPlan.majorFromRange("17") == 17, "java 范围纯数字");
+
+        // JavaMemory：UnsupportedClassVersionError → 反推 Java 17 并记住
+        String home = System.getProperty("user.home");
+        java.io.File tmpHome = java.nio.file.Files.createTempDirectory("jm").toFile();
+        System.setProperty("user.home", tmpHome.getAbsolutePath());
+        try {
+            int learned = com.forgottenmelody.mc.JavaMemory.learnFromLog("1.20.1-Forge",
+                    "java.lang.UnsupportedClassVersionError: mod/Foo has been compiled by a more"
+                            + " recent version (class file version 61.0)");
+            check(learned == 17, "从 class 版本 61 学到 Java 17");
+            check(com.forgottenmelody.mc.JavaMemory.learnedRequired("1.20.1-Forge") == 17,
+                    "经验库记录了学到的主版本");
+            check(com.forgottenmelody.mc.JavaMemory.learnFromLog("x", "OutOfMemoryError") == 0,
+                    "无关日志不误判");
+            com.forgottenmelody.mc.JavaMemory.recordGood("1.20.1-Forge", "C:/jdk17/bin/java.exe");
+            check("C:/jdk17/bin/java.exe".equals(
+                    com.forgottenmelody.mc.JavaMemory.lastGood("1.20.1-Forge")), "记录可用的 Java");
+            check("C:/jdk17/bin/java.exe".equals(
+                    com.forgottenmelody.mc.JavaMemory.lastGood("1.20.1-Forge-2")),
+                    "重复安装副本共享经验");
+            com.forgottenmelody.mc.JavaMemory.forget("1.20.1-Forge");
+            check(com.forgottenmelody.mc.JavaMemory.learnedRequired("1.20.1-Forge") == 0,
+                    "forget 清除经验");
+        } finally {
+            System.setProperty("user.home", home);
+        }
+
+        // ---- 启动脚本生成（引号 / 换行 / pathing jar） ----
+        check("\"a b\"".equals(com.forgottenmelody.mc.LaunchScript.quoteWin("a b")),
+                "Windows 参数含空格加引号");
+        check("50%%".equals(com.forgottenmelody.mc.LaunchScript.quoteWin("50%")),
+                "Windows 百分号转义");
+        check("abc".equals(com.forgottenmelody.mc.LaunchScript.quoteWin("abc")),
+                "Windows 简单参数不加引号");
+        check("'a b'".equals(com.forgottenmelody.mc.LaunchScript.quoteUnix("a b")),
+                "Unix 参数含空格加单引号");
+        check("'a'\\''b'".equals(com.forgottenmelody.mc.LaunchScript.quoteUnix("a'b")),
+                "Unix 单引号转义");
+        check("-Xmx1G".equals(com.forgottenmelody.mc.LaunchScript.quoteUnix("-Xmx1G")),
+                "Unix 普通参数原样");
+        java.io.File jar = com.forgottenmelody.mc.LaunchScript.writePathingJar(
+                "/tmp/a.jar" + java.io.File.pathSeparator + "/tmp/b c.jar", "test");
+        check(jar.isFile() && jar.length() > 0, "pathing jar 生成");
+        java.util.jar.JarFile jf = new java.util.jar.JarFile(jar);
+        String cp = jf.getManifest().getMainAttributes().getValue("Class-Path");
+        jf.close();
+        check(cp != null && cp.contains("a.jar") && cp.contains("b%20c.jar"),
+                "pathing jar 的 Class-Path 含 URL 转义");
+        jar.delete();
+
+        // ---- 启动脚本：长类路径自动 pathing jar + 平台特性 ----
+        java.util.List<String> cmd = new ArrayList<String>();
+        cmd.add("/usr/lib/jvm/jdk17/bin/java");
+        cmd.add("-Xmx4096M");
+        cmd.add("-cp");
+        StringBuilder longCp = new StringBuilder();
+        for (int i = 0; i < 300; i++) {
+            if (i > 0) {
+                longCp.append(java.io.File.pathSeparator);
+            }
+            longCp.append("/tmp/libs/very-long-library-name-").append(i).append(".jar");
+        }
+        cmd.add(longCp.toString());
+        cmd.add("net.minecraft.client.main.Main");
+        cmd.add("--username");
+        cmd.add("Steve Jobs");
+        cmd.add("--gameDir");
+        cmd.add("/tmp/mc 中文");
+        Class<?> preparedClass = Class.forName("com.forgottenmelody.mc.MinecraftLauncher$Prepared");
+        java.lang.reflect.Constructor<?> ctor = preparedClass.getDeclaredConstructors()[0];
+        ctor.setAccessible(true);
+        Object prepared = ctor.newInstance("1.20.1", cmd, new java.io.File("/tmp/n"),
+                new java.io.File("/tmp/a"));
+        com.forgottenmelody.mc.MinecraftLauncher.Config cfg = new com.forgottenmelody.mc.MinecraftLauncher.Config();
+        cfg.versionId = "1.20.1";
+        cfg.memoryMB = 4096;
+        com.forgottenmelody.mc.LaunchScript.Result win = com.forgottenmelody.mc.LaunchScript.compose(
+                (com.forgottenmelody.mc.MinecraftLauncher.Prepared) (Object) prepared, cfg,
+                com.forgottenmelody.mc.LaunchScript.Kind.WINDOWS);
+        check(win.pathingJar != null && win.pathingJar.isFile(),
+                "超长类路径生成 pathing jar");
+        check(win.text.startsWith("@echo off\r\n"), "bat 以 @echo off 开头");
+        check(win.text.contains("chcp 65001"), "bat 设置 UTF-8 代码页");
+        check(win.text.contains("%JAVA%"), "bat 通过 %JAVA% 调用 Java");
+        check(win.text.contains("\"Steve Jobs\""), "bat 给含空格参数加引号");
+        check(!win.text.replace("\r\n", "").contains("\n"), "bat 只有 CRLF 换行");
+        check(win.text.contains("--gameDir") && win.text.contains("/tmp/mc 中文"),
+                "bat 保留中文路径参数");
+        win.pathingJar.delete();
+        com.forgottenmelody.mc.LaunchScript.Result unix = com.forgottenmelody.mc.LaunchScript.compose(
+                (com.forgottenmelody.mc.MinecraftLauncher.Prepared) (Object) prepared, cfg,
+                com.forgottenmelody.mc.LaunchScript.Kind.UNIX);
+        check(unix.text.startsWith("#!/usr/bin/env bash\n"), "sh 以 shebang 开头");
+        check(!unix.text.contains("\r"), "sh 不含 CR（否则 bash 报错）");
+        check(unix.text.contains("exec \"$JAVA\""), "sh 用 exec \"$JAVA\"");
+        check(unix.text.contains("JAVA_HOME"), "sh 支持 JAVA_HOME 回退");
+        check(unix.pathingJar == null, "Unix 不需要 pathing jar");
+
         System.out.println("\n全部通过：" + passed + " 项");
     }
 }

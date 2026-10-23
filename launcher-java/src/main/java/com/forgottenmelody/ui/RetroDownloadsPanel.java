@@ -58,10 +58,17 @@ final class RetroDownloadsPanel extends JPanel {
                 }));
         add(grid, BorderLayout.CENTER);
 
+        JButton script = Skin.button("生成启动脚本…", false);
+        script.setToolTipText("把当前版本的启动命令导出成 .bat / .sh，双击即可直接进游戏");
+        script.addActionListener(e -> {
+            frame.hideOverlay();
+            modern.openLaunchScriptFromRetro();
+        });
         JButton close = Skin.button("返回", true);
         close.addActionListener(e -> frame.hideOverlay());
         JPanel buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
         buttons.setOpaque(false);
+        buttons.add(script);
         buttons.add(close);
         add(buttons, BorderLayout.SOUTH);
     }
