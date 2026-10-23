@@ -144,8 +144,7 @@ public final class VersionSettingsDialog extends JDialog {
         setContentPane(root);
         GlassDialog.wrap(this);
         pack();
-        setMinimumSize(new Dimension(560, 360));
-        setLocationRelativeTo(owner);
+        UiScale.fitToScreen(this, 560, 360);
         javaCombo.addActionListener(e -> updateReport());
         updateReport();
     }

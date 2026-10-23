@@ -48,6 +48,6 @@ public final class MessageDialog extends JDialog {
                 javax.swing.JComponent.WHEN_IN_FOCUSED_WINDOW);
         pack();
         setResizable(false);
-        setLocationRelativeTo(owner);
+        UiScale.fitToScreen(this, 360, 180);
     }
 }

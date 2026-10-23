@@ -153,7 +153,7 @@ public final class DownloadDialog extends JDialog {
         setContentPane(root);
         GlassDialog.wrap(this);
         pack();
-        setLocationRelativeTo(owner);
+        UiScale.fitToScreen(this, 560, 420);
         addWindowListener(new java.awt.event.WindowAdapter() {
             @Override
             public void windowClosed(java.awt.event.WindowEvent e) {

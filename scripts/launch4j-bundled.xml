@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  忘却的旋律启动器 · 自带 Java 版（Windows x64）
+
+  与单文件版的区别只有 JRE 部分：
+    - <path>runtime</path>：JRE 放在 EXE 同目录的 runtime\ 下（由 get-windows-jre.sh 准备）；
+    - <bundledJre64Bit>true</bundledJre64Bit>：优先使用这份 64 位运行时；
+    - <bundledJreAsFallback>false</bundledJreAsFallback>：不把系统 JRE 当回退，
+      保证「自带 Java」这一点在没装 Java 的机器上成立。
+  JAR 与原生库仍内嵌在 EXE 里（dontWrapJar=false），所以目录里只有 EXE + runtime。
+-->
+<launch4jConfig>
+    <dontWrapJar>false</dontWrapJar>
+    <headerType>gui</headerType>
+    <jar>launcher.exe.jar</jar>
+    <outfile>忘却的旋律.exe</outfile>
+    <errTitle>忘却的旋律启动器</errTitle>
+    <cmdLine></cmdLine>
+    <chdir>.</chdir>
+    <priority>normal</priority>
+    <downloadUrl>https://www.java.com/zh-CN/download/</downloadUrl>
+    <supportUrl></supportUrl>
+    <stayAlive>false</stayAlive>
+    <restartOnCrash>false</restartOnCrash>
+    <manifest></manifest>
+    <icon></icon>
+    <jre>
+        <path>runtime</path>
+        <requiresJdk>false</requiresJdk>
+        <requires64Bit>true</requires64Bit>
+        <minVersion>17.0.0</minVersion>
+        <maxVersion></maxVersion>
+        <jdkPreference>preferJre</jdkPreference>
+        <runtimeBits>64</runtimeBits>
+    </jre>
+    <versionInfo>
+        <fileVersion>4.6.0.0</fileVersion>
+        <txtFileVersion>4.6.0</txtFileVersion>
+        <fileDescription>忘却的旋律启动器重制版（内置 Java 17）</fileDescription>
+        <copyright>GPLv2+CE for bundled JRE (Azul Zulu)</copyright>
+        <productVersion>4.6.0.0</productVersion>
+        <txtProductVersion>4.6.0</txtProductVersion>
+        <productName>忘却的旋律启动器</productName>
+        <companyName></companyName>
+        <internalName>forgotten-melody</internalName>
+        <originalFilename>忘却的旋律.exe</originalFilename>
+        <trademarks></trademarks>
+        <language>SIMPLIFIED_CHINESE</language>
+    </versionInfo>
+</launch4jConfig>

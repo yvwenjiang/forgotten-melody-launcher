@@ -60,8 +60,7 @@ final class RetroPrompt extends JDialog {
 
         setContentPane(root);
         pack();
-        setMinimumSize(new Dimension(420, getHeight()));
-        setLocationRelativeTo(owner);
+        UiScale.fitToScreen(this, 420, getHeight());
         addWindowListener(new WindowAdapter() {
             @Override
             public void windowClosing(WindowEvent e) {

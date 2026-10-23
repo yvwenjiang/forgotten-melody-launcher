@@ -55,7 +55,7 @@ public final class ConfirmDialog extends JDialog {
                 javax.swing.JComponent.WHEN_IN_FOCUSED_WINDOW);
         pack();
         setResizable(false);
-        setLocationRelativeTo(owner);
+        UiScale.fitToScreen(this, 360, 180);
     }
 
     public static boolean ask(Window owner, String title, String message, String confirmText) {

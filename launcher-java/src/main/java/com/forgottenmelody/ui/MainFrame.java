@@ -112,8 +112,8 @@ public final class MainFrame extends JFrame {
         loadImages();
         setContentPane(buildRoot());
         setSize(WINDOW_W, WINDOW_H);
-        setMinimumSize(new Dimension(880, 560));
-        setLocationRelativeTo(null);
+        // 高 DPI / 小屏（Windows 1366×768 @150%）下把窗口夹进可用区域
+        UiScale.fitToScreen(this, 880, 560);
         versionCombo.addItem("正在扫描版本…");
         // 启动即后台扫描本机 Java：真正点「启动游戏」时不必再等探测（避免界面卡顿）。
         JavaRuntime.warmUp();
@@ -1154,21 +1154,30 @@ public final class MainFrame extends JFrame {
     };
 
     private void openVersions() {
-        VersionsDialog dialog = new VersionsDialog(this, config, gameDir, accounts);
-        dialog.setVisible(true);
-        if (dialog.isChanged()) {
-            if (dialog.getSelectedVersion() != null) {
-                config.setVersion(dialog.getSelectedVersion());
-                config.save();
+        try {
+            VersionsDialog dialog = new VersionsDialog(this, config, gameDir, accounts);
+            dialog.setVisible(true);
+            if (dialog.isChanged()) {
+                if (dialog.getSelectedVersion() != null) {
+                    config.setVersion(dialog.getSelectedVersion());
+                    config.save();
+                }
+                refreshInstalledVersions();
             }
-            refreshInstalledVersions();
+        } catch (Throwable t) {
+            // 打不开时给出可诊断的信息，而不是「点了没反应」
+            reportOpenFailure("版本管理 / 下载", t);
         }
     }
 
     private void openAccounts() {
-        AccountsDialog dialog = new AccountsDialog(this, accounts);
-        dialog.setVisible(true);
-        refreshAccounts();
+        try {
+            AccountsDialog dialog = new AccountsDialog(this, accounts);
+            dialog.setVisible(true);
+            refreshAccounts();
+        } catch (Throwable t) {
+            reportOpenFailure("账户管理", t);
+        }
     }
 
     private void openMods() {
@@ -1177,14 +1186,35 @@ public final class MainFrame extends JFrame {
             setStatus("请先选择游戏版本", Theme.STATUS_ERROR);
             return;
         }
-        ModsDialog dialog = new ModsDialog(this, config, gameDir, version);
-        dialog.setVisible(true);
-        if (dialog.installedPackVersion() != null) {
-            // 整合包安装后会切到新版本并可能补充版本文件，重扫一次。
-            refreshInstalledVersions();
-            log("已安装整合包：" + dialog.installedPackVersion());
-        } else if (dialog.isChanged()) {
-            log("模组目录已更新：" + version);
+        try {
+            ModsDialog dialog = new ModsDialog(this, config, gameDir, version);
+            dialog.setVisible(true);
+            if (dialog.installedPackVersion() != null) {
+                // 整合包安装后会切到新版本并可能补充版本文件，重扫一次。
+                refreshInstalledVersions();
+                log("已安装整合包：" + dialog.installedPackVersion());
+            } else if (dialog.isChanged()) {
+                log("模组目录已更新：" + version);
+            }
+        } catch (Throwable t) {
+            reportOpenFailure("模组和整合包", t);
+        }
+    }
+
+    /** 对话框构造/显示失败时的统一兜底：记日志 + 弹窗，避免「点了没反应」。 */
+    void reportOpenFailure(String what, Throwable t) {
+        String message = t == null ? "" : String.valueOf(t.getMessage());
+        log("打开「" + what + "」失败：" + t);
+        setStatus("打开「" + what + "」失败", Theme.STATUS_ERROR);
+        try {
+            new MessageDialog(this, "打开失败：" + what,
+                    "界面初始化时出错，已记录日志。\n\n" + t + (message.isEmpty() ? "" : "\n" + message)
+                            + "\n\n常见原因：屏幕缩放过大导致窗口超出可用区域、"
+                            + "Java 运行时缺少 Swing 组件、或系统字体异常。\n"
+                            + "可尝试在「启动设置」把界面缩放改成 100% 后重试。", true)
+                    .setVisible(true);
+        } catch (Throwable ignored) {
+            // 连提示框都开不了时只能依赖日志
         }
     }
 
@@ -1256,7 +1286,11 @@ public final class MainFrame extends JFrame {
     }
 
     void openDownloadToolsFromRetro() {
-        new DownloadDialog(this, config).setVisible(true);
+        try {
+            new DownloadDialog(this, config).setVisible(true);
+        } catch (Throwable t) {
+            reportOpenFailure("下载工具", t);
+        }
     }
 
     /** 2014 界面的设置面板保存后：重新读取目录/账号/版本。 */
@@ -1284,13 +1318,17 @@ public final class MainFrame extends JFrame {
     }
 
     private void openSettings() {
-        SettingsDialog dialog = new SettingsDialog(this, config, gameDir);
-        dialog.setRetroAction(() -> RetroTransition.switchToRetro(this));
-        dialog.setVisible(true);
-        if (dialog.isSaved()) {
-            gameDir = dialog.getGameDir();
-            refreshInstalledVersions();
-            updateLaunchHint();
+        try {
+            SettingsDialog dialog = new SettingsDialog(this, config, gameDir);
+            dialog.setRetroAction(() -> RetroTransition.switchToRetro(this));
+            dialog.setVisible(true);
+            if (dialog.isSaved()) {
+                gameDir = dialog.getGameDir();
+                refreshInstalledVersions();
+                updateLaunchHint();
+            }
+        } catch (Throwable t) {
+            reportOpenFailure("启动设置", t);
         }
     }
 

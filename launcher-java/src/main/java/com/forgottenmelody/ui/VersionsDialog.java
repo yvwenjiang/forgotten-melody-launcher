@@ -123,8 +123,8 @@ public final class VersionsDialog extends JDialog {
         GlassDialog.wrap(this);
         pack();
         setSize(new Dimension(Math.max(960, getWidth()), Math.max(570, getHeight())));
-        setMinimumSize(new Dimension(900, 540));
-        setLocationRelativeTo(owner);
+        // 小屏幕 / Windows 高缩放环境下强制夹进屏幕，否则下半部分（下载按钮）会跑到屏幕外
+        UiScale.fitToScreen(this, 900, 540);
 
         searchField.getDocument().addDocumentListener(new javax.swing.event.DocumentListener() {
             @Override

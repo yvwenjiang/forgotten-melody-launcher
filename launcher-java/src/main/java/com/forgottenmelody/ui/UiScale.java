@@ -120,6 +120,64 @@ public final class UiScale {
                 : String.valueOf(Math.round(scale * 100) / 100.0);
     }
 
+    // ---------------------------------------------------------------- 屏幕适配
+
+    /**
+     * 可用的屏幕区域（已排除任务栏）。
+     *
+     * <p>Windows 上这一步很关键：1366×768 的笔记本常见 125%–150% 缩放，
+     * 逻辑分辨率只有 1093×614 / 911×512，而对话框的最小尺寸是 960×570 之类，
+     * 直接 {@code setLocationRelativeTo} 会把整个「下载」区域推到屏幕外，
+     * 用户看到的现象就是「下载页面打不开」。
+     */
+    public static java.awt.Rectangle usableScreen(java.awt.Window window) {
+        try {
+            java.awt.GraphicsConfiguration gc = window == null ? null
+                    : window.getGraphicsConfiguration();
+            java.awt.Insets insets = java.awt.Toolkit.getDefaultToolkit().getScreenInsets(gc);
+            java.awt.Rectangle bounds = gc == null
+                    ? java.awt.GraphicsEnvironment.getLocalGraphicsEnvironment()
+                            .getMaximumWindowBounds()
+                    : gc.getBounds();
+            java.awt.Rectangle usable = new java.awt.Rectangle(
+                    bounds.x + insets.left,
+                    bounds.y + insets.top,
+                    Math.max(1, bounds.width - insets.left - insets.right),
+                    Math.max(1, bounds.height - insets.top - insets.bottom));
+            if (usable.width < 200 || usable.height < 200) {
+                return java.awt.GraphicsEnvironment.getLocalGraphicsEnvironment()
+                        .getMaximumWindowBounds();
+            }
+            return usable;
+        } catch (Throwable ignored) {
+            return java.awt.GraphicsEnvironment.getLocalGraphicsEnvironment()
+                    .getMaximumWindowBounds();
+        }
+    }
+
+    /**
+     * 把窗口夹进屏幕并居中：尺寸不超过可用区域，位置不越界。
+     *
+     * <p>屏幕比 {@code minWidth×minHeight} 还小时，最小尺寸也一起缩小，
+     * 否则 Swing 会强行按最小尺寸显示，底部按钮再次跑到屏幕外。
+     */
+    public static void fitToScreen(java.awt.Window window, int minWidth, int minHeight) {
+        if (window == null) {
+            return;
+        }
+        java.awt.Rectangle usable = usableScreen(window);
+        int maxWidth = Math.max(320, usable.width - 8);
+        int maxHeight = Math.max(240, usable.height - 8);
+        int width = Math.min(Math.max(window.getWidth(), minWidth), maxWidth);
+        int height = Math.min(Math.max(window.getHeight(), minHeight), maxHeight);
+        window.setMinimumSize(new java.awt.Dimension(Math.min(minWidth, maxWidth),
+                Math.min(minHeight, maxHeight)));
+        window.setSize(width, height);
+        int x = usable.x + Math.max(0, (usable.width - width) / 2);
+        int y = usable.y + Math.max(0, (usable.height - height) / 2);
+        window.setLocation(x, y);
+    }
+
     /** 供界面展示：当前建议的缩放（自动模式下显示探测结果）。 */
     public static String describe(ConfigStore config) {
         String configured = config == null ? "" : config.getUiScale();

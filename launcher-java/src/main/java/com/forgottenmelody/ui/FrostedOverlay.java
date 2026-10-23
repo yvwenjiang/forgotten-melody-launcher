@@ -36,7 +36,18 @@ final class FrostedOverlay extends JPanel {
         JPanel wrapper = new JPanel(new java.awt.GridBagLayout());
         wrapper.setOpaque(false);
         wrapper.add(content);
-        add(wrapper, BorderLayout.CENTER);
+        // 窗口比卡片还小（小屏 / 高缩放）时放进滚动面板，保证卡片内容仍然够得到，
+        // 否则 GridBagLayout 会把卡片裁掉一部分，用户以为页面没打开。
+        javax.swing.JScrollPane scroll = new javax.swing.JScrollPane(wrapper);
+        scroll.setBorder(null);
+        scroll.setOpaque(false);
+        scroll.getViewport().setOpaque(false);
+        scroll.setHorizontalScrollBarPolicy(
+                javax.swing.JScrollPane.HORIZONTAL_SCROLLBAR_AS_NEEDED);
+        scroll.setVerticalScrollBarPolicy(
+                javax.swing.JScrollPane.VERTICAL_SCROLLBAR_AS_NEEDED);
+        scroll.getVerticalScrollBar().setUnitIncrement(18);
+        add(scroll, BorderLayout.CENTER);
         wrapper.addMouseListener(new java.awt.event.MouseAdapter() {
             @Override
             public void mouseClicked(java.awt.event.MouseEvent e) {

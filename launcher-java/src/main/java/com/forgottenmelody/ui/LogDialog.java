@@ -49,7 +49,7 @@ public final class LogDialog extends JDialog {
         setContentPane(root);
         GlassDialog.wrap(this);
         pack();
-        setLocationRelativeTo(owner);
+        UiScale.fitToScreen(this, 520, 360);
         SwingUtilities.invokeLater(() -> area.setCaretPosition(area.getDocument().getLength()));
     }
 

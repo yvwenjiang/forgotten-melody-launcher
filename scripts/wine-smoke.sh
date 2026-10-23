@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# 在没有 Windows 机器时，用 Wine + Windows JRE 做「Windows 环境冒烟测试」。
+#
+#   ./scripts/wine-smoke.sh [uiScale]
+#
+# 做的事：
+#   1. 把当前源码打包成一个 probe JAR（不含 Windows DLL，纯 Java 也能跑通界面）；
+#   2. 编译 tools/WinProbe（通过 Boot 的打包类加载器反射构造各下载页面）；
+#   3. 在 Xvfb 上以指定 DPI 缩放运行 WinProbe，报告每个窗口的尺寸/位置是否落在屏幕内。
+#
+# 前置：wine、Xvfb、以及一份 Windows JRE（默认 build/windows-runtime，
+#       可用环境变量 WINDOWS_JRE 指定 JRE 根目录）。
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+SCALE="${1:-1}"
+JRE="${WINDOWS_JRE:-$ROOT/build/windows-runtime}"
+STAGE="$ROOT/build/wine-smoke"
+JAR="$STAGE/probe.jar"
+
+command -v wine >/dev/null || { echo "!!! 未安装 wine" >&2; exit 1; }
+[[ -x "$JRE/bin/java.exe" ]] || { echo "!!! 找不到 Windows JRE：$JRE（先跑 scripts/get-windows-jre.sh）" >&2; exit 1; }
+
+rm -rf "$STAGE" && mkdir -p "$STAGE/classes"
+
+echo "== 编译并打包 probe JAR =="
+(cd "$ROOT/launcher-java/src/main/java" \
+    && javac --release 8 -g:none -encoding UTF-8 -d "$STAGE/classes" $(find . -name '*.java'))
+python3 "$ROOT/scripts/packjar.py" "$STAGE/classes" \
+    "$ROOT/launcher-java/src/main/resources" "$JAR" >/dev/null
+javac --release 8 -nowarn -cp "$STAGE/classes" -d "$STAGE" "$ROOT/tools/WinProbe.java"
+
+echo "== 启动 Xvfb =="
+DISPLAY_NUM=:94
+if ! pgrep -f "[X]vfb $DISPLAY_NUM" >/dev/null 2>&1; then
+    setsid Xvfb $DISPLAY_NUM -screen 0 1024x600x24 >/dev/null 2>&1 < /dev/null &
+    sleep 2
+fi
+export DISPLAY=$DISPLAY_NUM
+export WINEDEBUG=-all
+
+echo "== 运行 WinProbe（uiScale=$SCALE）=="
+cd "$STAGE"
+# Windows Java 默认按 GBK 输出，强制 UTF-8 便于在 Linux 终端里阅读
+wine "$JRE/bin/java.exe" -Dfile.encoding=UTF-8 -Dsun.java2d.uiScale="$SCALE" \
+    -cp 'probe.jar;.' WinProbe 2>&1 | tr -d '\000' | grep -av "MESA\|DRI3\|fixme\|err:" || true

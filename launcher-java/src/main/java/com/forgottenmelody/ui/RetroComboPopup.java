@@ -33,7 +33,8 @@ final class RetroComboPopup extends BasicComboPopup {
     private RetroFrame frame;
     private final GlassRenderer renderer = new GlassRenderer();
 
-    RetroComboPopup(javax.swing.JComboBox<?> combo) {
+    @SuppressWarnings({"rawtypes", "unchecked"})
+    RetroComboPopup(javax.swing.JComboBox combo) {
         super(combo);
         frame = frameOf(combo);
 

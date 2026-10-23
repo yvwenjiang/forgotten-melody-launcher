@@ -101,7 +101,7 @@ public final class JavaDialog extends JDialog {
 
         setContentPane(root);
         setSize(660, 560);
-        setLocationRelativeTo(owner);
+        UiScale.fitToScreen(this, 560, 420);
 
         buildCatalog();
         reloadInstalled();

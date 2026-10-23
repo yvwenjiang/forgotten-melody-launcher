@@ -106,7 +106,7 @@ public final class AccountsDialog extends JDialog {
             showCard(LIST_VIEW);
         }
         pack();
-        setLocationRelativeTo(owner);
+        UiScale.fitToScreen(this, 560, 400);
         list.addListSelectionListener(e -> {
             Account a = list.getSelectedValue();
             hint.setText(a == null ? " " : a.label());

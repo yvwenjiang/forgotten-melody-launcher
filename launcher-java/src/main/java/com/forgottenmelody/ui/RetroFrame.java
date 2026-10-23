@@ -68,9 +68,13 @@ public final class RetroFrame extends JFrame {
         setDefaultCloseOperation(EXIT_ON_CLOSE);
         java.awt.Rectangle screen = java.awt.GraphicsEnvironment
                 .getLocalGraphicsEnvironment().getMaximumWindowBounds();
-        setSize(Math.min(W, Math.max(960, screen.width - 40)),
-                Math.min(H, Math.max(540, screen.height - 60)));
-        setMinimumSize(new Dimension(960, 540));
+        // 小屏 / 高缩放（1366×768 @150% 只有 911×512 逻辑像素）时不能再硬套 960×540，
+        // 否则整个窗口比屏幕还大，居中的「更新及下载」卡片会被推到屏幕外，看起来像打不开。
+        int availW = Math.max(360, screen.width - 40);
+        int availH = Math.max(280, screen.height - 60);
+        setSize(Math.min(W, availW), Math.min(H, availH));
+        // 最小尺寸也不允许超过可用屏幕（否则 150% 缩放的小屏上窗口比屏幕还大）
+        setMinimumSize(new Dimension(Math.min(960, availW), Math.min(540, availH)));
         setLocationRelativeTo(null);
 
         layers.setLayout(null);
@@ -318,13 +322,21 @@ public final class RetroFrame extends JFrame {
     // ---------------------------------------------------------------- 叠加层
 
     private void showSettings() {
-        frosted.showCard(new RetroSettingsPanel(modern, this));
-        frosted.centerCard();
+        try {
+            frosted.showCard(new RetroSettingsPanel(modern, this));
+            frosted.centerCard();
+        } catch (Throwable t) {
+            modern.reportOpenFailure("2014 设置", t);
+        }
     }
 
     private void showDownloads() {
-        frosted.showCard(new RetroDownloadsPanel(modern, this));
-        frosted.centerCard();
+        try {
+            frosted.showCard(new RetroDownloadsPanel(modern, this));
+            frosted.centerCard();
+        } catch (Throwable t) {
+            modern.reportOpenFailure("2014 更新及下载", t);
+        }
     }
 
     void hideOverlay() {

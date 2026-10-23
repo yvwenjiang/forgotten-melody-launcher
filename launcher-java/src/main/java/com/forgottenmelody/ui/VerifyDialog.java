@@ -110,8 +110,7 @@ public final class VerifyDialog extends JDialog {
         setContentPane(root);
         GlassDialog.wrap(this);
         pack();
-        setMinimumSize(new Dimension(620, 420));
-        setLocationRelativeTo(owner);
+        UiScale.fitToScreen(this, 620, 420);
 
         SwingUtilities.invokeLater(this::startCheck);
     }
