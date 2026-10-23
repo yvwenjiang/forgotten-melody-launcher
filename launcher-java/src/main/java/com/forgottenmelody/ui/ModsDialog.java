@@ -380,14 +380,14 @@ public final class ModsDialog extends JDialog {
         south.setOpaque(false);
         JPanel keyRow = new JPanel(new BorderLayout(6, 0));
         keyRow.setOpaque(false);
-        cfKeyField.setToolTipText("CurseForge API Key（仅安装 CurseForge 包需要，免费申请）");
+        cfKeyField.setToolTipText("可选：填写官方 CurseForge API Key 可提升稳定性；留空自动使用公共反代（无需 Key）");
         cfKeyField.setText(config.getCurseForgeKey());
         keyRow.add(cfKeyField, BorderLayout.CENTER);
         keyRow.add(cfKeySave, BorderLayout.EAST);
         south.add(keyRow, BorderLayout.NORTH);
         JPanel actions = new JPanel(new BorderLayout(8, 0));
         actions.setOpaque(false);
-        actions.add(Skin.muted("支持 Modrinth .mrpack / MultiMC·Prism / CurseForge(需 Key) / 纯压缩包；"
+        actions.add(Skin.muted("支持 Modrinth .mrpack / MultiMC·Prism / CurseForge / 纯压缩包；"
                 + "每个整合包装到独立实例目录，mods 与存档互不干扰。", 10.5f), BorderLayout.CENTER);
         installPackButton.setEnabled(false);
         actions.add(installPackButton, BorderLayout.EAST);
@@ -552,13 +552,13 @@ public final class ModsDialog extends JDialog {
         return sourceCombo.getSelectedIndex() == 1;
     }
 
-    private String requireCurseForgeKey() throws Exception {
+    /**
+     * CurseForge 访问凭据：留空也能用（自动走 api.curse.tools 公共反代），
+     * 填了 Key 则走官方 API（更稳定、限速更宽松）。
+     */
+    private String requireCurseForgeKey() {
         String key = config.getCurseForgeKey();
-        if (key == null || key.trim().isEmpty()) {
-            throw new Exception("CurseForge 需要 API Key：请到 https://console.curseforge.com/ 免费申请，"
-                    + "然后在「整合包」页签填入并保存。");
-        }
-        return key.trim();
+        return key == null ? "" : key.trim();
     }
 
     /**

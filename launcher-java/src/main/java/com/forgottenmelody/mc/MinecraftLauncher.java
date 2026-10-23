@@ -109,7 +109,8 @@ public final class MinecraftLauncher {
             return result;
         }
         for (File d : dirs) {
-            if (!d.isDirectory() || new File(d, d.getName() + ".json").isFile()) {
+            if (!d.isDirectory() || new File(d, d.getName() + ".json").isFile()
+                    || Paths.isIntermediate(d)) {
                 continue;
             }
             File[] files = d.listFiles();
@@ -135,7 +136,7 @@ public final class MinecraftLauncher {
         }
         for (File d : dirs) {
             File json = new File(d, d.getName() + ".json");
-            if (!d.isDirectory() || !json.isFile()) {
+            if (!d.isDirectory() || !json.isFile() || Paths.isIntermediate(d)) {
                 continue;
             }
             String id = d.getName();

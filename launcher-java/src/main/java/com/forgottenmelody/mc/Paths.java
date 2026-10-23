@@ -21,6 +21,8 @@ import java.io.File;
 public final class Paths {
 
     public static final String DIR_NAME = ".forgotten-melody";
+    /** 组合安装产生的中间版本标记文件。 */
+    public static final String MARKER = ".mclauncher-intermediate";
 
     private Paths() {
     }
@@ -52,6 +54,38 @@ public final class Paths {
     /** 启动器缓存目录（版本清单等）。 */
     public static File cache() {
         return sub("cache");
+    }
+
+    /** 标记为「中间版本」：文件仍保留（供 inheritance 使用），但不在版本列表里显示。 */
+    public static void markIntermediate(File gameDir, String versionId) {
+        File dir = new File(new File(gameDir, "versions"), versionId);
+        if (!dir.isDirectory()) {
+            return;
+        }
+        try {
+            new File(dir, MARKER).createNewFile();
+        } catch (Exception ignored) {
+            // 标记失败不影响功能
+        }
+    }
+
+    /** 是否为中间版本（组合安装产生的基版/加载器版本）。 */
+    public static boolean isIntermediate(File versionDir) {
+        return versionDir != null && new File(versionDir, MARKER).isFile();
+    }
+
+    /** 版本目录列表快照，用于判断某次安装新增了哪些版本。 */
+    public static java.util.Set<String> versionIds(File gameDir) {
+        java.util.Set<String> ids = new java.util.HashSet<String>();
+        File[] dirs = new File(gameDir, "versions").listFiles();
+        if (dirs != null) {
+            for (File d : dirs) {
+                if (d.isDirectory()) {
+                    ids.add(d.getName());
+                }
+            }
+        }
+        return ids;
     }
 
     private static File sub(String relative) {

@@ -4,6 +4,7 @@ import com.forgottenmelody.config.ConfigStore;
 import com.forgottenmelody.mc.DownloadSource;
 import com.forgottenmelody.mc.DownloadSources;
 import com.forgottenmelody.mc.Isolation;
+import com.forgottenmelody.mc.JavaDownloader;
 import com.forgottenmelody.mc.JavaRuntime;
 import com.forgottenmelody.mc.MinecraftLauncher;
 
@@ -159,6 +160,9 @@ public final class SettingsDialog extends JDialog {
             String keep = selectedJavaPath();
             reloadJava(keep);
         });
+        JButton javaDownload = Skin.button("下载 Java", false);
+        javaDownload.setToolTipText("自动从 Adoptium 下载 JRE（无需手动安装）");
+        javaDownload.addActionListener(e -> downloadJava(javaDownload));
         JButton javaDeep = Skin.button("深度搜索", false);
         javaDeep.setToolTipText("递归扫描常见目录与用户目录（JDK 放在非标准位置时使用）");
         javaDeep.addActionListener(e -> {
@@ -195,6 +199,7 @@ public final class SettingsDialog extends JDialog {
         });
         javaButtons.add(javaBrowse);
         javaButtons.add(javaAuto);
+        javaButtons.add(javaDownload);
         javaButtons.add(javaDeep);
         form.add(javaButtons, c);
 
@@ -410,6 +415,89 @@ public final class SettingsDialog extends JDialog {
         } catch (NumberFormatException e) {
             return "自动";
         }
+    }
+
+    /** 自动下载 Java：询问主版本后在后台下载，完成后刷新列表。 */
+    private void downloadJava(final JButton trigger) {
+        Object choice = javax.swing.JOptionPane.showInputDialog(this,
+                "选择要下载的 Java 主版本：", "自动下载 Java",
+                javax.swing.JOptionPane.QUESTION_MESSAGE, null,
+                new Object[]{"8", "17", "21"}, "8");
+        if (choice == null) {
+            return;
+        }
+        final int major;
+        try {
+            major = Integer.parseInt(String.valueOf(choice).trim());
+        } catch (NumberFormatException e) {
+            return;
+        }
+        trigger.setEnabled(false);
+        trigger.setText("下载中…");
+        statusLabel.setText("正在下载 Java " + major + "…");
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    JavaDownloader.download(major, new JavaDownloader.Listener() {
+                        @Override
+                        public void onStatus(final String text) {
+                            SwingUtilities.invokeLater(new Runnable() {
+                                @Override
+                                public void run() {
+                                    statusLabel.setText(text);
+                                }
+                            });
+                        }
+
+                        @Override
+                        public void onProgress(final long done, final long total) {
+                            if (total <= 0) {
+                                return;
+                            }
+                            SwingUtilities.invokeLater(new Runnable() {
+                                @Override
+                                public void run() {
+                                    statusLabel.setText("正在下载 Java " + major + "："
+                                            + (done * 100 / total) + "%");
+                                }
+                            });
+                        }
+
+                        @Override
+                        public void onLog(String line) {
+                            // 进度已在状态行显示
+                        }
+                    }, null);
+                    SwingUtilities.invokeLater(new Runnable() {
+                        @Override
+                        public void run() {
+                            trigger.setText("下载 Java");
+                            trigger.setEnabled(true);
+                            reloadJava(JavaDownloader.home(major) == null ? selectedJavaPath()
+                                    : findDownloaded(major));
+                            statusLabel.setText("Java " + major + " 下载完成，已加入下拉列表");
+                        }
+                    });
+                } catch (final Exception ex) {
+                    SwingUtilities.invokeLater(new Runnable() {
+                        @Override
+                        public void run() {
+                            trigger.setText("下载 Java");
+                            trigger.setEnabled(true);
+                            statusLabel.setText("下载 Java 失败：" + ex.getMessage());
+                            new MessageDialog(SettingsDialog.this, "下载 Java 失败",
+                                    ex.getMessage(), true).setVisible(true);
+                        }
+                    });
+                }
+            }
+        }, "java-download").start();
+    }
+
+    private String findDownloaded(int major) {
+        File java = JavaDownloader.installed(major);
+        return java == null ? "" : java.getAbsolutePath();
     }
 
     /** 当前下拉框选中的 Java；null 表示自动。 */

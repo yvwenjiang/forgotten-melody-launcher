@@ -24,6 +24,16 @@ import java.util.Map;
 public final class CurseForge {
 
     public static final String API = "https://api.curseforge.com/v1";
+    /**
+     * 无需 API Key 的公共反代（curse.tools 提供的 CurseForge v1 兼容接口）。
+     * 没有填 Key 时自动走这里，因此「CurseForge 搜索/下载」开箱可用。
+     */
+    public static final String PROXY = "https://api.curse.tools/v1/cf";
+
+    /** 有 Key 用官方 API，没有则用公共反代。 */
+    static String base(String apiKey) {
+        return apiKey == null || apiKey.trim().isEmpty() ? PROXY : API;
+    }
     /** CurseForge 的 Minecraft 游戏 ID。 */
     public static final int MINECRAFT_GAME_ID = 432;
 
@@ -68,7 +78,7 @@ public final class CurseForge {
     public static List<Modrinth.Project> search(String apiKey, String query, String loader,
                                                 String mcVersion, String sort, int offset,
                                                 int limit) throws IOException {
-        StringBuilder url = new StringBuilder(API).append("/mods/search?gameId=")
+        StringBuilder url = new StringBuilder(base(apiKey)).append("/mods/search?gameId=")
                 .append(MINECRAFT_GAME_ID).append("&classId=").append(CLASS_MODS)
                 .append("&pageSize=").append(Math.max(1, Math.min(50, limit)))
                 .append("&index=").append(Math.max(0, offset))
@@ -115,7 +125,7 @@ public final class CurseForge {
     /** 某个项目适配当前环境的文件（新→旧），转成统一的 Version 结构。 */
     public static List<Modrinth.Version> files(String apiKey, long modId, String loader,
                                                String mcVersion) throws IOException {
-        StringBuilder url = new StringBuilder(API).append("/mods/").append(modId).append("/files?")
+        StringBuilder url = new StringBuilder(base(apiKey)).append("/mods/").append(modId).append("/files?")
                 .append("pageSize=50");
         if (mcVersion != null && !mcVersion.isEmpty()) {
             url.append("&gameVersion=").append(Modrinth.encode(mcVersion));
@@ -166,7 +176,8 @@ public final class CurseForge {
 
     /** 项目简介（HTML 粗清洗成纯文本）。 */
     public static String description(String apiKey, long modId) throws IOException {
-        String body = HttpUtil.getString(API + "/mods/" + modId + "/description", headers(apiKey));
+        String body = HttpUtil.getString(base(apiKey) + "/mods/" + modId + "/description",
+                headers(apiKey));
         Map<String, Object> root = Json.obj(Json.parse(body));
         String html = root == null ? "" : Json.str(root.get("data"), "");
         return stripHtml(html);
@@ -178,7 +189,7 @@ public final class CurseForge {
         if (ref != null && ref.url != null && !ref.url.isEmpty()) {
             return ref.url;
         }
-        String body = HttpUtil.getString(API + "/mods/" + modId + "/files/" + fileId
+        String body = HttpUtil.getString(base(apiKey) + "/mods/" + modId + "/files/" + fileId
                 + "/download-url", headers(apiKey));
         Map<String, Object> root = Json.obj(Json.parse(body));
         return root == null ? null : Json.str(root.get("data"));
@@ -220,7 +231,8 @@ public final class CurseForge {
         if (apiKey == null || apiKey.trim().isEmpty()) {
             throw new IOException("未填写 CurseForge API Key");
         }
-        String body = HttpUtil.getString(API + "/games/" + MINECRAFT_GAME_ID, headers(apiKey));
+        String body = HttpUtil.getString(base(apiKey) + "/games/" + MINECRAFT_GAME_ID,
+                headers(apiKey));
         Map<String, Object> root = Json.obj(Json.parse(body));
         if (root == null || Json.obj(root.get("data")) == null) {
             throw new IOException("CurseForge API Key 无效");
@@ -236,7 +248,7 @@ public final class CurseForge {
         if (apiKey == null || apiKey.trim().isEmpty()) {
             throw new IOException("未填写 CurseForge API Key");
         }
-        String url = API + "/mods/" + projectId + "/files/" + fileId;
+        String url = base(apiKey) + "/mods/" + projectId + "/files/" + fileId;
         String body = HttpUtil.getString(url, headers(apiKey));
         Map<String, Object> root = Json.obj(Json.parse(body));
         Map<String, Object> data = root == null ? null : Json.obj(root.get("data"));
@@ -276,7 +288,9 @@ public final class CurseForge {
 
     private static Map<String, String> headers(String apiKey) {
         Map<String, String> headers = new LinkedHashMap<String, String>();
-        headers.put("x-api-key", apiKey.trim());
+        if (apiKey != null && !apiKey.trim().isEmpty()) {
+            headers.put("x-api-key", apiKey.trim());
+        }
         headers.put("Accept", "application/json");
         return headers;
     }

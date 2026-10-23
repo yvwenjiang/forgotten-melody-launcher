@@ -72,18 +72,16 @@ public final class GlassDialog {
                 java.awt.Insets in = getInsets();
                 int cw = w - in.left - in.right;
                 int ch = h - in.top - in.bottom;
-                // 先铺一层薄纱，避免圆角处露出黑色/桌面
-                g2.setColor(new Color(252, 250, 247, 150));
-                g2.fillRect(in.left, in.top, cw, ch);
-                g2.setColor(new Color(250, 248, 244, 205));
+                // 卡片：半透明（能透出模糊背景纹理），铺满内容区
+                g2.setColor(new Color(250, 248, 244, 190));
                 g2.fillRoundRect(in.left, in.top, cw - 1, ch - 1, 10, 10);
                 g2.setColor(new Color(255, 255, 255, 210));
                 g2.drawRoundRect(in.left, in.top, cw - 1, ch - 1, 10, 10);
                 g2.dispose();
             }
         };
-        // 留出 8px 边缘，让模糊背景在卡片外圈露出来（毛玻璃边框）
-        glass.setBorder(BorderFactory.createEmptyBorder(8, 8, 8, 8));
+        // 不加外边距：对话框尺寸与内容布局保持原样，避免文字/按钮被裁切
+        glass.setBorder(BorderFactory.createEmptyBorder(0, 0, 0, 0));
         glass.add(content, BorderLayout.CENTER);
         dialog.setContentPane(glass);
     }

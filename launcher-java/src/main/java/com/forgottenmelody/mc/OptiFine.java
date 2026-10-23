@@ -164,6 +164,9 @@ public final class OptiFine {
         }
         l.onLog("同时安装：" + (loader == null ? "原版" : loader.displayName)
                 + " + OptiFine " + rel.label());
+        // 记录安装前的版本集合：安装结束后把新增的「基版/加载器版本」隐藏，
+        // 只留下最终的组合版本，避免列表里一次冒出三个版本。
+        java.util.Set<String> before = Paths.versionIds(gameDir);
 
         // 1. 原版
         MinecraftLauncher.Config cfg = new MinecraftLauncher.Config();
@@ -262,6 +265,14 @@ public final class OptiFine {
 
         // 5. 版本 JSON
         writeVersionJson(gameDir, versionId, baseId);
+        java.util.Set<String> after = Paths.versionIds(gameDir);
+        for (String id : after) {
+            if (id.equals(versionId) || before.contains(id)) {
+                continue;
+            }
+            Paths.markIntermediate(gameDir, id);
+            l.onLog("已隐藏中间版本（文件保留，供组合版本继承）：" + id);
+        }
         Result result = new Result(versionId, rel);
         result.instanceDir = instanceDir;
         l.onStatus("已安装 " + versionId);

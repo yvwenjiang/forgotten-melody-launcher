@@ -200,6 +200,8 @@ public final class JavaRuntime {
         addEnv(candidates, "JDK_HOME");
         addEnv(candidates, "GRAALVM_HOME");
         candidates.add(new File(System.getProperty("java.home", ""), "bin/" + javaName()).getAbsolutePath());
+        // 启动器自动下载的 JRE（Adoptium）
+        glob(candidates, new File(System.getProperty("user.home", ""), ".forgotten-melody/jre"), 4);
 
         // PATH
         String pathEnv = System.getenv("PATH");

@@ -183,6 +183,28 @@ OptiFabric）→ 生成继承加载器版本的版本 JSON，启动时 `--gameDi
   验证并缓存，缺少中文字体的机器会给出控制台提示而不是静默显示方框；日志窗口改用
   带中文字形的等宽字体。
 
+**更智能的错误分析**：`mc.LogAnalyzer` 规则扩到 20 类，新增「找不到主类 / 启动参数错」
+「Mixin 注入冲突」「模组运行期崩溃（Ticking entity / crashed whilst …）」「文件权限不足」
+「OpenGL 调用失败」「元空间不足（-XX:MaxMetaspaceSize）」等，并按优先级输出；
+「运行日志 → 分析报错」与异常退出弹窗都会给出中文结论 + 可执行建议（补全依赖 / 校验修复 /
+实例设置换 Java / 关闭隔离 …）。
+
+**Java 自动下载**：`mc.JavaDownloader` 通过 Adoptium 公开 API 下载 Temurin JRE
+（Windows zip / Linux·macOS tar.gz，内置极简 tar 解析），解压到
+`~/.forgotten-melody/jre/<主版本>/`，自动加入 Java 检测列表；
+「启动设置 → 下载 Java」可选 8 / 17 / 21，带进度显示。
+
+**CurseForge 免 Key**：没有填写 API Key 时自动使用 `api.curse.tools` 的公共反代
+（`/v1/cf`），搜索、文件列表、简介、下载全部可用；填了 Key 则走官方 API。
+
+**组合安装只留一个版本**：安装「加载器 + OptiFine」时，安装过程新增的「基版」与
+「加载器版本」会写入 `.mclauncher-intermediate` 标记，不在版本列表里显示（文件保留，
+供组合版本 `inheritsFrom` 使用），列表里只出现最终的组合版本。
+
+**字体/裁切修复**：对话框毛玻璃改为**零外边距**（卡片半透明铺满内容区），
+不再因为 8px 内边距挤压内容导致文字/按钮被裁；面板尺寸恢复为原来的
+920×615 / 530×410 / 692×517 等。
+
 **其它窗口的毛玻璃**：`ui.GlassDialog` 在对话框打开时截取所属窗口并模糊，
 作为对话框背景，卡片做成半透明（`rgba(250,248,244,0.80)`）并留 8px 模糊边框；
 设置、版本、账户、模组与整合包、下载、校验、消息、日志、实例设置全部接入。
@@ -399,9 +421,9 @@ Windows 上的 PowerShell 构建：
   `panic = "abort"` 下 `catch_unwind` 实际不生效（进程直接终止）。本实现的真正防护是
   「库代码内零 panic」——全程 `match` / `?` 显式错误处理，`unwrap`/`expect` 禁用；
   `catch_unwind` 仅作为 dev 构建（默认 unwind）下的额外兜底保留，并已在 `lib.rs` 注释中说明。
-- **体积（实测）**：单文件 `dist/windows/忘却的旋律.exe` **590324 B（577 KB）**
-  （内含 `launcher.exe.jar` + Launch4j 头/图标）；Linux `launcher.jar` 327230 B +
-  `libmc_download.so` 419192 B + `run.sh` 233 B = **746655 B（729 KB）**。手段：
+- **体积（实测）**：单文件 `dist/windows/忘却的旋律.exe` **598284 B（584 KB）**
+  （内含 `launcher.exe.jar` + Launch4j 头/图标）；Linux `launcher.jar` 335190 B +
+  `libmc_download.so` 419192 B + `run.sh` 233 B = **754615 B（737 KB）**。手段：
   - `scripts/packjar.py`：除 `Boot` 与 `OptiFineHeadless` 外的全部 class 拼成一条
     Deflate 流（`classes.bin`），避免每个 class 独立压缩常量池；`Boot` 在启动时解包并
     用自定义类加载器加载（约 330 KB → 240 KB）。
