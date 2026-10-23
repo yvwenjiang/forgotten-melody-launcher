@@ -224,6 +224,87 @@ pub extern "system" fn Java_com_forgottenmelody_download_NativeCore_nativeInstal
     }
 }
 
+/// 批量下载：`{"concurrency":16,"verify":true,"files":[{"url","fallback","dest","size","sha1","name"}]}`
+///
+/// 供 Java 侧 `BulkDownload`（模组 / 加载器运行库 / 整合包）使用：走的是与版本安装
+/// 同一套下载器（多连接分段 + 镜像回退 + 断点续传 + 严格校验），比纯 Java 快很多。
+#[no_mangle]
+#[allow(non_snake_case)]
+pub extern "system" fn Java_com_forgottenmelody_download_NativeCore_nativeDownloadBatch(
+    env: JNIEnv,
+    _class: JObject,
+    config_json: JString,
+    callback: JObject,
+) -> jstring {
+    let env_cell = RefCell::new(env);
+    let payload = (|| -> Result<Value, Value> {
+        let text = {
+            let mut env = env_cell.borrow_mut();
+            read_string(&mut env, &config_json).map_err(|e| error_json(e))?
+        };
+        let cfg = Value::parse(&text).map_err(|e| error_json(format!("配置解析失败：{e}")))?;
+        let items = parse_batch(&cfg).map_err(error_json)?;
+        if items.is_empty() {
+            return Err(error_json("没有待下载文件".to_string()));
+        }
+        let concurrency = cfg.i64_or("concurrency", 16).clamp(1, 64) as usize;
+        let verify = cfg.bool_or("verify", true);
+        let reporter = JniReporter {
+            env: &env_cell,
+            callback,
+        };
+        match crate::install::download_batch(items, concurrency, verify, &reporter) {
+            Ok(stats) => {
+                let mut out = Value::obj();
+                out.set("ok", Value::Bool(true));
+                out.set("verified", Value::Num(stats.verified as f64));
+                out.set("reused", Value::Num(stats.reused as f64));
+                if !stats.failed.is_empty() {
+                    let mut failed = Value::Arr(Vec::new());
+                    for name in &stats.failed {
+                        failed.push(Value::Str(name.clone()));
+                    }
+                    out.set("failed", failed);
+                }
+                Ok(out)
+            }
+            Err(e) => Err(error_json(e)),
+        }
+    })();
+    let json_text = match payload {
+        Ok(value) => value.to_json(),
+        Err(value) => value.to_json(),
+    };
+    let mut env = env_cell.into_inner();
+    match env.new_string(json_text) {
+        Ok(text) => text.into_raw(),
+        Err(_) => std::ptr::null_mut(),
+    }
+}
+
+fn parse_batch(cfg: &Value) -> Result<Vec<crate::install::BatchItem>, String> {
+    let files = cfg
+        .get("files")
+        .and_then(|v| v.as_arr())
+        .ok_or_else(|| "缺少 files 数组".to_string())?;
+    let mut items = Vec::with_capacity(files.len());
+    for file in files {
+        let dest = file.str_or("dest", "");
+        if dest.is_empty() {
+            continue;
+        }
+        items.push(crate::install::BatchItem {
+            url: file.str_or("url", ""),
+            fallback: file.str_or("fallback", ""),
+            dest: std::path::PathBuf::from(dest),
+            size: file.i64_or("size", 0),
+            sha1: file.str_or("sha1", ""),
+            name: file.str_or("name", ""),
+        });
+    }
+    Ok(items)
+}
+
 /// 扫描本地 `versions/` 目录，返回
 /// `{"ok":true,"elapsedMs":N,"installed":[...],"incomplete":[...]}`。
 ///

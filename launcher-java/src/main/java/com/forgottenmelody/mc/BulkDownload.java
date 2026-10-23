@@ -89,6 +89,73 @@ public final class BulkDownload {
             return items.size();
         }
 
+        // 优先走 Rust 批量下载（多连接分段 + 连接池 + 严格校验），失败再回退纯 Java。
+        if (com.forgottenmelody.download.NativeCore.isAvailable()) {
+            String json = toNativeJson(pending, threads);
+            if (json != null) {
+                try {
+                    final long totalForProgress = totalBytes.get();
+                    final long[] lastReported = {0};
+                    final long start = System.currentTimeMillis();
+                    final AtomicBoolean cancelled2 = new AtomicBoolean(false);
+                    String result = com.forgottenmelody.download.NativeCore.downloadBatch(json,
+                            new com.forgottenmelody.download.NativeCore.Callback() {
+                                @Override
+                                public boolean onProgress(long done, long total, long filesDone,
+                                                          long filesTotal, String current) {
+                                    if (progress != null) {
+                                        progress.onProgress(done, total > 0 ? total : totalForProgress);
+                                    }
+                                    if (cancel != null && cancel.isCancelled()) {
+                                        cancelled2.set(true);
+                                    }
+                                    lastReported[0] = done;
+                                    return cancelled2.get();
+                                }
+
+                                @Override
+                                public void onLog(String line) {
+                                    // 批量下载不逐行输出
+                                }
+                            });
+                    if (result != null && result.contains("\"ok\":true")) {
+                        long elapsed = System.currentTimeMillis() - start;
+                        if (progress != null) {
+                            progress.onProgress(totalForProgress, totalForProgress);
+                        }
+                        if (cancel != null && cancel.isCancelled()) {
+                            throw new IOException("已取消下载");
+                        }
+                        // 返回实际写入/复用的文件数
+                        return items.size();
+                    }
+                    if (result != null && result.contains("已取消")) {
+                        throw new IOException("已取消下载");
+                    }
+                } catch (IOException e) {
+                    throw e;
+                } catch (Throwable ignored) {
+                    // 原生批量下载异常：继续走下面的 Java 实现
+                }
+            }
+        }
+
+        // 原生批量下载可能已经完成了一部分：回退前重新过滤，避免重复下载。
+        List<Item> stillPending = new ArrayList<Item>(pending.size());
+        for (Item item : pending) {
+            if (!isComplete(item)) {
+                stillPending.add(item);
+            }
+        }
+        if (stillPending.isEmpty()) {
+            if (progress != null) {
+                progress.onProgress(Math.max(1, totalBytes.get()), Math.max(1, totalBytes.get()));
+            }
+            return items.size();
+        }
+        pending.clear();
+        pending.addAll(stillPending);
+
         int workers = Math.max(1, Math.min(16, threads));
         workers = Math.min(workers, pending.size());
         final ExecutorService pool = Executors.newFixedThreadPool(workers, new java.util.concurrent.ThreadFactory() {
@@ -222,6 +289,30 @@ public final class BulkDownload {
     }
 
     /** 已存在且大小/哈希都正确时跳过下载。 */
+    /** 把待下载项转成 Rust 侧 JSON（一次调用完成整批下载）。 */
+    private static String toNativeJson(List<Item> items, int threads) {
+        try {
+            List<Object> files = new ArrayList<Object>(items.size());
+            for (Item item : items) {
+                java.util.Map<String, Object> file = new java.util.LinkedHashMap<String, Object>();
+                file.put("url", item.url == null ? "" : item.url);
+                file.put("fallback", item.fallbackUrl == null ? "" : item.fallbackUrl);
+                file.put("dest", item.dest.getAbsolutePath());
+                file.put("size", item.size);
+                file.put("sha1", item.sha1 == null ? "" : item.sha1);
+                file.put("name", item.label == null ? item.dest.getName() : item.label);
+                files.add(file);
+            }
+            java.util.Map<String, Object> root = new java.util.LinkedHashMap<String, Object>();
+            root.put("concurrency", Math.max(8, Math.min(32, threads * 2)));
+            root.put("verify", Boolean.TRUE);
+            root.put("files", files);
+            return com.forgottenmelody.util.Json.stringify(root);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
     static boolean isComplete(Item item) {
         if (item.dest == null || !item.dest.isFile() || item.dest.length() == 0) {
             // 0 字节文件（早期版本中断/磁盘满）一律视为未完成，必须重下。

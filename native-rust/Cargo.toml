@@ -1,6 +1,6 @@
 [package]
 name = "mc_download"
-version = "5.2.0"
+version = "5.3.0"
 edition = "2021"
 description = "忘却的旋律启动器 · Rust JNI 多线程分段下载核心"
 

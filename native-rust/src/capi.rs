@@ -116,6 +116,61 @@ pub unsafe extern "C" fn mcx_manifest(
     }
 }
 
+/// 批量下载（与 Java 的 `BulkDownload` 等价，供独立调用者使用）。
+///
+/// `config_json`：`{"concurrency":16,"verify":true,"files":[{"url","fallback","dest","size","sha1","name"}]}`
+#[no_mangle]
+pub unsafe extern "C" fn mcx_download_batch(
+    config_json: *const c_char,
+    progress: Option<MProgressFn>,
+    log: Option<MLogFn>,
+    user: *mut c_void,
+) -> *mut c_char {
+    let text = read_c_string(config_json).unwrap_or_default();
+    let cfg = match Value::parse(&text) {
+        Ok(value) => value,
+        Err(e) => return error(&format!("配置解析失败：{e}")),
+    };
+    let Some(files) = cfg.get("files").and_then(|v| v.as_arr()) else {
+        return error("缺少 files 数组");
+    };
+    let mut items = Vec::with_capacity(files.len());
+    for file in files {
+        let dest = file.str_or("dest", "");
+        if dest.is_empty() {
+            continue;
+        }
+        items.push(install::BatchItem {
+            url: file.str_or("url", ""),
+            fallback: file.str_or("fallback", ""),
+            dest: PathBuf::from(dest),
+            size: file.i64_or("size", 0),
+            sha1: file.str_or("sha1", ""),
+            name: file.str_or("name", ""),
+        });
+    }
+    if items.is_empty() {
+        return error("没有待下载文件");
+    }
+    let reporter = CReporter {
+        progress,
+        log,
+        user,
+    };
+    let concurrency = cfg.i64_or("concurrency", 16).clamp(1, 64) as usize;
+    let verify = cfg.bool_or("verify", true);
+    match install::download_batch(items, concurrency, verify, &reporter) {
+        Ok(stats) => {
+            let mut out = Value::obj();
+            out.set("ok", Value::Bool(true));
+            out.set("verified", Value::Num(stats.verified as f64));
+            out.set("reused", Value::Num(stats.reused as f64));
+            to_c_string(out.to_json())
+        }
+        Err(e) => error(&e),
+    }
+}
+
 /// 执行安装（解析版本链 → 下载运行库/资源 → 校验），阻塞直到完成。
 ///
 /// `config_json` 字段与 JNI 版一致：`gameDir`、`versionId`、`concurrency`、

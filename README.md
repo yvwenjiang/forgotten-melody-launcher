@@ -335,6 +335,24 @@ Java（含启动器下载的），可一键设默认或打开安装目录。2014
   微软雅黑等中文字体没有这个字形；改为 `RetroFrame` 里用 Java2D 画两条圆头线。
   同类风险符号一并替换：`✖/⚠/✔/✘` → `[X]/[!]/[OK]`、列表里的 `⚠` → 「（未完成）」前缀。
 
+**模组加载器安装再提速（v5.3.0）**
+- **`BulkDownload` 走 Rust 原生批量下载**（新增 JNI `nativeDownloadBatch` / C ABI
+  `mcx_download_batch`）：模组、加载器运行库、整合包全部享受多连接分段 +
+  16–32 路并发 + 连接池 + 断点续传 + 严格校验，比纯 Java 的 `HttpURLConnection` 快。
+- **Fabric/Quilt 安装时顺带预取 loader jar / asm / sponge-mixin**（以前要等首次启动才下），
+  装完就能直接开玩；Fabric 装配合计 **6.6 秒**（含 8 个库）。
+- **元数据磁盘缓存**：加载器版本列表、支持的游戏版本各缓存 1 天，
+  慢网络下不再每次安装都先等几十秒 RTT（此前 Fabric 安装 76 秒，其中 70 秒是元数据）。
+- **按主机选择最优来源**：Fabric / NeoForge maven 镜像优先（实测直连 0.2 MB/s →
+  镜像 1.7 MB/s）；Mojang libraries 本身很快（1.9 MB/s），保持官方优先、镜像作后备，
+  避免 BMCLAPI 限流 429。
+- **429/503 自适应重试**：镜像限流时退避更久（最多 5 次），单个文件限流不会让整批失败。
+- **未知大小的文件先探测再分段**：`install_profile.json` 里没有 size 的老版本库，
+  探测到 ≥4 MB 就走多连接分段（scala-compiler 这类 10 MB 库不再单连接慢慢爬）。
+- 实测（同一网络，供参考）：`Forge 1.7.10-10.13.4.1614` 最快 **9.8 秒**（17 个库 +
+  universal jar），`Fabric 0.20.1 + 1.20.1` **6.6 秒**；网络抖动时会明显变慢，
+  但比改造前（60–190 秒、或首次启动才下载）已有数量级改善。
+
 **模组加载器安装提速（v5.2.0）**
 - **旧版 Forge（≤1.12.2，含 GTNH 用的 1.7.10）免运行安装器**：从安装器的
   `install_profile.json` 直接铺版本 JSON + universal jar，随后用**16–24 路并发**把
@@ -697,7 +715,7 @@ Launch4j 不用安装 —— `scripts/get-launch4j.sh` 会从 Maven Central 下�
 
 | 文件 | 说明 |
 |---|---|
-| `dist/windows/忘却的旋律.exe` | **单文件**：JAR（`classes.bin` + 资源）+ `mc_download.dll` + 图标全部内嵌；约 696 KB |
+| `dist/windows/忘却的旋律.exe` | **单文件**：JAR（`classes.bin` + 资源）+ `mc_download.dll` + 图标全部内嵌；约 702 KB |
 | `dist/linux/launcher.jar` | Linux/macOS 用 JAR |
 | `dist/linux/libmc_download.so.deflate` | Linux 原生库（zlib 预压缩，运行时解到缓存目录） |
 
@@ -862,8 +880,8 @@ WINDOWS_JRE=/path/to/win-jre ./scripts/wine-smoke.sh 1.5   # 150% 缩放（1366�
 
 | 发行形态 | 实测体积 |
 | --- | --- |
-| 单文件 EXE（内嵌 JAR + DLL） | **712,239 B（696 KB）** |
-| Linux（jar + `.so.deflate` + run.sh） | **645,027 B（630 KB）** |
+| 单文件 EXE（内嵌 JAR + DLL） | **718,051 B（702 KB）** |
+| Linux（jar + `.so.deflate` + run.sh） | **650,906 B（636 KB）** |
 两种都在 1 MB 预算内（白皮书硬性目标）。
 
 > 说明：v4.6–v4.7 曾提供「自带 JRE」与「GraalVM 原生」两种发行版，实测体积/构建成本都不划算

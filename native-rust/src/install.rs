@@ -77,6 +77,80 @@ struct Task {
     official: String,
 }
 
+/// 一条批量下载任务（JNI / C ABI 用）。
+#[derive(Clone)]
+pub struct BatchItem {
+    pub url: String,
+    pub fallback: String,
+    pub dest: PathBuf,
+    pub size: i64,
+    pub sha1: String,
+    pub name: String,
+}
+
+/// 批量下载（供 Java 的 BulkDownload / 独立调用者使用）。
+///
+/// 复用安装链路的下载器：多连接分段（大文件）、16–32 路并发、镜像回退、
+/// 断点续传、严格 SHA-1 校验。返回 `Stats`（校验数/复用数/失败列表）。
+pub fn download_batch(
+    items: Vec<BatchItem>,
+    concurrency: usize,
+    verify_sha1: bool,
+    rep: &dyn Reporter,
+) -> Result<Stats, String> {
+    if items.is_empty() {
+        return Ok(Stats::default());
+    }
+    let mut tasks: Vec<Task> = Vec::with_capacity(items.len());
+    for item in items {
+        if item.url.is_empty() && item.fallback.is_empty() {
+            continue;
+        }
+        tasks.push(Task {
+            name: if item.name.is_empty() {
+                item.dest
+                    .file_name()
+                    .map(|n| n.to_string_lossy().to_string())
+                    .unwrap_or_default()
+            } else {
+                item.name
+            },
+            dest: item.dest,
+            size: item.size,
+            sha1: if item.sha1.is_empty() {
+                None
+            } else {
+                Some(item.sha1)
+            },
+            mirror: if item.url.is_empty() {
+                item.fallback.clone()
+            } else {
+                item.url
+            },
+            official: if item.fallback.is_empty() {
+                String::new()
+            } else {
+                item.fallback
+            },
+        });
+    }
+    if tasks.is_empty() {
+        return Ok(Stats::default());
+    }
+    // 批量下载不涉及版本目录，用一个临时 game_dir 仅用于复用目录匹配（这里不启用复用）。
+    let opts = InstallOptions {
+        game_dir: PathBuf::from("."),
+        version_id: String::new(),
+        source: SourceConfig::official(),
+        platform: Platform::current(),
+        concurrency,
+        verify_sha1,
+        verify_existing: true,
+        reuse_dirs: Vec::new(),
+    };
+    download_all(tasks, &opts, rep)
+}
+
 /// 拉取远程版本清单，返回 `{"ok":true,"versions":[...]}`。
 ///
 /// `include_snapshots` 为 true 时返回**全部类型**（release / snapshot / old_beta /
@@ -658,13 +732,13 @@ fn collect_missing(classpath: &[PathBuf], native_jars: &[PathBuf]) -> Vec<PathBu
 
 /// 一次下载批次的统计。
 #[derive(Default, Clone)]
-struct Stats {
+pub struct Stats {
     /// 校验通过（已存在或复用或刚下载）的文件数。
-    verified: usize,
+    pub verified: usize,
     /// 从复用目录拿到、没有联网下载的文件数。
-    reused: usize,
+    pub reused: usize,
     /// 校验失败的文件描述（空表示全部通过）。
-    failed: Vec<String>,
+    pub failed: Vec<String>,
 }
 
 /// 已校验文件的进程内缓存（路径, 大小, mtime）→ 通过，避免同一轮重复算 SHA-1。
@@ -956,6 +1030,19 @@ fn fetch_task(
     cancel: &Arc<AtomicBool>,
 ) -> Result<(), String> {
     if task.size < SEGMENT_THRESHOLD {
+        // 大小未知（如 install_profile.json 里没有 size）时先探测一次：
+        // 大文件走分段能吃满带宽，小文件不值得多一个 RTT。
+        if task.size <= 0 {
+            if let Some(total) = probe_size(http, &task.mirror) {
+                if total >= SEGMENT_THRESHOLD as u64 {
+                    let mut sized = task.clone();
+                    sized.size = total as i64;
+                    if fetch_segmented(http, &sized, verify_sha1, done, cancel).is_ok() {
+                        return Ok(());
+                    }
+                }
+            }
+        }
         return fetch_file(http, task, verify_sha1, done, cancel);
     }
     match fetch_segmented(http, task, verify_sha1, done, cancel) {
@@ -967,6 +1054,42 @@ fn fetch_task(
             fetch_file(http, task, verify_sha1, done, cancel)
         }
     }
+}
+
+/// 探测远端文件大小（`Range: bytes=0-0` → `Content-Range`，退化为 `Content-Length`）。
+fn probe_size(http: &Http, url: &str) -> Option<u64> {
+    let request = nyquest::blocking::Request::get(url.to_string())
+        .with_header("User-Agent", "Mozilla/5.0 (compatible; ForgottenMelodyLauncher/5.31)")
+        .with_header("Range", "bytes=0-0");
+    let resp = http.clone_client().request(request).ok()?;
+    let code = resp.status().code();
+    if code == 206 {
+        let headers = resp.get_header("Content-Range").ok()?;
+        for h in &headers {
+            if let Some(total) = parse_content_range(h) {
+                if total > 0 {
+                    return Some(total);
+                }
+            }
+        }
+        return None;
+    }
+    if code == 200 {
+        let len = resp.content_length();
+        // 读掉响应体，保持连接可复用
+        let mut stream = resp.into_read();
+        let _ = std::io::copy(&mut stream, &mut std::io::sink());
+        return len;
+    }
+    None
+}
+
+fn parse_content_range(value: &str) -> Option<u64> {
+    let after = value.rsplit('/').next()?.trim();
+    if after == "*" {
+        return None;
+    }
+    after.parse::<u64>().ok()
 }
 
 /// 分段下载的已写入字节（用于失败后修正累计进度）。
@@ -1223,10 +1346,18 @@ fn with_retry(
                 if cancel.load(Ordering::SeqCst) {
                     return Err(e);
                 }
-                if attempt >= 3 {
+                let rate_limited = e.contains("429") || e.contains("503");
+                let max_attempts = if rate_limited { 5 } else { 3 };
+                if attempt >= max_attempts {
                     return Err(format!("{e}（{url}）"));
                 }
-                std::thread::sleep(Duration::from_millis(300 * attempt as u64));
+                // 429/503 多为镜像限流：退避久一点，避免把限流放大成整批失败
+                let backoff = if rate_limited {
+                    800 * attempt as u64
+                } else {
+                    300 * attempt as u64
+                };
+                std::thread::sleep(Duration::from_millis(backoff));
             }
         }
     }

@@ -108,6 +108,23 @@ public final class ModLoaders {
 
     /** 该加载器支持的 Minecraft 版本（新的在前），按下载源取元数据。 */
     public static List<String> gameVersions(Type type, DownloadSource source) throws IOException {
+        // 「该加载器支持哪些游戏版本」每天变不了几次，缓存 1 天；
+        // 否则每次安装都要先等一次元数据 RTT（慢网络下能到几十秒）。
+        String cacheKey = "game-" + type.name().toLowerCase(java.util.Locale.ROOT)
+                + "-" + source.id;
+        List<String> cached = readCachedList(cacheKey);
+        if (cached != null) {
+            return cached;
+        }
+        List<String> fresh = fetchGameVersions(type, source);
+        if (fresh != null && !fresh.isEmpty()) {
+            writeCachedList(cacheKey, fresh);
+        }
+        return fresh;
+    }
+
+    private static List<String> fetchGameVersions(Type type, DownloadSource source)
+            throws IOException {
         switch (type) {
             case FABRIC:
                 return fabricLikeGameVersions(source.fabricMetaBase() + V2);
@@ -171,6 +188,22 @@ public final class ModLoaders {
 
     /** 该 MC 版本可用的加载器版本（新的在前），按下载源取元数据。 */
     public static List<String> loaderVersions(Type type, String mcVersion, DownloadSource source)
+            throws IOException {
+        // 版本列表每天变不了几次：缓存 1 天，避免每次选加载器都等一个 RTT。
+        String key = "versions-" + type.name().toLowerCase(java.util.Locale.ROOT) + "-"
+                + (mcVersion == null ? "" : mcVersion) + "-" + source.id;
+        List<String> cached = readCachedList(key);
+        if (cached != null) {
+            return cached;
+        }
+        List<String> fresh = fetchLoaderVersions(type, mcVersion, source);
+        if (fresh != null && !fresh.isEmpty()) {
+            writeCachedList(key, fresh);
+        }
+        return fresh;
+    }
+
+    private static List<String> fetchLoaderVersions(Type type, String mcVersion, DownloadSource source)
             throws IOException {
         switch (type) {
             case FABRIC:
@@ -342,7 +375,8 @@ public final class ModLoaders {
                     return cloneVersion(existing, loaderVer, gameDir, l);
                 }
                 return installFabricLike(source.fabricMetaBase() + V2,
-                        "https://meta.fabricmc.net/v2", "fabric", mc, loaderVer, gameDir, l);
+                        "https://meta.fabricmc.net/v2", "fabric", mc, loaderVer, gameDir, l,
+                        source, segments, cancel);
             }
             case QUILT: {
                 String existing = "quilt-loader-" + loaderVer + "-" + mc;
@@ -350,7 +384,8 @@ public final class ModLoaders {
                     return cloneVersion(existing, loaderVer, gameDir, l);
                 }
                 return installFabricLike(source.quiltMetaBase() + V3,
-                        "https://meta.quiltmc.org/v3", "quilt", mc, loaderVer, gameDir, l);
+                        "https://meta.quiltmc.org/v3", "quilt", mc, loaderVer, gameDir, l,
+                        source, segments, cancel);
             }
             case FORGE:
                 return installForgeLike(source.forgeMavenBase()
@@ -430,7 +465,9 @@ public final class ModLoaders {
     /** Fabric / Quilt：拉取官方 profile JSON 并写入 versions/&lt;id&gt;/&lt;id&gt;.json。 */
     private static Result installFabricLike(String metaBase, String officialBase, String kind,
                                             String mcVersion, String loader,
-                                            File gameDir, Listener l) throws Exception {
+                                            File gameDir, Listener l, DownloadSource source,
+                                            int segments, HttpUtil.CancelCheck cancel)
+            throws Exception {
         l.onStatus("正在获取 " + kind + " " + loader + " 安装信息...");
         String suffix = "/versions/loader/" + urlEncode(mcVersion) + "/" + urlEncode(loader) + "/profile/json";
         String profile = cachedProfile(kind, mcVersion, loader);
@@ -457,6 +494,9 @@ public final class ModLoaders {
             w.close();
         }
         l.onLog("已写入版本配置：" + json.getAbsolutePath());
+        // Fabric/Quilt 的 loader jar、asm、sponge-mixin 等以前要等首次启动才下载；
+        // 装完顺手用并行下载器补齐（含镜像回退与 SHA-1 校验），首次启动即开玩。
+        prefetchLibraries(gameDir, m, source, segments, l, cancel);
         l.onStatus("已安装 " + kind + " " + loader + "（" + mcVersion + "）");
         return new Result(id, loader, json);
     }
@@ -549,6 +589,58 @@ public final class ModLoaders {
         l.onLog("该版本已存在，已复制为新版本：" + sourceId + " → " + newId);
         l.onStatus("已创建重复版本：" + newId);
         return new Result(newId, loader, json);
+    }
+
+    /** 缓存文件（加载器版本列表用，1 天有效）。 */
+    private static File metaCacheFile(String key) {
+        File dir = new File(Paths.cache(), "meta");
+        if (!dir.isDirectory() && !dir.mkdirs() && !dir.isDirectory()) {
+            return null;
+        }
+        return new File(dir, key.replaceAll("[^A-Za-z0-9._-]", "_") + ".txt");
+    }
+
+    private static List<String> readCachedList(String key) {
+        File file = metaCacheFile(key);
+        if (file == null || !file.isFile() || file.length() == 0) {
+            return null;
+        }
+        long age = System.currentTimeMillis() - file.lastModified();
+        if (age < 0 || age > 24L * 3600 * 1000) {
+            return null;
+        }
+        try {
+            String text = com.forgottenmelody.util.Text.readOrNull(file);
+            if (text == null) {
+                return null;
+            }
+            List<String> out = new ArrayList<String>();
+            for (String line : text.split("\n")) {
+                String v = line.trim();
+                if (!v.isEmpty()) {
+                    out.add(v);
+                }
+            }
+            return out.isEmpty() ? null : out;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private static void writeCachedList(String key, List<String> values) {
+        File file = metaCacheFile(key);
+        if (file == null) {
+            return;
+        }
+        StringBuilder sb = new StringBuilder();
+        for (String v : values) {
+            sb.append(v).append('\n');
+        }
+        try {
+            com.forgottenmelody.util.Text.write(file, sb.toString());
+        } catch (Exception ignored) {
+            // 缓存失败不影响安装
+        }
     }
 
     private static boolean installed(String versionId, File gameDir) {
@@ -754,7 +846,18 @@ public final class ModLoaders {
             }
             File dest = new File(libDir, path);
             BulkDownload.Item item;
+            String base = Json.str(lib.get("url"), "");
             if (url == null || url.isEmpty()) {
+                if (!base.isEmpty()) {
+                    // Fabric/Quilt 的 profile 用 "url" 给出 maven 基址
+                    String full = base.endsWith("/") ? base + path : base + "/" + path;
+                    item = new BulkDownload.Item(source.rewrite(full), dest, size, sha1);
+                    item.fallbackUrl = full;
+                    item.label = name;
+                    preferMirror(item);
+                    items.add(item);
+                    continue;
+                }
                 // 只有 maven 坐标：可能位于 Mojang libraries 或 Forge maven，全部列为候选
                 String mojang = "https://libraries.minecraft.net/" + path;
                 String forge = "https://maven.minecraftforge.net/" + path;
@@ -767,6 +870,7 @@ public final class ModLoaders {
                 item.fallbackUrl = url;
             }
             item.label = name;
+            preferMirror(item);
             items.add(item);
         }
         if (items.isEmpty()) {
@@ -784,7 +888,8 @@ public final class ModLoaders {
         }
         l.onStatus("预取加载器运行库 " + pending + " 个（并行下载）…");
         long start = System.currentTimeMillis();
-        int threads = Math.max(8, Math.min(24, segments * 4));
+        // 加载器运行库单文件不大，但镜像有速率限制（429）：8–12 路最稳。
+        int threads = Math.max(6, Math.min(12, segments * 2));
         BulkDownload.fetch(items, threads, new HttpUtil.ProgressCallback() {
             @Override
             public void onProgress(long done, long total) {
@@ -793,6 +898,37 @@ public final class ModLoaders {
         }, cancel);
         l.onLog("加载器运行库预取完成：" + pending + " 个文件，用时 "
                 + (System.currentTimeMillis() - start) / 1000.0 + "s");
+    }
+
+    /**
+     * 加载器运行库优先走国内镜像（BMCLAPI `/maven`）。
+     *
+     * <p>国内实测直连 maven.fabricmc.net 只有 0.2–0.5 MB/s，镜像能到 1.7 MB/s；
+     * 下载器本身带 SHA-1 校验，用镜像没有正确性风险，失败会自动回退官方地址。
+     */
+    private static void preferMirror(BulkDownload.Item item) {
+        String primary = item.url;
+        if (primary == null || primary.isEmpty()) {
+            return;
+        }
+        String mirror = DownloadSources.mavenMirror(primary);
+        if (mirror == null) {
+            return;
+        }
+        String lower = primary.toLowerCase(java.util.Locale.ROOT);
+        // Fabric / NeoForge 的 maven 直连在国内经常只有 0.2 MB/s，镜像快 5–8 倍 → 镜像优先；
+        // Mojang libraries 本身很快（实测 1.9 MB/s），Forge maven 镜像容易 429 →
+        // 这两个只用官方优先，镜像作为后备候选。
+        boolean mirrorFirst = lower.startsWith("https://maven.fabricmc.net/")
+                || lower.startsWith("https://maven.neoforged.net/releases/");
+        if (mirrorFirst) {
+            if (item.fallbackUrl == null || item.fallbackUrl.isEmpty()) {
+                item.fallbackUrl = primary;
+            }
+            item.url = mirror;
+        } else {
+            item.candidates.add(mirror);
+        }
     }
 
     /** 按 rules 判断该库是否适用于当前系统（没有 rules 表示适用）。 */

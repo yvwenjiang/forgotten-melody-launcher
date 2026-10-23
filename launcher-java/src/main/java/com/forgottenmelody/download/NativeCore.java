@@ -214,6 +214,21 @@ public final class NativeCore {
         return nativeScanVersions(gameDir);
     }
 
+    /**
+     * 批量下载（模组 / 加载器运行库 / 整合包）。
+     *
+     * <p>走与版本安装同一套 Rust 下载器：多连接分段、16–32 路并发、镜像回退、
+     * 断点续传、严格 SHA-1 校验，比纯 Java 的 {@code HttpURLConnection} 快很多。
+     *
+     * @return {@code {"ok":true,"verified":N,"reused":N}}；原生库不可用时返回 null
+     */
+    public static String downloadBatch(String configJson, Callback callback) {
+        if (!AVAILABLE || configJson == null || configJson.isEmpty()) {
+            return null;
+        }
+        return nativeDownloadBatch(configJson, callback);
+    }
+
     /** 拉取版本清单，返回 {@code {"ok":true,"versions":[...]}}。 */
     public static String manifest(String sourceJson, boolean includeSnapshots) {
         return nativeManifest(sourceJson, includeSnapshots);
@@ -224,4 +239,6 @@ public final class NativeCore {
     private static native String nativeManifest(String sourceJson, boolean includeSnapshots);
 
     private static native String nativeScanVersions(String gameDir);
+
+    private static native String nativeDownloadBatch(String configJson, Callback callback);
 }

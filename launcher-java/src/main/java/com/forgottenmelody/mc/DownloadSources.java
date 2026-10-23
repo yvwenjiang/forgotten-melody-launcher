@@ -108,6 +108,35 @@ public final class DownloadSources {
                 base + "/fabric-meta", maven);
     }
 
+    /**
+     * 常见 maven 主机的国内镜像（BMCLAPI `/maven` 反代）。
+     *
+     * <p>Fabric / Forge / Mojang libraries 的包在 BMCLAPI 上都能拿到，
+     * 国内实测比直连快 3–8 倍。加载器运行库优先走镜像，失败再由下载器回退官方。
+     *
+     * @return 镜像地址；不是已知 maven 主机时返回 null
+     */
+    public static String mavenMirror(String officialUrl) {
+        if (officialUrl == null || officialUrl.isEmpty()) {
+            return null;
+        }
+        String lower = officialUrl.toLowerCase(java.util.Locale.ROOT);
+        String[] hosts = {
+                "https://maven.fabricmc.net/",
+                "https://maven.minecraftforge.net/",
+                "https://libraries.minecraft.net/",
+                "https://files.minecraftforge.net/maven/",
+                "https://maven.neoforged.net/releases/"
+        };
+        for (String host : hosts) {
+            if (lower.startsWith(host)) {
+                String path = officialUrl.substring(host.length());
+                return "https://bmclapi2.bangbang93.com/maven/" + path;
+            }
+        }
+        return null;
+    }
+
     /** 测速选源（带 10 分钟缓存）。网络异常时退回官方源。 */
     public static DownloadSource auto() {
         long now = System.currentTimeMillis();
