@@ -39,6 +39,7 @@ forgotten-melody/
 │   ├── launch4j.xml           # 三文件版（EXE + JAR + DLL 同目录）
 │   ├── launch4j-single.xml    # 单文件 EXE（JAR + DLL 全部内嵌）
 │   ├── get-launch4j.sh        # 从 Maven Central 拉取 Launch4j（无需安装）
+│   ├── nightly_manifest.py    # 临时 crate 清单：panic=immediate-abort（体积优化）
 │   ├── build.sh               # Linux/macOS 构建（含单文件 EXE）
 │   ├── build.ps1              # Windows 正式构建（MSVC）
 │   ├── selftest.sh            # 发布前自测（Java/Rust 测试 + 渲染 + 打包校验）
@@ -182,6 +183,26 @@ OptiFabric）→ 生成继承加载器版本的版本 JSON，启动时 `--gameDi
 - 字体候选扩展到 Noto/Source Han/文泉驿/SimHei/华文等，启动时用 `canDisplay('忘')`
   验证并缓存，缺少中文字体的机器会给出控制台提示而不是静默显示方框；日志窗口改用
   带中文字形的等宽字体。
+
+**自动设置游戏中文**：启动前会把游戏语言写成简体中文（`options.txt` 的
+`lang:zh_cn`；1.10 及更早用 `zh_CN`），同时打开 `forceUnicodeFont:true` 避免缺字方框；
+已有 `options.txt` 的其它设置原样保留，文件不存在时自动创建。
+可在「启动设置 → 游戏语言」关闭。
+
+**在线下载整合包**：「模组和整合包 → 整合包」新增 Modrinth 在线搜索框，选中项目后
+「下载并安装」会取该项目最新的 `.mrpack`（自动回退到全版本列表），下载到
+`~/.forgotten-melody/cache/` 并直接进入安装流程；本地 `.mrpack/.zip` 选择仍然保留。
+实测搜索 `fabulously` 得到 5 个项目，下载 `Fabulously.Optimized-5.4.1.mrpack`
+（58960 B）并解析为 Minecraft 1.20.1 + Fabric + 51 个文件。
+
+**体积继续压缩（双平台）**：Rust 用 `panic="immediate-abort"` 重新编译
+（nightly + rust-src，去掉整块 panic/格式化代码），`.so` 422104 → **217904 B**，
+Windows DLL 315392 → **248320 B**；EXE 图标改为 48/32/16 三档（32 KB → 15 KB）。
+
+| 发行物 | 之前 | 现在 |
+|---|---|---|
+| `dist/windows/忘却的旋律.exe` | 616028 B | **572411 B（559 KB）** |
+| `dist/linux`（jar + so + run.sh） | 775271 B | **574237 B（561 KB）** |
 
 **重复依赖（ASM/Mixin）修复**：Fabric 会因为 classpath 上同时存在
 `asm:9.6` 与 `asm:9.10.1` 而抛出
@@ -456,9 +477,9 @@ Windows 上的 PowerShell 构建：
   `panic = "abort"` 下 `catch_unwind` 实际不生效（进程直接终止）。本实现的真正防护是
   「库代码内零 panic」——全程 `match` / `?` 显式错误处理，`unwrap`/`expect` 禁用；
   `catch_unwind` 仅作为 dev 构建（默认 unwind）下的额外兜底保留，并已在 `lib.rs` 注释中说明。
-- **体积（实测）**：单文件 `dist/windows/忘却的旋律.exe` **616028 B（602 KB）**
-  （内含 `launcher.exe.jar` + Launch4j 头/图标）；Linux `launcher.jar` 352934 B +
-  `libmc_download.so` 422104 B + `run.sh` 233 B = **775271 B（757 KB）**。手段：
+- **体积（实测）**：单文件 `dist/windows/忘却的旋律.exe` **572411 B（559 KB）**
+  （内含 `launcher.exe.jar` 492539 B + Launch4j 头/图标）；Linux `launcher.jar` 356100 B +
+  `libmc_download.so` 217904 B + `run.sh` 233 B = **574237 B（561 KB）**。手段：
   - `scripts/packjar.py`：除 `Boot` 与 `OptiFineHeadless` 外的全部 class 拼成一条
     Deflate 流（`classes.bin`），避免每个 class 独立压缩常量池；`Boot` 在启动时解包并
     用自定义类加载器加载（约 330 KB → 240 KB）。

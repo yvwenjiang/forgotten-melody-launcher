@@ -62,6 +62,8 @@ public final class MinecraftLauncher {
         public DownloadSource source = DownloadSources.OFFICIAL;
         /** 运行游戏的 Java 是否为 64 位（老版本 natives 的 ${arch} 占位符需要）。 */
         public boolean java64 = true;
+        /** 启动前把游戏语言设为简体中文。 */
+        public boolean autoChinese = true;
     }
 
     private MinecraftLauncher() {
@@ -184,6 +186,13 @@ public final class MinecraftLauncher {
     public static LaunchHandle launch(Config cfg, Listener listener, HttpUtil.CancelCheck cancel)
             throws Exception {
         Prepared p = prepare(cfg, listener, cancel);
+        if (cfg.autoChinese) {
+            File dir = gameDirectory(cfg);
+            if (GameOptions.applyChinese(dir, cfg.versionId)) {
+                listener.onLog("已设置游戏语言：简体中文（" + dir.getAbsolutePath()
+                        + "/options.txt）");
+            }
+        }
         return launchProcess(cfg, p.command, listener);
     }
 

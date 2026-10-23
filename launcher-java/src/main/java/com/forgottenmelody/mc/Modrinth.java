@@ -620,6 +620,23 @@ public final class Modrinth {
     }
 
     /** 选择最新版本（列表本身已按时间倒序）。 */
+    /** 某个整合包项目最新适配当前 MC 版本的 .mrpack 文件。 */
+    public static Version newestPack(String slugOrId, String mcVersion) throws IOException {
+        java.util.List<Version> versions = versions(slugOrId, null, mcVersion);
+        for (Version v : versions) {
+            if (v.fileName != null && v.fileName.toLowerCase().endsWith(".mrpack")) {
+                return v;
+            }
+        }
+        // 没有匹配当前版本时，退回该项目全部版本里的最新 .mrpack
+        for (Version v : allVersions(slugOrId)) {
+            if (v.fileName != null && v.fileName.toLowerCase().endsWith(".mrpack")) {
+                return v;
+            }
+        }
+        return null;
+    }
+
     public static Version newest(List<Version> versions) {
         return versions == null || versions.isEmpty() ? null : versions.get(0);
     }

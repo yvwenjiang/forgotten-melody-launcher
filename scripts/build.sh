@@ -37,22 +37,42 @@ case "$OSTYPE" in
 esac
 
 echo "== [1/5] 构建 Rust 下载核心 =="
-RUST_ARGS=(build --release)
-CARGO_CMD=(cargo)
+NIGHTLY=0
 if rustup toolchain list 2>/dev/null | grep -q nightly \
         && rustup component list --toolchain nightly 2>/dev/null | grep -qE "rust-src.*\(installed\)"; then
-    CARGO_CMD=(rustup run nightly cargo)
-    RUST_ARGS=(build --release -Z build-std=std,panic_abort)
-    echo "     使用 nightly build-std 以缩小体积"
+    NIGHTLY=1
+fi
+NIGHTLY_CRATE="$BUILD/nightly-crate"
+if [[ "$NIGHTLY" -eq 1 ]]; then
+    # panic = "immediate-abort" 去掉整块 panic/格式化代码（.so 可减半），
+    # 该策略需要 nightly + cargo-features，因此用临时 crate 清单构建。
+    rm -rf "$NIGHTLY_CRATE"
+    mkdir -p "$NIGHTLY_CRATE"
+    cp "$ROOT/native-rust/Cargo.toml" "$NIGHTLY_CRATE/"
+    cp "$ROOT/native-rust/Cargo.lock" "$NIGHTLY_CRATE/" 2>/dev/null || true
+    ln -s "$ROOT/native-rust/src" "$NIGHTLY_CRATE/src"
+    python3 "$ROOT/scripts/nightly_manifest.py" "$NIGHTLY_CRATE/Cargo.toml"
+    echo "     使用 nightly build-std + panic=immediate-abort"
 else
     echo "     !!! 未安装 nightly + rust-src，使用稳定版构建（体积略大）"
+fi
+RUST_ARGS=(build --release)
+CARGO_CMD=(cargo)
+if [[ "$NIGHTLY" -eq 1 ]]; then
+    CARGO_CMD=(rustup run nightly cargo)
+    RUST_ARGS=(build --release -Z build-std=std,panic_abort)
 fi
 case "$OSTYPE" in
     msys*|cygwin*) : ;;
     *) export RUSTFLAGS="${RUSTFLAGS:-} -C force-unwind-tables=no" ;;
 esac
-(cd "$ROOT/native-rust" && "${CARGO_CMD[@]}" "${RUST_ARGS[@]}")
-cp "$ROOT/native-rust/target/release/$LIB" "$DIST/linux/$LIB"
+if [[ "$NIGHTLY" -eq 1 ]]; then
+    (cd "$NIGHTLY_CRATE" && "${CARGO_CMD[@]}" "${RUST_ARGS[@]}")
+    cp "$NIGHTLY_CRATE/target/release/$LIB" "$DIST/linux/$LIB"
+else
+    (cd "$ROOT/native-rust" && "${CARGO_CMD[@]}" "${RUST_ARGS[@]}")
+    cp "$ROOT/native-rust/target/release/$LIB" "$DIST/linux/$LIB"
+fi
 echo "     -> dist/linux/$LIB"
 
 echo "== [2/5] 编译 Java（--release 8 -g:none） =="
@@ -80,9 +100,17 @@ if [[ "$DO_EXE" -eq 1 ]]; then
         # 没有 Windows 原生库时，尝试用 cargo-xwin 现场交叉编译
         if command -v cargo-xwin >/dev/null 2>&1; then
             echo "     交叉编译 Windows DLL（cargo-xwin）"
-            (cd "$ROOT/native-rust" && cargo xwin build --release --target x86_64-pc-windows-msvc)
-            cp "$ROOT/native-rust/target/x86_64-pc-windows-msvc/release/mc_download.dll" \
-                "$WIN_NATIVE/mc_download.dll"
+            if [[ "$NIGHTLY" -eq 1 ]]; then
+                (cd "$NIGHTLY_CRATE" && env -u RUSTFLAGS rustup run nightly cargo-xwin build \
+                    --release --target x86_64-pc-windows-msvc -Z build-std=std,panic_abort)
+                cp "$NIGHTLY_CRATE/target/x86_64-pc-windows-msvc/release/mc_download.dll" \
+                    "$WIN_NATIVE/mc_download.dll"
+            else
+                (cd "$ROOT/native-rust" && cargo xwin build --release \
+                    --target x86_64-pc-windows-msvc)
+                cp "$ROOT/native-rust/target/x86_64-pc-windows-msvc/release/mc_download.dll" \
+                    "$WIN_NATIVE/mc_download.dll"
+            fi
         fi
     fi
     if [[ -f "$WIN_NATIVE/mc_download.dll" ]]; then

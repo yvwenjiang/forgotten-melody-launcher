@@ -199,6 +199,15 @@ public final class ConfigStore {
         put(SEC_LAUNCHER, "download_source", id == null ? "official" : id);
     }
 
+    /** 启动前自动把游戏语言设为简体中文（默认开启）。 */
+    public boolean getAutoChinese() {
+        return !"false".equalsIgnoreCase(get(SEC_LAUNCHER, "auto_chinese", "true"));
+    }
+
+    public void setAutoChinese(boolean value) {
+        put(SEC_LAUNCHER, "auto_chinese", value ? "true" : "false");
+    }
+
     /** 界面模式：modern（默认）/ retro（2014 复刻界面）。 */
     public String getUiMode() {
         String value = get(SEC_LAUNCHER, "ui_mode", "modern");

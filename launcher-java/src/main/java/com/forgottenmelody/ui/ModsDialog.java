@@ -9,6 +9,7 @@ import com.forgottenmelody.mc.Isolation;
 import com.forgottenmelody.mc.Modpack;
 import com.forgottenmelody.mc.Modrinth;
 import com.forgottenmelody.mc.Mods;
+import com.forgottenmelody.mc.Paths;
 
 import javax.swing.BorderFactory;
 import javax.swing.DefaultListModel;
@@ -94,6 +95,13 @@ public final class ModsDialog extends JDialog {
     private final JLabel packInfo = Theme.label("尚未选择整合包文件", 11.5f, Skin.MUTED);
     private final JTextArea packLog = Skin.textArea("", false);
     private final JButton choosePackButton = Skin.button("选择整合包…", false);
+    private final JTextField packQuery = Skin.field("");
+    private final JButton packSearchButton = Skin.button("搜索在线整合包", true);
+    private final JButton packOnlineButton = Skin.button("下载并安装", false);
+    private final DefaultListModel<Modrinth.Project> packModel =
+            new DefaultListModel<Modrinth.Project>();
+    private final JList<Modrinth.Project> packList = new JList<Modrinth.Project>(packModel);
+    private final JLabel packOnlineHint = Skin.muted("从 Modrinth 直接下载整合包（.mrpack）", 10.5f);
     private final JButton installPackButton = Skin.button("安装整合包", true);
     private final JTextField cfKeyField = Skin.field("");
     private final JButton cfKeySave = Skin.button("保存 Key", false);
@@ -176,6 +184,24 @@ public final class ModsDialog extends JDialog {
         searchButton.addActionListener(e -> doSearch());
         installButton.addActionListener(e -> installSelected());
         choosePackButton.addActionListener(e -> choosePack());
+        packSearchButton.addActionListener(e -> searchPacksOnline());
+        packQuery.addActionListener(e -> searchPacksOnline());
+        packOnlineButton.addActionListener(e -> installPackOnline());
+        packList.addListSelectionListener(e -> packOnlineButton.setEnabled(
+                !busy && packList.getSelectedValue() != null));
+        Skin.styleList(packList);
+        packList.setCellRenderer(new javax.swing.DefaultListCellRenderer() {
+            @Override
+            public java.awt.Component getListCellRendererComponent(JList<?> list, Object value,
+                                                                   int index, boolean sel, boolean focus) {
+                super.getListCellRendererComponent(list, value, index, sel, focus);
+                if (value instanceof Modrinth.Project) {
+                    Modrinth.Project p = (Modrinth.Project) value;
+                    setText(p.title + "　↓ " + p.downloads);
+                }
+                return this;
+            }
+        });
         installPackButton.addActionListener(e -> installPack());
         cfKeySave.addActionListener(e -> {
             config.setCurseForgeKey(cfKeyField.getText().trim());
@@ -365,17 +391,44 @@ public final class ModsDialog extends JDialog {
         p.setOpaque(false);
         p.setBorder(BorderFactory.createEmptyBorder(10, 0, 6, 0));
 
-        JPanel top = new JPanel(new BorderLayout(8, 0));
+        JPanel top = new JPanel(new BorderLayout(0, 6));
         top.setOpaque(false);
-        top.add(packInfo, BorderLayout.CENTER);
-        top.add(choosePackButton, BorderLayout.EAST);
+        JPanel localRow = new JPanel(new BorderLayout(8, 0));
+        localRow.setOpaque(false);
+        localRow.add(packInfo, BorderLayout.CENTER);
+        localRow.add(choosePackButton, BorderLayout.EAST);
+        top.add(localRow, BorderLayout.NORTH);
+
+        JPanel onlineRow = new JPanel(new BorderLayout(6, 4));
+        onlineRow.setOpaque(false);
+        JPanel queryRow = new JPanel(new BorderLayout(6, 0));
+        queryRow.setOpaque(false);
+        packQuery.setToolTipText("搜索 Modrinth 上的整合包，例如 fabulously-optimized");
+        queryRow.add(packQuery, BorderLayout.CENTER);
+        JPanel queryButtons = new JPanel(new java.awt.FlowLayout(java.awt.FlowLayout.RIGHT, 6, 0));
+        queryButtons.setOpaque(false);
+        queryButtons.add(packSearchButton);
+        queryButtons.add(packOnlineButton);
+        queryRow.add(queryButtons, BorderLayout.EAST);
+        onlineRow.add(queryRow, BorderLayout.NORTH);
+        onlineRow.add(packOnlineHint, BorderLayout.SOUTH);
+        top.add(onlineRow, BorderLayout.SOUTH);
         p.add(top, BorderLayout.NORTH);
 
-        packLog.setRows(9);
+        JScrollPane listScroll = new JScrollPane(packList);
+        listScroll.setBorder(BorderFactory.createLineBorder(Skin.LINE));
+        listScroll.setPreferredSize(new Dimension(10, 110));
+        packLog.setRows(6);
         packLog.setEditable(false);
-        JScrollPane scroll = Skin.scroll(packLog);
-        scroll.setBorder(BorderFactory.createLineBorder(Skin.LINE));
-        p.add(scroll, BorderLayout.CENTER);
+        JScrollPane logScroll = Skin.scroll(packLog);
+        logScroll.setBorder(BorderFactory.createLineBorder(Skin.LINE));
+        javax.swing.JSplitPane split = new javax.swing.JSplitPane(
+                javax.swing.JSplitPane.VERTICAL_SPLIT, listScroll, logScroll);
+        split.setResizeWeight(0.34);
+        split.setDividerSize(6);
+        split.setBorder(null);
+        split.setOpaque(false);
+        p.add(split, BorderLayout.CENTER);
 
         JPanel south = new JPanel(new BorderLayout(0, 6));
         south.setOpaque(false);
@@ -1164,7 +1217,11 @@ public final class ModsDialog extends JDialog {
                 || chooser.getSelectedFile() == null) {
             return;
         }
-        File file = chooser.getSelectedFile();
+        selectPackFile(chooser.getSelectedFile());
+    }
+
+    /** 选中一个本地/已下载的整合包文件并展示其信息。 */
+    private void selectPackFile(File file) {
         try {
             Modpack.Result info = Modpack.describe(file);
             packFile = file;
@@ -1182,6 +1239,95 @@ public final class ModsDialog extends JDialog {
             packInfo.setText("无法读取整合包");
             showError("无法读取整合包", e.getMessage());
         }
+    }
+
+    /** 在线搜索 Modrinth 整合包。 */
+    private void searchPacksOnline() {
+        if (busy) {
+            return;
+        }
+        final String query = packQuery.getText().trim();
+        if (query.isEmpty()) {
+            packOnlineHint.setText("输入整合包名称后回车搜索");
+            return;
+        }
+        packSearchButton.setEnabled(false);
+        packOnlineHint.setText("正在搜索整合包…");
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                java.util.List<Modrinth.Project> found;
+                String error = null;
+                try {
+                    found = Modrinth.searchPacks(query, null, 25);
+                } catch (Exception e) {
+                    found = new ArrayList<Modrinth.Project>();
+                    error = brief(e.getMessage());
+                }
+                final java.util.List<Modrinth.Project> result = found;
+                final String fail = error;
+                SwingUtilities.invokeLater(new Runnable() {
+                    @Override
+                    public void run() {
+                        packSearchButton.setEnabled(true);
+                        packModel.clear();
+                        for (Modrinth.Project p : result) {
+                            packModel.addElement(p);
+                        }
+                        packOnlineHint.setText(result.isEmpty()
+                                ? (fail == null ? "没有找到整合包" : "搜索失败：" + fail)
+                                : "找到 " + result.size() + " 个整合包，选中后点「下载并安装」");
+                    }
+                });
+            }
+        }, "pack-search").start();
+    }
+
+    /** 从 Modrinth 下载所选整合包并直接进入安装流程。 */
+    private void installPackOnline() {
+        final Modrinth.Project project = packList.getSelectedValue();
+        if (project == null || busy) {
+            return;
+        }
+        final String mc = Mods.mcVersionOf(gameDir, versionId);
+        setBusy(true, "正在获取 " + project.title + " 的整合包文件…");
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    Modrinth.Version version = Modrinth.newestPack(project.slug, mc);
+                    if (version == null) {
+                        throw new Exception("该整合包没有提供 .mrpack 文件");
+                    }
+                    File dir = Paths.cache();
+                    status("正在下载 " + version.fileName + " …");
+                    File file = Modrinth.install(version, dir, null,
+                            new HttpUtil.ProgressCallback() {
+                                @Override
+                                public void onProgress(long done, long total) {
+                                    progress(done, total);
+                                }
+                            }, NEVER);
+                    changed = true;
+                    SwingUtilities.invokeLater(new Runnable() {
+                        @Override
+                        public void run() {
+                            setBusy(false, "已下载：" + file.getName());
+                            selectPackFile(file);
+                            installPack();
+                        }
+                    });
+                } catch (final Exception ex) {
+                    SwingUtilities.invokeLater(new Runnable() {
+                        @Override
+                        public void run() {
+                            setBusy(false, "下载失败：" + brief(ex.getMessage()));
+                            showError("下载整合包失败", ex.getMessage());
+                        }
+                    });
+                }
+            }
+        }, "pack-install-online").start();
     }
 
     private void installPack() {
@@ -1279,6 +1425,8 @@ public final class ModsDialog extends JDialog {
                 withDeps.setEnabled(!value);
                 cfKeySave.setEnabled(!value);
                 choosePackButton.setEnabled(!value);
+                packSearchButton.setEnabled(!value);
+                packOnlineButton.setEnabled(!value && packList.getSelectedValue() != null);
                 installPackButton.setEnabled(!value && packFile != null);
                 statusLabel.setText(text);
                 if (value) {

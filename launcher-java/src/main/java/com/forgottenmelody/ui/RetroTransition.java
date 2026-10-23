@@ -39,13 +39,6 @@ public final class RetroTransition {
         });
     }
 
-    /** 供测试：直接切换（无动画）。 */
-    public static void switchInstantly(MainFrame modern) {
-        RetroFrame retro = new RetroFrame(modern);
-        modern.setVisible(false);
-        retro.setVisible(true);
-    }
-
     /** 供测试：当前可见的顶层窗口数量。 */
     static int visibleFrames() {
         int count = 0;
