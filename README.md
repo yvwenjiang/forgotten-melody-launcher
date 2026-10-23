@@ -329,6 +329,23 @@ Java（含启动器下载的），可一键设默认或打开安装目录。2014
   微软雅黑等中文字体没有这个字形；改为 `RetroFrame` 里用 Java2D 画两条圆头线。
   同类风险符号一并替换：`✖/⚠/✔/✘` → `[X]/[!]/[OK]`、列表里的 `⚠` → 「（未完成）」前缀。
 
+**Windows：部分环境下「下载页面打不开」**（v4.7.0 修复）
+- 现象：1366×768 笔记本常见 125%–150% 缩放，逻辑分辨率只有 1093×614 / 911×512；
+  而「版本管理 / 下载」的最小尺寸是 960×570、「模组和整合包」880×690，2014 界面更硬编码
+  最小 960×540。窗口比可用屏幕大时，`setLocationRelativeTo` 会把下半部分（下载 / 安装按钮、
+  2014 的「更新及下载」卡片）推到屏幕外，看起来就是点了没反应 / 打不开。
+- 修复：`UiScale.usableScreen()` 用 `GraphicsConfiguration` + `Toolkit.getScreenInsets()`
+  算出真正可用区域（扣掉任务栏），`UiScale.fitToScreen(window, minW, minH)` 把尺寸夹进去、
+  居中且不越界，屏幕比最小尺寸还小时连最小尺寸一起缩小。全部 14 个对话框 + 主窗口都改用它；
+  `RetroFrame` 的尺寸/最小尺寸改为屏幕自适应，`FrostedOverlay` 的卡片放进滚动面板，
+  窗口小于卡片时能滚动查看。
+- 兜底：`MainFrame` 打开版本/模组/下载工具/设置/账户时统一 `try/catch`，失败会写日志并弹窗
+  说明原因（附「把界面缩放改成 100% 再试」的建议），不再静默失败。
+- 验证：`scripts/wine-smoke.sh` 用 Wine + 真正的 Windows JRE 在 Xvfb 上以
+  100% / 150% / 200% 缩放逐个打开这些页面，断言 `fullyInside=true`。
+  修复前 1024×600 屏上 `VersionsDialog` 是 960×612、`ModsDialog` 880×620（都超出高度）；
+  修复后分别为 960×592 / 880×592，200% 缩放（512×300 逻辑像素）下也都完整可见。
+
 **其它窗口的毛玻璃**：`ui.GlassDialog` 在对话框打开时截取所属窗口并模糊，
 作为对话框背景，卡片做成半透明（`rgba(250,248,244,0.80)`）并留 8px 模糊边框；
 设置、版本、账户、模组与整合包、下载、校验、消息、日志、实例设置全部接入。
@@ -502,14 +519,59 @@ Launch4j 不用安装 —— `scripts/get-launch4j.sh` 会从 Maven Central 下�
 
 | 文件 | 说明 |
 |---|---|
-| `dist/windows/忘却的旋律.exe` | **单文件**：JAR（`classes.bin` + 资源）+ `mc_download.dll` + 图标全部内嵌；约 596 KB |
+| `dist/windows/忘却的旋律.exe` | **单文件**：JAR（`classes.bin` + 资源）+ `mc_download.dll` + 图标全部内嵌；约 607 KB |
 | `dist/linux/launcher.jar` | Linux/macOS 用 JAR |
-| `dist/linux/libmc_download.so` | Linux 原生库 |
+| `dist/linux/libmc_download.so.deflate` | Linux 原生库（zlib 预压缩，运行时解到缓存目录） |
 
 单 EXE 的运行方式：Launch4j 把内嵌 JAR 释放到临时目录后启动，
-`NativeCore` 再从 JAR 的 `native/mc_download.dll` 释放 DLL 到
+`NativeCore` 再从 JAR 的 `native/mc_download.dll.deflate` 释放 DLL 到
 `%USERPROFILE%\.forgotten-melody\cache\native\` 并 `System.load`，
 因此分发时只需要一个 exe，不需要 JAR/DLL 同目录。
+
+**自带 Java 运行时版（38 MB zip，目标机器免装 Java）**
+
+```bash
+./scripts/build.sh              # 先生成 build/launcher.exe.jar
+./scripts/build-bundled.sh      # 下载 Zulu 17 JRE → 组装 → 打 zip
+```
+
+| 文件 | 说明 |
+|---|---|
+| `dist/windows-bundled/忘却的旋律.exe` | 与单文件版同一个 EXE（JAR + DLL 内嵌） |
+| `dist/windows-bundled/runtime/` | Zulu 17 JRE（Windows x64，已删 CDS 归档与 `*.lib`，104 MB） |
+| `dist/忘却的旋律-内置Java17-win64.zip` | 上面两者的 zip（**38,053,706 B ≈ 36 MB**） |
+
+Launch4j 用 `scripts/launch4j-bundled.xml`：`<path>runtime</path>` +
+`<bundledJre64Bit>true</bundledJre64Bit>` + `<bundledJreAsFallback>false</bundledJreAsFallback>`，
+即**只用**随包 JRE，不依赖系统 Java。JRE 来源见 `scripts/get-windows-jre.sh`
+（Azul Zulu 17，GPLv2+CE，可再分发；固定 URL + sha256 校验）。
+
+**GraalVM 原生版（实验，免 JVM）**
+
+```bash
+export GRAALVM_HOME=/path/to/graalvm     # GraalVM 21+（自带 native-image）
+./scripts/build-native.sh                # Linux/macOS
+# Windows（必须在 Windows 上跑，要求 VS 生成工具 / MSVC）：
+.\scripts\build-native.ps1
+```
+
+- 产物在 `build/native-out/`：`forgotten-melody-native(.exe)` + native-image 生成的
+  `libawt*.so` / `libfontmanager.so` 等 **必须同目录**分发；
+- 原生构建**不使用** `classes.bin`（native-image 要求在构建期确定全部类），
+  直接把 `javac` 产物喂给它，`Boot` 打包器不参与；
+- 配置在 `scripts/native-image/`：`reflect-config.json`（`Main` / `OptiFineHeadless` /
+  `NativeBridge` / `NativeCore` / 三种 L&F）、`jni-config.json`（JNI 回调）、
+  `native-image.properties`（`--no-fallback`、`-H:+AddAllCharsets`、
+  `-H:EnableURLProtocols=http,https`、必要时把 `bgskin.jpg`/`mclauncher.png`/`native/*` 打进镜像）；
+- 原生运行时 `NativeCore`/`NativeBridge` 会跳过 `System.loadLibrary`（改为定位绝对路径后
+  `System.load`），因为 SubstrateVM 的 `loadLibraryRelative` 在部分环境会直接 FatalError。
+
+> **已知限制**：GraalVM 的 AWT 支持依赖其自带的 `libawt*.so`。在本机（Arch + GraalVM
+> 21.0.12 / 24.0.2）实测，任何 Swing 原生镜像一启动就报
+> `Fatal error reported via JNI: Could not allocate library name`
+> （连 10 行 `new JFrame()` 的 HelloSwing 也一样），属于 GraalVM 与该 glibc 组合的已知问题，
+> 不是本项目的代码问题。因此本项目**没有随包发布**原生版二进制；流水线与配置已就绪，
+> 在 Windows + 官方支持的 MSVC 环境下执行 `build-native.ps1` 即可产出。
 
 Windows 上的 PowerShell 构建：
 
@@ -521,8 +583,22 @@ Windows 上的 PowerShell 构建：
 **发布前自测**
 
 ```bash
-./scripts/selftest.sh     # 编译、Java 19 项 + Rust 14 项测试、打包 JAR 校验、离屏渲染
+./scripts/selftest.sh        # 编译、Java 单测 + Rust 15 项、打包 JAR 校验、离屏渲染、收藏页/Java 面板
 ```
+
+**Windows 环境冒烟（无需 Windows 机器）**
+
+```bash
+./scripts/get-windows-jre.sh     # 取一份 Windows x64 JRE（Zulu 17）到 build/windows-runtime
+./scripts/wine-smoke.sh 1        # Wine + Xvfb 下真实构造各下载页面，断言窗口在屏幕内
+./scripts/wine-smoke.sh 1.5      # 150% 缩放（1366×768 笔记本常见）
+./scripts/wine-smoke.sh 2        # 200% 缩放
+```
+
+`tools/WinProbe` 通过 `Boot` 的打包类加载器反射创建
+`MainFrame` / `VersionsDialog` / `DownloadDialog` / `ModsDialog` / `RetroFrame`，
+逐个显示后打印尺寸、位置与 `fullyInside`，用于捕捉「窗口跑到屏幕外」这类
+只在 Windows 高缩放环境下出现的布局问题。
 
 ## 关键实现说明
 
@@ -613,8 +689,17 @@ Windows 上的 PowerShell 构建：
 | launcher.jar（ProGuard + femtojar） | ~200–350 KB |
 | 合计 | 600–850 KB |
 
-当前实测（未 ProGuard）：`launcher.jar` 250 KB、Windows `mc_download.dll` 356 KB、
-Linux `libmc_download.so` 525 KB；Windows 合计约 606 KB，Linux 约 776 KB，均在 1 MB 内。
+当前实测（v4.7.0）：
+
+| 发行形态 | 实测体积 |
+| --- | --- |
+| 单文件 EXE（内嵌 JAR + DLL） | **621,546 B（607 KB）** |
+| Linux（jar + `.so.deflate` + run.sh） | **542,942 B（530 KB）** |
+| 自带 Java 17 版（EXE + runtime/） | zip **36 MB**（runtime 104 MB 解压后） |
+| GraalVM 原生版（实验） | 可执行文件约 56 MB + `libawt*.so` 若干 |
+
+前两种都在 1 MB 预算内（白皮书硬性目标）；后两种是为了「目标机器完全没有 Java」的另一种
+取舍，单独发布，不参与 1 MB 约束。
 
 Rust release profile 已启用 `opt-level="z"`、`lto=true`、`codegen-units=1`、
 `panic="abort"`、`strip=true`。

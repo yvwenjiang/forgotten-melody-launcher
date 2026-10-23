@@ -8,7 +8,8 @@
 #   用法（在项目根目录的 PowerShell 中）：
 #     .\scripts\build-native.ps1
 #
-#   产物：dist\windows-native\忘却的旋律.exe（约 25–45 MB，目标机器无需安装 Java）
+#   产物：build\native-out\forgotten-melody-native.exe（目标机器无需安装 Java）
+#         native-image 还会在同一目录生成若干 DLL，必须随 EXE 一起分发。
 #
 # 注意：native-image 不支持交叉编译，必须在 Windows 上执行本脚本。
 #       JAR/EXE 的 classes.bin 打包方式不参与原生构建（原生镜像要求构建期确定所有类）。
@@ -18,8 +19,8 @@ $Root = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
 $Build = Join-Path $Root "build"
 $Classes = Join-Path $Build "native-classes"
 $Res = Join-Path $Build "native-resources"
-$OutDir = Join-Path $Root "dist\windows-native"
-$Out = Join-Path $OutDir "忘却的旋律.exe"
+$OutDir = Join-Path $Root "build\native-out"
+$Out = Join-Path $OutDir "forgotten-melody-native.exe"
 
 $NativeImage = $null
 foreach ($candidate in @(

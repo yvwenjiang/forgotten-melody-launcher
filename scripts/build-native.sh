@@ -7,8 +7,7 @@
 #         并要求已安装 Visual Studio 生成工具（MSVC）。
 #
 # 产物：
-#   Linux/macOS : dist/linux/忘却的旋律-native（约 30–60 MB，无需系统 Java）
-#   Windows     : dist/windows-native/忘却的旋律.exe（约 25–45 MB，无需系统 Java）
+#   产物目录：build/native-out/（可执行文件 + native-image 生成的 lib*.so，需同目录存放）
 #
 # 注意：native-image 在**构建期**就要确定所有类，所以这里不用 classes.bin
 # 打包，而是直接编译出一份普通 class 目录再喂给 native-image；Boot 打包器
@@ -63,16 +62,16 @@ if [[ "$TARGET_WINDOWS" -eq 1 ]]; then
     else
         echo "     !!! 未找到 mc_download.dll（可先运行 scripts/build.sh --windows）"
     fi
-    OUT_DIR="$DIST/windows-native"
-    OUT="$OUT_DIR/忘却的旋律.exe"
+    OUT_DIR="$BUILD/native-out"
+    OUT="$OUT_DIR/forgotten-melody-native.exe"
 else
     SRC="$ROOT/native-rust/target/release/libmc_download.so"
     if [[ -f "$SRC" ]]; then
         cp "$SRC" "$RES/native/libmc_download.so"
         echo "     libmc_download.so $(stat -c%s "$SRC") B"
     fi
-    OUT_DIR="$DIST/linux"
-    OUT="$OUT_DIR/忘却的旋律-native"
+    OUT_DIR="$BUILD/native-out"
+    OUT="$OUT_DIR/forgotten-melody-native"
 fi
 mkdir -p "$OUT_DIR"
 
@@ -93,4 +92,10 @@ set +x
 
 SIZE=$(stat -c%s "$OUT")
 echo "     -> $OUT（$SIZE B / $((SIZE / 1048576)) MB）"
-echo "提示：原生版不需要系统 Java；原生下载库已内嵌，首次运行会释放到缓存目录。"
+cat <<MSG
+提示：
+  - 原生版不需要系统 Java；原生下载库已内嵌，首次运行释放到缓存目录；
+  - 产物默认放在 build/native-out/（native-image 会同时生成若干 lib*.so / *.dll，
+    它们必须和可执行文件放在同一目录）；
+  - 请先在目标系统上试跑，确认能打开界面后再复制到 dist/ 发布。
+MSG
