@@ -151,6 +151,17 @@ pub unsafe extern "C" fn mcx_install(
         },
         concurrency: cfg.i64_or("concurrency", 8).clamp(1, 64) as usize,
         verify_sha1: cfg.bool_or("verifySha1", true),
+        verify_existing: cfg.bool_or("verifyExisting", true),
+        reuse_dirs: cfg
+            .get("reuseDirs")
+            .and_then(|v| v.as_arr())
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(|item| item.as_str().map(PathBuf::from))
+                    .collect()
+            })
+            .unwrap_or_default(),
     };
     let reporter = CReporter {
         progress,

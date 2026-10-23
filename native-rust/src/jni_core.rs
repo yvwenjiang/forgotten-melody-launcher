@@ -77,6 +77,19 @@ fn read_string(env: &mut JNIEnv, value: &JString) -> Result<String, String> {
         .map_err(|e| format!("读取字符串参数失败：{e}"))
 }
 
+/// 从 JSON 数组里读路径列表（`reuseDirs`）。
+fn parse_paths(cfg: &Value, key: &str) -> Vec<std::path::PathBuf> {
+    cfg.get(key)
+        .and_then(|v| v.as_arr())
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| item.as_str().map(std::path::PathBuf::from))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 fn error_json(message: String) -> Value {
     let mut out = Value::obj();
     out.set("ok", Value::Bool(false));
@@ -110,6 +123,15 @@ fn result_json(result: InstallResult) -> Value {
     out.set("classpath", path_array(result.classpath));
     out.set("nativesDir", path_value(result.natives_dir));
     out.set("nativeJars", path_array(result.native_jars));
+    out.set("verified", Value::Num(result.verified as f64));
+    out.set("reused", Value::Num(result.reused as f64));
+    if !result.failed.is_empty() {
+        let mut failed = Value::Arr(Vec::new());
+        for name in result.failed {
+            failed.push(Value::Str(name));
+        }
+        out.set("failed", failed);
+    }
     out.set("assetsRoot", path_value(result.assets_root));
     out.set(
         "assetIndexId",
@@ -177,6 +199,8 @@ pub extern "system" fn Java_com_forgottenmelody_download_NativeCore_nativeInstal
                         },
                         concurrency: cfg.i64_or("concurrency", 8).clamp(1, 64) as usize,
                         verify_sha1: cfg.bool_or("verifySha1", true),
+                        verify_existing: cfg.bool_or("verifyExisting", true),
+                        reuse_dirs: parse_paths(&cfg, "reuseDirs"),
                     };
                     let reporter = JniReporter {
                         env: &env_cell,

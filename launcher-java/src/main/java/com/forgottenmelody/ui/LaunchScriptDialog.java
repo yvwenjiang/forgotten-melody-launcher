@@ -150,7 +150,9 @@ public final class LaunchScriptDialog extends JDialog {
                     c.memoryMB = config.getMemoryMb();
                     c.segments = config.getSegmentCount();
                     c.versionType = config.getVersionType();
-                    c.source = DownloadSources.byId(config.getDownloadSource());
+                    c.source = config.source();
+                    c.reuseDirs = config.getReuseDirs();
+                    c.strictVerify = config.getStrictVerify();
                     c.instanceDir = Isolation.resolve(gameDir, versionId,
                             config.getInstanceDir(versionId), config.getIsolation());
                     if (account != null) {

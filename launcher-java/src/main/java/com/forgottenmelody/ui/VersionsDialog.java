@@ -90,6 +90,7 @@ public final class VersionsDialog extends JDialog {
 
     private final List<String> remote = new ArrayList<String>();
     private final AtomicBoolean cancel = new AtomicBoolean(false);
+    private JButton cancelButton;
     private volatile boolean busy;
     private volatile int queryToken;
     private volatile int remoteToken;
@@ -312,6 +313,15 @@ public final class VersionsDialog extends JDialog {
         left.add(progressBar, BorderLayout.CENTER);
         p.add(left, BorderLayout.CENTER);
 
+        cancelButton = Skin.button("取消下载", false);
+        cancelButton.setEnabled(false);
+        cancelButton.setToolTipText("中断当前下载/安装（已下载的部分会保留，下次续传）");
+        cancelButton.addActionListener(e -> {
+            cancel.set(true);
+            cancelButton.setEnabled(false);
+            setStatus("正在取消…");
+            log("用户请求取消下载/安装");
+        });
         JButton script = Skin.button("生成启动脚本…", false);
         script.setToolTipText("把当前版本的启动命令导出成 .bat / .sh，双击即可直接进游戏");
         script.addActionListener(e -> generateLaunchScript());
@@ -319,6 +329,7 @@ public final class VersionsDialog extends JDialog {
         close.addActionListener(e -> dispose());
         JPanel closeRow = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
         closeRow.setOpaque(false);
+        closeRow.add(cancelButton);
         closeRow.add(script);
         closeRow.add(close);
         p.add(closeRow, BorderLayout.EAST);
@@ -527,7 +538,7 @@ public final class VersionsDialog extends JDialog {
         });
         watchdog.setRepeats(false);
         watchdog.start();
-        final DownloadSource wanted = DownloadSources.byId(config.getDownloadSource());
+        final DownloadSource wanted = config.source();
         new Thread(new Runnable() {
             @Override
             public void run() {
@@ -691,7 +702,7 @@ public final class VersionsDialog extends JDialog {
             return;
         }
         loaderHint.setText("正在查询 " + type.displayName + " 版本…");
-        final DownloadSource source = DownloadSources.byId(config.getDownloadSource());
+        final DownloadSource source = config.source();
         new Thread(new Runnable() {
             @Override
             public void run() {
@@ -817,7 +828,9 @@ public final class VersionsDialog extends JDialog {
         cfg.versionType = config.getVersionType();
         cfg.memoryMB = config.getMemoryMb();
         cfg.segments = config.getSegmentCount();
-        cfg.source = DownloadSources.byId(config.getDownloadSource());
+        cfg.source = config.source();
+        cfg.reuseDirs = config.getReuseDirs();
+        cfg.strictVerify = config.getStrictVerify();
         Account account = accounts.selected();
         cfg.auth = account == null ? null : account.toAuthResult();
 
@@ -891,7 +904,7 @@ public final class VersionsDialog extends JDialog {
                         OptiFine.Result result = OptiFine.installWithLoader(gameDir, mc,
                                 optifineRelease, type, loader, cfg.javaPath,
                                 config.getSegmentCount(),
-                                DownloadSources.byId(config.getDownloadSource()),
+                                config.source(),
                                 optiListener, cancelCheck);
                         finalId = result.versionId;
                         if (result.instanceDir != null) {
@@ -921,7 +934,7 @@ public final class VersionsDialog extends JDialog {
                                     public void onProgress(long done, long total) {
                                         setProgress(done, total);
                                     }
-                                }, cancelCheck, DownloadSources.byId(config.getDownloadSource()));
+                                }, cancelCheck, config.source());
                         finalId = result.versionId;
                     } else if (optifine) {
                         setStatus("正在安装 OptiFine…");
@@ -977,7 +990,20 @@ public final class VersionsDialog extends JDialog {
 
     private void setBusy(final boolean value, final String text) {
         busy = value;
+        if (value) {
+            // 重置测速窗口，避免把上一次下载的速度算进来
+            speedLastAt = 0;
+            speedLastBytes = 0;
+            speedText = "";
+            etaText = "";
+        }
         SwingUtilities.invokeLater(() -> {
+            if (cancelButton != null) {
+                cancelButton.setEnabled(value);
+                if (!value) {
+                    cancelButton.setText("取消下载");
+                }
+            }
             list.setEnabled(!value);
             deleteButton.setEnabled(!value && list.getSelectedValue() != null);
             refreshButton.setEnabled(!value);
@@ -1010,7 +1036,74 @@ public final class VersionsDialog extends JDialog {
             return;
         }
         final int pct = (int) Math.max(0, Math.min(100, done * 100 / total));
-        SwingUtilities.invokeLater(() -> progressBar.setValue(pct));
+        long now = System.currentTimeMillis();
+        long deltaBytes = done - speedLastBytes;
+        long deltaMs = now - speedLastAt;
+        if (speedLastAt == 0 || deltaMs >= 700) {
+            if (deltaMs > 0 && deltaBytes >= 0) {
+                double bytesPerSec = deltaBytes * 1000.0 / deltaMs;
+                speedText = formatSpeed(bytesPerSec);
+                etaText = bytesPerSec > 1024
+                        ? formatEta((long) ((total - done) / bytesPerSec)) : "";
+            }
+            speedLastBytes = done;
+            speedLastAt = now;
+        }
+        final String speed = speedText;
+        final String eta = etaText;
+        SwingUtilities.invokeLater(() -> {
+            progressBar.setValue(pct);
+            progressBar.setString(pct + "%");
+            if (!busy) {
+                return;
+            }
+            statusLabel.setText("下载中 " + formatBytes(done) + " / " + formatBytes(total)
+                    + (speed.isEmpty() ? "" : " · " + speed)
+                    + (eta.isEmpty() ? "" : " · 剩余 " + eta));
+        });
+    }
+
+    private long speedLastBytes;
+    private long speedLastAt;
+    private String speedText = "";
+    private String etaText = "";
+
+    private static String formatBytes(long bytes) {
+        if (bytes < 1024) {
+            return bytes + " B";
+        }
+        double kb = bytes / 1024.0;
+        if (kb < 1024) {
+            return String.format("%.0f KB", kb);
+        }
+        double mb = kb / 1024.0;
+        if (mb < 1024) {
+            return String.format("%.1f MB", mb);
+        }
+        return String.format("%.2f GB", mb / 1024.0);
+    }
+
+    private static String formatSpeed(double bytesPerSec) {
+        if (bytesPerSec < 1024) {
+            return String.format("%.0f B/s", bytesPerSec);
+        }
+        if (bytesPerSec < 1024 * 1024) {
+            return String.format("%.0f KB/s", bytesPerSec / 1024.0);
+        }
+        return String.format("%.2f MB/s", bytesPerSec / 1048576.0);
+    }
+
+    private static String formatEta(long seconds) {
+        if (seconds <= 0 || seconds > 36000) {
+            return "";
+        }
+        if (seconds < 60) {
+            return seconds + "s";
+        }
+        if (seconds < 3600) {
+            return (seconds / 60) + "m" + (seconds % 60) + "s";
+        }
+        return (seconds / 3600) + "h" + ((seconds % 3600) / 60) + "m";
     }
 
     private static String brief(String msg) {

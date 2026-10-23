@@ -971,7 +971,10 @@ public final class MainFrame extends JFrame {
             cfg.authlibInjector = authlibInjector;
             log("外置登录：authlib-injector = " + authlibInjector + " → " + cfg.authlibServer);
         }
-        cfg.source = DownloadSources.byId(config.getDownloadSource());
+        cfg.source = config.source();
+        cfg.reuseDirs = config.getReuseDirs();
+        // 启动路径默认只校验大小（快）；下载/安装/校验修复才做全量 SHA-1
+        cfg.strictVerify = config.getStrictVerify() && config.getVerifyOnLaunch();
         lastLaunchJava = cfg.javaPath;
         lastLaunchVersion = version;
         config.setVersion(version);
@@ -1440,6 +1443,44 @@ public final class MainFrame extends JFrame {
         }
         lastProgressUi = now;
         SwingUtilities.invokeLater(() -> progressLine.update(done, total));
+        // 速度按 ≥700ms 的窗口算，避免抖动
+        if (speedWindowAt == 0 || now - speedWindowAt >= 700) {
+            if (speedWindowAt > 0 && done >= speedWindowBytes) {
+                double perSec = (done - speedWindowBytes) * 1000.0 / (now - speedWindowAt);
+                if (perSec > 1024 && total > 0 && done < total) {
+                    long eta = (long) ((total - done) / perSec);
+                    setStatus("下载中 " + percentOf(done, total) + "% · " + humanSpeed(perSec)
+                            + (eta > 0 && eta < 36000 ? " · 剩余 " + humanEta(eta) : ""),
+                            Theme.STATUS_BUSY);
+                }
+            }
+            speedWindowAt = now;
+            speedWindowBytes = done;
+        }
+    }
+
+    private long speedWindowAt;
+    private long speedWindowBytes;
+
+    private static int percentOf(long done, long total) {
+        return (int) Math.max(0, Math.min(100, total <= 0 ? 0 : done * 100 / total));
+    }
+
+    private static String humanSpeed(double bytesPerSec) {
+        if (bytesPerSec < 1024 * 1024) {
+            return String.format("%.0f KB/s", bytesPerSec / 1024.0);
+        }
+        return String.format("%.2f MB/s", bytesPerSec / 1048576.0);
+    }
+
+    private static String humanEta(long seconds) {
+        if (seconds < 60) {
+            return seconds + "s";
+        }
+        if (seconds < 3600) {
+            return (seconds / 60) + "m" + (seconds % 60) + "s";
+        }
+        return (seconds / 3600) + "h" + ((seconds % 3600) / 60) + "m";
     }
 
     private void showError(String title, String message) {

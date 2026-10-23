@@ -200,6 +200,68 @@ public final class ConfigStore {
     }
 
     /** 自动把英文简介翻译成中文（默认开启）。 */
+    /** 自定义镜像根地址（download_source=custom 时生效）。 */
+    public String getCustomSource() {
+        return get(SEC_LAUNCHER, "custom_source", "");
+    }
+
+    public void setCustomSource(String url) {
+        put(SEC_LAUNCHER, "custom_source", url == null ? "" : url.trim());
+    }
+
+    /**
+     * 复用目录：下载前先在这些目录（通常是已有的 .minecraft）里找同名文件，
+     * 命中且校验通过就直接复制/硬链接，不再联网下载。多个目录用 ; 或换行分隔。
+     */
+    public java.util.List<java.io.File> getReuseDirs() {
+        String raw = get(SEC_LAUNCHER, "reuse_dirs", "");
+        java.util.List<java.io.File> out = new java.util.ArrayList<java.io.File>();
+        if (raw == null || raw.trim().isEmpty()) {
+            return out;
+        }
+        for (String part : raw.split("[;\\n]")) {
+            String path = part.trim();
+            if (!path.isEmpty()) {
+                out.add(new java.io.File(path));
+            }
+        }
+        return out;
+    }
+
+    public String getReuseDirsText() {
+        return get(SEC_LAUNCHER, "reuse_dirs", "");
+    }
+
+    public void setReuseDirsText(String text) {
+        put(SEC_LAUNCHER, "reuse_dirs", text == null ? "" : text.trim());
+    }
+
+    /** 严格校验：已存在的文件也重新算 SHA-1（默认开启）。 */
+    public boolean getStrictVerify() {
+        return !"false".equalsIgnoreCase(get(SEC_LAUNCHER, "strict_verify", "true"));
+    }
+
+    public void setStrictVerify(boolean value) {
+        put(SEC_LAUNCHER, "strict_verify", value ? "true" : "false");
+    }
+
+    /**
+     * 启动时是否也做严格（SHA-1）校验。默认关闭：启动前对几百 MB 资源算一遍哈希
+     * 会多花数秒；下载/安装/校验修复始终使用 {@link #getStrictVerify()}。
+     */
+    public boolean getVerifyOnLaunch() {
+        return "true".equalsIgnoreCase(get(SEC_LAUNCHER, "verify_on_launch", "false"));
+    }
+
+    public void setVerifyOnLaunch(boolean value) {
+        put(SEC_LAUNCHER, "verify_on_launch", value ? "true" : "false");
+    }
+
+    /** 解析当前生效的下载源（支持 official / bmclapi / auto / custom）。 */
+    public com.forgottenmelody.mc.DownloadSource source() {
+        return com.forgottenmelody.mc.DownloadSources.resolve(getDownloadSource(), getCustomSource());
+    }
+
     public boolean getAutoTranslate() {
         return !"false".equalsIgnoreCase(get(SEC_LAUNCHER, "auto_translate", "true"));
     }

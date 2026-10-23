@@ -153,9 +153,9 @@ public final class Paths {
      */
     public static String copyVersion(File gameDir, String sourceId) throws java.io.IOException {
         File versionsDir = new File(gameDir, "versions");
-        String baseId = stripCloneSuffix(sourceId);
-        String newId = uniqueId(versionsDir, null, baseId);
         File srcDir = new File(versionsDir, sourceId);
+        String baseId = cloneBaseOf(srcDir, sourceId);
+        String newId = uniqueId(versionsDir, null, baseId);
         File dstDir = new File(versionsDir, newId);
         copyTree(srcDir, dstDir);
         File srcJson = new File(srcDir, sourceId + ".json");
@@ -176,6 +176,23 @@ public final class Paths {
         if (stale.isFile() && !stale.equals(dstJson)) {
             stale.delete();
         }
+        // 复制过来的客户端 jar 仍叫 <sourceId>.jar，而新 JSON 的 id 是 newId，
+        // jarName 会被推断成 <newId>.jar —— 不改名的话启动器会认为缺客户端而重新下载
+        // 10–40 MB。这里直接改名，并把「克隆来源」记下来供下次命名使用。
+        File srcJar = new File(dstDir, sourceId + ".jar");
+        File dstJar = new File(dstDir, newId + ".jar");
+        if (srcJar.isFile() && !srcJar.renameTo(dstJar)) {
+            // 改名失败（被占用）时退回：在 JSON 里显式写 jar 字段
+            String text = com.forgottenmelody.util.Text.readOrNull(dstJson);
+            java.util.Map<String, Object> json = text == null ? null
+                    : com.forgottenmelody.util.Json.obj(com.forgottenmelody.util.Json.parse(text));
+            if (json != null) {
+                json.put("jar", sourceId);
+                com.forgottenmelody.util.Text.write(dstJson,
+                        com.forgottenmelody.util.Json.stringify(json));
+            }
+        }
+        markClone(dstDir, baseId);
         return newId;
     }
 
@@ -190,7 +207,7 @@ public final class Paths {
      */
     public static String createAlias(File gameDir, String parentId) throws java.io.IOException {
         File versionsDir = new File(gameDir, "versions");
-        String baseId = stripCloneSuffix(parentId);
+        String baseId = cloneBaseOf(new File(versionsDir, parentId), parentId);
         String newId = uniqueId(versionsDir, null, baseId);
         File dir = new File(versionsDir, newId);
         if (!dir.isDirectory() && !dir.mkdirs()) {
@@ -204,16 +221,62 @@ public final class Paths {
                 .format(new java.util.Date()));
         com.forgottenmelody.util.Text.write(new File(dir, newId + ".json"),
                 com.forgottenmelody.util.Json.stringify(json));
+        markClone(dir, baseId);
         return newId;
     }
 
-    /** 去掉重复安装产生的 {@code -2}/{@code -3}… 后缀。 */
-    public static String stripCloneSuffix(String id) {
-        String value = id;
-        while (value.matches(".*-\\d+")) {
-            value = value.substring(0, value.lastIndexOf('-'));
+    /** 克隆元数据：记录这个版本是从哪个 ID 复制来的（用于继续 -2/-3 命名）。 */
+    public static final String CLONE_META = ".mclauncher-clone";
+
+    static void markClone(File dir, String baseId) {
+        try {
+            com.forgottenmelody.util.Text.write(new File(dir, CLONE_META), baseId);
+        } catch (Exception ignored) {
+            // 记录失败只影响命名，不影响启动
         }
-        return value;
+    }
+
+    /** 该版本目录是从哪个 ID 克隆出来的（没有元数据时就是它自己）。 */
+    static String cloneBaseOf(File versionDir, String id) {
+        String recorded = readCloneBase(new File(versionDir, CLONE_META));
+        return recorded == null || recorded.isEmpty() ? id : recorded;
+    }
+
+    /**
+     * 去掉重复安装产生的 {@code -2}/{@code -3}… 后缀。
+     *
+     * <p>只认自己写的克隆元数据：早期实现无条件剥掉结尾的 {@code -数字}，
+     * 会把整合包名里的 {@code …-beta-2} 也吃掉，导致副本命名错乱（进而找不到原版本）。
+     */
+    public static String stripCloneSuffix(String id) {
+        if (id == null) {
+            return "";
+        }
+        File dir = new File(new File(root(), "instances"), id);
+        String base = readCloneBase(new File(dir, CLONE_META));
+        if (base != null) {
+            return base;
+        }
+        // 版本目录里的元数据由调用方（copyVersion/createAlias）从 gameDir 侧传入，
+        // 这里只能按约定返回原 id。
+        return id;
+    }
+
+    /** 读取某版本目录里的克隆来源（没有返回 null）。 */
+    public static String readCloneBase(File meta) {
+        try {
+            if (meta == null || !meta.isFile()) {
+                return null;
+            }
+            String text = com.forgottenmelody.util.Text.readOrNull(meta);
+            if (text == null) {
+                return null;
+            }
+            text = text.trim();
+            return text.isEmpty() ? null : text;
+        } catch (Exception e) {
+            return null;
+        }
     }
 
     private static void copyTree(File from, File to) throws java.io.IOException {

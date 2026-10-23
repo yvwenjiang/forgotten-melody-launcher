@@ -53,6 +53,10 @@ public final class SettingsDialog extends JDialog {
     private boolean javaReloading;
     private final JSpinner memorySpinner;
     private final JComboBox<DownloadSource> sourceCombo;
+    private final javax.swing.JTextField customSourceField;
+    private final javax.swing.JTextField reuseField;
+    private final javax.swing.JCheckBox strictBox;
+    private javax.swing.JCheckBox strictLaunchBox;
     private final JSpinner segmentSpinner;
 
     private boolean saved;
@@ -85,9 +89,34 @@ public final class SettingsDialog extends JDialog {
         JSpinner.NumberEditor memEditor = new JSpinner.NumberEditor(memorySpinner, "0");
         memorySpinner.setEditor(memEditor);
         memEditor.getTextField().setBackground(Skin.FIELD);
-        sourceCombo = new JComboBox<DownloadSource>(DownloadSources.all());
+        sourceCombo = new JComboBox<DownloadSource>(DownloadSources.selectable());
         Skin.styleCombo(sourceCombo);
         sourceCombo.setSelectedItem(DownloadSources.byId(config.getDownloadSource()));
+        customSourceField = Skin.field(config.getCustomSource());
+        customSourceField.setToolTipText("镜像根地址，例如 https://bmclapi2.bangbang93.com（留空则用官方源）");
+        customSourceField.setEnabled(DownloadSources.CUSTOM_ID
+                .equalsIgnoreCase(config.getDownloadSource()));
+        reuseField = Skin.field(config.getReuseDirsText());
+        reuseField.setToolTipText("已有的游戏目录（.minecraft）；下载时先在里面找同名文件，"
+                + "命中且校验通过就直接复制，不再联网。多个用 ; 分隔");
+        strictBox = new javax.swing.JCheckBox("严格校验（已存在的文件也重新校验 SHA-1）");
+        strictBox.setOpaque(false);
+        strictBox.setFont(Theme.font(Font.PLAIN, 10.5f));
+        strictBox.setForeground(Skin.MUTED);
+        strictBox.setSelected(config.getStrictVerify());
+        javax.swing.JCheckBox launchStrictBox =
+                new javax.swing.JCheckBox("每次启动也做 SHA-1 校验（更安全，但启动慢几秒）");
+        launchStrictBox.setOpaque(false);
+        launchStrictBox.setFont(Theme.font(Font.PLAIN, 10.5f));
+        launchStrictBox.setForeground(Skin.MUTED);
+        launchStrictBox.setSelected(config.getVerifyOnLaunch());
+        strictLaunchBox = launchStrictBox;
+        sourceCombo.addActionListener(e -> {
+            Object picked = sourceCombo.getSelectedItem();
+            boolean custom = picked instanceof DownloadSource
+                    && DownloadSources.CUSTOM_ID.equals(((DownloadSource) picked).id);
+            customSourceField.setEnabled(custom);
+        });
         segmentSpinner = new JSpinner(new SpinnerNumberModel(config.getSegmentCount(), 1, 32, 1));
         Skin.styleSpinner(segmentSpinner);
         segmentSpinner.setPreferredSize(new Dimension(64, 28));
@@ -317,8 +346,43 @@ public final class SettingsDialog extends JDialog {
         c.gridx = 1;
         c.weightx = 1;
         c.gridwidth = 2;
-        form.add(sourceCombo, c);
+        JPanel sourceRow = new JPanel(new BorderLayout(6, 4));
+        sourceRow.setOpaque(false);
+        sourceRow.add(sourceCombo, BorderLayout.NORTH);
+        sourceRow.add(customSourceField, BorderLayout.CENTER);
+        JPanel verifyRow = new JPanel(new BorderLayout(6, 0));
+        verifyRow.setOpaque(false);
+        verifyRow.add(strictBox, BorderLayout.WEST);
+        if (strictLaunchBox != null) {
+            verifyRow.add(strictLaunchBox, BorderLayout.CENTER);
+        }
+        sourceRow.add(verifyRow, BorderLayout.SOUTH);
+        form.add(sourceRow, c);
         c.gridwidth = 1;
+
+        c.gridx = 0;
+        c.gridy = ++row;
+        c.weightx = 0;
+        form.add(Skin.strong("复用已有目录", 12f), c);
+        c.gridx = 1;
+        c.weightx = 1;
+        c.gridwidth = 1;
+        form.add(reuseField, c);
+        c.gridx = 2;
+        c.weightx = 0;
+        JButton reuseBrowse = Skin.button("浏览…", false);
+        reuseBrowse.addActionListener(e -> {
+            JFileChooser chooser = new JFileChooser();
+            chooser.setFileSelectionMode(JFileChooser.DIRECTORIES_ONLY);
+            chooser.setDialogTitle("选择已有的 .minecraft 目录（可追加多个）");
+            if (chooser.showOpenDialog(this) == JFileChooser.APPROVE_OPTION
+                    && chooser.getSelectedFile() != null) {
+                String existing = reuseField.getText().trim();
+                String added = chooser.getSelectedFile().getAbsolutePath();
+                reuseField.setText(existing.isEmpty() ? added : existing + ";" + added);
+            }
+        });
+        form.add(reuseBrowse, c);
 
         c.gridx = 0;
         c.gridy = ++row;
@@ -399,6 +463,12 @@ public final class SettingsDialog extends JDialog {
         config.setJavaPath(chosenJava == null ? "" : chosenJava);
         config.setMemoryMb(((Number) memorySpinner.getValue()).intValue());
         config.setDownloadSource(source == null ? "official" : source.id);
+        config.setCustomSource(customSourceField.getText().trim());
+        config.setReuseDirsText(reuseField.getText().trim());
+        config.setStrictVerify(strictBox.isSelected());
+        if (strictLaunchBox != null) {
+            config.setVerifyOnLaunch(strictLaunchBox.isSelected());
+        }
         config.setSegmentCount(((Number) segmentSpinner.getValue()).intValue());
         config.setUiScale(scaleValue(String.valueOf(scaleCombo.getSelectedItem())));
         String isolationLabel = String.valueOf(isolationCombo.getSelectedItem());

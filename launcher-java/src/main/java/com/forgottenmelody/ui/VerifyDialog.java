@@ -194,7 +194,9 @@ public final class VerifyDialog extends JDialog {
         cfg.memoryMB = config.getMemoryMb();
         cfg.segments = config.getSegmentCount();
         cfg.javaPath = config.getJavaPath();
-        cfg.source = DownloadSources.byId(config.getDownloadSource());
+        cfg.source = config.source();
+        cfg.reuseDirs = config.getReuseDirs();
+        cfg.strictVerify = config.getStrictVerify();
 
         setBusy(true, "正在修复 " + versionId + " …");
         append("\n开始修复：删除损坏文件并重新下载…\n");

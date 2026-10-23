@@ -38,6 +38,11 @@ pub struct InstallOptions {
     pub concurrency: usize,
     /// 是否校验 SHA-1（默认开启；镜像偶有历史脏数据时可关闭）。
     pub verify_sha1: bool,
+    /// 严格校验：已存在的文件也重新算 SHA-1（而不是只看大小）。
+    pub verify_existing: bool,
+    /// 复用目录：下载前先在这些目录里找同名文件（已有的 .minecraft / 别的整合包目录），
+    /// 命中且校验通过就直接复制/硬链接过来，省掉下载。
+    pub reuse_dirs: Vec<PathBuf>,
 }
 
 /// 安装结果：Java 侧据此解压 natives 并拼接命令。
@@ -54,6 +59,12 @@ pub struct InstallResult {
     pub assets_root: PathBuf,
     pub asset_index_id: Option<String>,
     pub client_jar: Option<PathBuf>,
+    /// 严格校验通过的已存在/复用文件数。
+    pub verified: usize,
+    /// 从 reuse_dirs 复用（未联网下载）的文件数。
+    pub reused: usize,
+    /// 校验失败的文件（空表示全部通过）。
+    pub failed: Vec<String>,
 }
 
 #[derive(Clone)]
@@ -297,7 +308,7 @@ pub fn install(opts: &InstallOptions, rep: &dyn Reporter) -> Result<InstallResul
     }
 
     rep.log(&format!("开始下载 {} 个文件", tasks.len()));
-    download_and_verify(tasks, opts, rep, &classpath, &native_jars)?;
+    let mut verify = download_and_verify(tasks, opts, rep, &classpath, &native_jars)?;
 
     // 3. 资源对象：解析索引后按 hash 规划。
     let assets_root = match (&merged.asset_index_id, &asset_index_path) {
@@ -322,7 +333,10 @@ pub fn install(opts: &InstallOptions, rep: &dyn Reporter) -> Result<InstallResul
                 push_task_raw(&mut object_tasks, dest, *size, hash.clone(), mirror, official, key.clone());
             }
             rep.log(&format!("资源对象 {} 个", object_tasks.len()));
-            download_all(object_tasks, opts.concurrency, opts.verify_sha1, rep)?;
+            let assets_stats = download_all(object_tasks, opts, rep)?;
+            verify.verified += assets_stats.verified;
+            verify.reused += assets_stats.reused;
+            verify.failed.extend(assets_stats.failed);
 
             if let Some(virtual_base) = &virtual_root {
                 for (key, hash, _size) in &objects {
@@ -363,6 +377,9 @@ pub fn install(opts: &InstallOptions, rep: &dyn Reporter) -> Result<InstallResul
         assets_root,
         asset_index_id: merged.asset_index_id.clone(),
         client_jar,
+        verified: verify.verified,
+        reused: verify.reused,
+        failed: verify.failed,
     })
 }
 
@@ -577,11 +594,11 @@ fn download_and_verify(
     rep: &dyn Reporter,
     classpath: &[PathBuf],
     native_jars: &[PathBuf],
-) -> Result<(), String> {
-    download_all(tasks.clone(), opts.concurrency, opts.verify_sha1, rep)?;
+) -> Result<Stats, String> {
+    let mut stats = download_all(tasks.clone(), opts, rep)?;
     let missing = collect_missing(classpath, native_jars);
     if missing.is_empty() {
-        return Ok(());
+        return Ok(stats);
     }
     rep.log(&format!(
         "运行库校验：{} 个文件缺失，重新下载",
@@ -592,11 +609,14 @@ fn download_and_verify(
         .filter(|t| missing.iter().any(|m| *m == t.dest))
         .collect();
     if !retry.is_empty() {
-        download_all(retry, opts.concurrency.max(4), true, rep)?;
+        let more = download_all(retry, opts, rep)?;
+        stats.verified += more.verified;
+        stats.reused += more.reused;
+        stats.failed.extend(more.failed);
     }
     let still = collect_missing(classpath, native_jars);
     if still.is_empty() {
-        return Ok(());
+        return Ok(stats);
     }
     let names: Vec<String> = still
         .iter()
@@ -623,15 +643,139 @@ fn collect_missing(classpath: &[PathBuf], native_jars: &[PathBuf]) -> Vec<PathBu
     out
 }
 
+/// 一次下载批次的统计。
+#[derive(Default, Clone)]
+struct Stats {
+    /// 校验通过（已存在或复用或刚下载）的文件数。
+    verified: usize,
+    /// 从复用目录拿到、没有联网下载的文件数。
+    reused: usize,
+    /// 校验失败的文件描述（空表示全部通过）。
+    failed: Vec<String>,
+}
+
+/// 已校验文件的进程内缓存（路径, 大小, mtime）→ 通过，避免同一轮重复算 SHA-1。
+fn hash_cache() -> &'static Mutex<std::collections::HashSet<(PathBuf, u64, u64)>> {
+    static CACHE: std::sync::OnceLock<Mutex<std::collections::HashSet<(PathBuf, u64, u64)>>> =
+        std::sync::OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(std::collections::HashSet::new()))
+}
+
+fn file_stamp(path: &Path) -> Option<(u64, u64)> {
+    let meta = fs::metadata(path).ok()?;
+    let mtime = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    Some((meta.len(), mtime))
+}
+
+/// 文件是否已经正确（大小 + 可选 SHA-1，带进程内缓存）。
+fn file_ok(path: &Path, size: i64, sha1: Option<&String>, strict: bool) -> bool {
+    let Some((len, mtime)) = file_stamp(path) else {
+        return false;
+    };
+    if len == 0 {
+        return false;
+    }
+    if size > 0 && len != size as u64 {
+        return false;
+    }
+    let Some(expected) = sha1 else {
+        return true;
+    };
+    if !strict {
+        return true;
+    }
+    let key = (path.to_path_buf(), len, mtime);
+    if let Ok(guard) = hash_cache().lock() {
+        if guard.contains(&key) {
+            return true;
+        }
+    }
+    let ok = sha1::file_sha1(path)
+        .map(|actual| actual.eq_ignore_ascii_case(expected))
+        .unwrap_or(false);
+    if ok {
+        if let Ok(mut guard) = hash_cache().lock() {
+            if guard.len() > 200_000 {
+                guard.clear();
+            }
+            guard.insert(key);
+        }
+    }
+    ok
+}
+
+/// 从复用目录里找同一个文件（游戏目录相对路径相同），命中则复制/硬链接过来。
+fn copy_from_reuse(task: &Task, game_dir: &Path, reuse_dirs: &[PathBuf]) -> bool {
+    if reuse_dirs.is_empty() {
+        return false;
+    }
+    let Ok(relative) = task.dest.strip_prefix(game_dir) else {
+        return false;
+    };
+    for root in reuse_dirs {
+        let candidate = root.join(relative);
+        if !candidate.is_file() {
+            continue;
+        }
+        if task.size > 0 && fs::metadata(&candidate).map(|m| m.len()).unwrap_or(0) != task.size as u64 {
+            continue;
+        }
+        // 命中也要严格校验，避免把别人装坏的文件复制过来
+        if let Some(expected) = &task.sha1 {
+            match sha1::file_sha1(&candidate) {
+                Some(actual) if actual.eq_ignore_ascii_case(expected) => {}
+                _ => continue,
+            }
+        }
+        if let Some(parent) = task.dest.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        let _ = fs::remove_file(&task.dest);
+        // 同盘硬链接零拷贝；跨盘退回复制
+        if fs::hard_link(&candidate, &task.dest).is_err()
+            && fs::copy(&candidate, &task.dest).is_err()
+        {
+            continue;
+        }
+        return true;
+    }
+    false
+}
+
 fn download_all(
     tasks: Vec<Task>,
-    concurrency: usize,
-    verify_sha1: bool,
+    opts: &InstallOptions,
     rep: &dyn Reporter,
-) -> Result<(), String> {
-    let pending: Vec<Task> = tasks.into_iter().filter(|t| !up_to_date(t)).collect();
+) -> Result<Stats, String> {
+    let mut stats = Stats::default();
+    let game_dir = opts.game_dir.clone();
+    let strict = opts.verify_existing;
+    let mut pending: Vec<Task> = Vec::new();
+    for task in tasks {
+        // 已存在：严格模式下重新算 SHA-1（防止「大小对但内容坏」）
+        if file_ok(&task.dest, task.size, task.sha1.as_ref(), strict) {
+            stats.verified += 1;
+            continue;
+        }
+        if copy_from_reuse(&task, &game_dir, &opts.reuse_dirs) {
+            stats.reused += 1;
+            stats.verified += 1;
+            continue;
+        }
+        pending.push(task);
+    }
+    if stats.reused > 0 {
+        rep.log(&format!("复用本地已有文件 {} 个（未联网下载）", stats.reused));
+    }
     if pending.is_empty() {
-        return Ok(());
+        let scale = stats.verified.max(1) as u64;
+        let _ = rep.progress(scale, scale, scale, scale, "");
+        return Ok(stats);
     }
     let total_bytes: u64 = pending.iter().map(|t| t.size.max(0) as u64).sum();
     let file_total = pending.len() as u64;
@@ -641,15 +785,17 @@ fn download_all(
     let files_done = Arc::new(AtomicU64::new(0));
     let finished = Arc::new(AtomicUsize::new(0));
     let cancel = Arc::new(AtomicBool::new(false));
-    // 单个文件失败不再立刻中断整批（网络抖动很常见），先记下来，收尾时统一重试。
     let failed: Arc<Mutex<Vec<(usize, String)>>> = Arc::new(Mutex::new(Vec::new()));
     let current: Arc<Mutex<String>> = Arc::new(Mutex::new(String::new()));
 
     // 小文件靠并发掩盖延迟，大文件靠分段吃满带宽：分开算。
     let big = queue.iter().filter(|t| t.size >= SEGMENT_THRESHOLD).count();
     let small = queue.len() - big;
-    // 小文件（资源对象）一般几十 KB，16–32 路并发收益明显；大文件分段后每段再占一条连接。
-    let workers = concurrency.clamp(1, 32).max(16).min(if small > 0 { small } else { 1 })
+    let workers = opts
+        .concurrency
+        .clamp(1, 32)
+        .max(16)
+        .min(if small > 0 { small } else { 1 })
         .max(if big > 0 { (big * 4).min(24) } else { 0 })
         .min(queue.len().max(1));
     let mut handles = Vec::new();
@@ -662,6 +808,7 @@ fn download_all(
         let cancel = Arc::clone(&cancel);
         let failed = Arc::clone(&failed);
         let current = Arc::clone(&current);
+        let verify_sha1 = opts.verify_sha1;
         handles.push(std::thread::spawn(move || {
             let http = match Http::new(60) {
                 Ok(h) => h,
@@ -745,6 +892,7 @@ fn download_all(
     if !remaining.is_empty() {
         rep.log(&format!("{} 个文件失败，正在重试…", remaining.len()));
         let http = Http::new(60)?;
+        let verify_sha1 = opts.verify_sha1;
         remaining.retain(|(idx, _)| {
             let task = &queue[*idx];
             match fetch_task(&http, task, verify_sha1, &done, &cancel) {
@@ -756,8 +904,13 @@ fn download_all(
             }
         });
     }
-    if let Some((_, err)) = remaining.first() {
-        return Err(err.clone());
+    // 严格校验：每个计划内的文件都再确认一次（复用/已存在的也包含在内）。
+    for task in queue.iter() {
+        if !file_ok(&task.dest, task.size, task.sha1.as_ref(), true) {
+            stats.failed.push(task.name.clone());
+        } else {
+            stats.verified += 1;
+        }
     }
     for note in take_notes() {
         rep.log(&note);
@@ -765,11 +918,20 @@ fn download_all(
     let scale = if total_bytes > 0 { total_bytes } else { file_total.max(1) };
     let _ = rep.progress(scale, scale, file_total, file_total, "");
     rep.log(&format!(
-        "下载完成：{} 个文件，耗时 {:.1}s",
+        "下载完成：{} 个文件（校验通过 {}，复用 {}），耗时 {:.1}s",
         file_total,
+        stats.verified,
+        stats.reused,
         start.elapsed().as_secs_f64()
     ));
-    Ok(())
+    if let Some((_, err)) = remaining.first() {
+        return Err(err.clone());
+    }
+    if !stats.failed.is_empty() {
+        return Err(format!("校验失败 {} 个文件（例如 {}）", stats.failed.len(),
+            stats.failed.first().cloned().unwrap_or_default()));
+    }
+    Ok(stats)
 }
 
 /// 单个任务的下载入口：大文件分段，小文件顺序流式。

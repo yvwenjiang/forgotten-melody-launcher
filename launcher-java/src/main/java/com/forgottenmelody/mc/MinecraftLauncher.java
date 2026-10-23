@@ -68,6 +68,10 @@ public final class MinecraftLauncher {
         public String authlibServer = "";
         /** authlib-injector.jar 的本地路径（外置登录时自动下载）。 */
         public String authlibInjector = "";
+        /** 复用目录：下载前先在这些目录里找同名文件（已有的 .minecraft）。 */
+        public java.util.List<File> reuseDirs = new java.util.ArrayList<File>();
+        /** 严格校验：已存在的文件也重新算 SHA-1。 */
+        public boolean strictVerify = true;
     }
 
     private MinecraftLauncher() {
@@ -550,6 +554,13 @@ public final class MinecraftLauncher {
                 }
             }
         }
+        mirrorNatives(nativesDir);
+        long reused = Json.lng(result.get("reused"), 0);
+        long verified = Json.lng(result.get("verified"), 0);
+        if (verified > 0 || reused > 0) {
+            listener.onLog("严格校验通过 " + verified + " 个文件"
+                    + (reused > 0 ? "（其中复用本地已有文件 " + reused + " 个，未联网下载）" : ""));
+        }
         List<String> cmd = buildCommandFromCore(cfg, result, classpath, nativesDir, assetsRoot);
         verifyClasspath(classpath, listener);
         listener.onLog("版本已就绪：" + id);
@@ -640,6 +651,16 @@ public final class MinecraftLauncher {
         m.put("platformOs", osName());
         m.put("arch", cfg.java64 ? "x86_64" : "x86");
         m.put("source", cfg.source.toJson());
+        m.put("verifyExisting", Boolean.valueOf(cfg.strictVerify));
+        if (cfg.reuseDirs != null && !cfg.reuseDirs.isEmpty()) {
+            java.util.List<Object> dirs = new java.util.ArrayList<Object>();
+            for (File dir : cfg.reuseDirs) {
+                if (dir != null) {
+                    dirs.add(dir.getAbsolutePath());
+                }
+            }
+            m.put("reuseDirs", dirs);
+        }
         return Json.stringify(m);
     }
 
@@ -668,6 +689,7 @@ public final class MinecraftLauncher {
         }
         classpath.addAll(downloadLibraries(gameDir, vi, nativesDir, listener, cancel, cfg.source,
                 cfg.segments, cfg.java64));
+        mirrorNatives(nativesDir);
 
         // 4. 资源文件
         File assetsRoot = downloadAssets(gameDir, vi, listener, cancel, cfg.source, cfg.segments);
@@ -1165,6 +1187,49 @@ public final class MinecraftLauncher {
             zip.close();
         }
         l.onLog("解压原生库：" + jar.getName());
+    }
+
+    /**
+     * 把原生库再镜像到 {@code natives/java/}。
+     *
+     * <p>1.20.5+（含 26.x）的版本 JSON 把 library path 写成
+     * {@code -Djava.library.path=${natives_directory}/java}，官方启动器也把 JNI 库解到
+     * 这个子目录；只解到 natives 根目录会导致 {@code Failed to locate library: liblwjgl.so}
+     * （java.library.path 指向不存在的目录）。这里用硬链接（同盘零拷贝）镜像一份，
+     * 老版本多出这个子目录没有任何影响。
+     */
+    static void mirrorNatives(File nativesDir) {
+        File javaDir = new File(nativesDir, "java");
+        File[] files = nativesDir.listFiles();
+        if (files == null) {
+            return;
+        }
+        if (!javaDir.isDirectory() && !javaDir.mkdirs() && !javaDir.isDirectory()) {
+            return;
+        }
+        for (File file : files) {
+            if (!file.isFile() || !isNativeFile(file.getName())) {
+                continue;
+            }
+            File target = new File(javaDir, file.getName());
+            if (target.isFile() && target.length() == file.length()) {
+                continue;
+            }
+            try {
+                if (target.isFile()) {
+                    target.delete();
+                }
+                try {
+                    java.nio.file.Files.createLink(target.toPath(), file.toPath());
+                } catch (Throwable linkFailed) {
+                    // 跨盘/无权限时退回复制
+                    java.nio.file.Files.copy(file.toPath(), target.toPath(),
+                            java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                }
+            } catch (Throwable ignored) {
+                // 镜像失败不阻断启动
+            }
+        }
     }
 
     private static boolean isNativeFile(String name) {
