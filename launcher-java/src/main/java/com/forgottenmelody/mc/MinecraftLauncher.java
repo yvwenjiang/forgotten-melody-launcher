@@ -64,6 +64,10 @@ public final class MinecraftLauncher {
         public boolean java64 = true;
         /** 启动前把游戏语言设为简体中文。 */
         public boolean autoChinese = true;
+        /** 外置登录服务器（authlib-injector）；为空表示不使用。 */
+        public String authlibServer = "";
+        /** authlib-injector.jar 的本地路径（外置登录时自动下载）。 */
+        public String authlibInjector = "";
     }
 
     private MinecraftLauncher() {
@@ -285,6 +289,7 @@ public final class MinecraftLauncher {
         List<String> cmd = new ArrayList<String>();
         cmd.add(javaExecutable(cfg.javaPath));
         cmd.add("-Xmx" + cfg.memoryMB + "M");
+        addAuthlibAgent(cfg, cmd);
 
         String id = Json.str(result.get("id"), cfg.versionId);
         String mainClass = Json.str(result.get("mainClass"), "");
@@ -314,6 +319,14 @@ public final class MinecraftLauncher {
             }
         }
         return cmd;
+    }
+
+    /** 外置登录：把 authlib-injector 作为 Java agent 挂在最前面。 */
+    private static void addAuthlibAgent(Config cfg, List<String> cmd) {
+        if (cfg.authlibServer != null && !cfg.authlibServer.isEmpty()
+                && cfg.authlibInjector != null && !cfg.authlibInjector.isEmpty()) {
+            cmd.add("-javaagent:" + cfg.authlibInjector + "=" + cfg.authlibServer);
+        }
     }
 
     private static String coreConfigJson(Config cfg) {
@@ -996,6 +1009,7 @@ public final class MinecraftLauncher {
         List<String> cmd = new ArrayList<String>();
         cmd.add(javaExecutable(cfg.javaPath));
         cmd.add("-Xmx" + cfg.memoryMB + "M");
+        addAuthlibAgent(cfg, cmd);
 
         Map<String, String> tokens = buildTokens(cfg, vi.id, vi.assetIndexId, assetsRoot);
         Map<String, Boolean> features = defaultFeatures();

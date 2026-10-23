@@ -414,6 +414,54 @@ public final class Mods {
         return name.replace('_', ' ').trim();
     }
 
+    /**
+     * 拖入/选择的模组文件复制进 mods 目录，不覆盖同名文件（自动加 -2/-3）。
+     */
+    public static File installJar(File modsDir, File jar) throws IOException {
+        if (jar == null || !jar.isFile()) {
+            throw new IOException("文件不存在");
+        }
+        if (!looksLikeJar(jar)) {
+            throw new IOException("不是有效的模组文件（.jar）");
+        }
+        if (!modsDir.isDirectory() && !modsDir.mkdirs() && !modsDir.isDirectory()) {
+            throw new IOException("无法创建 mods 目录：" + modsDir);
+        }
+        File dest = new File(modsDir, jar.getName());
+        if (dest.isFile() && dest.length() == jar.length()) {
+            return dest;
+        }
+        int n = 2;
+        String base = jar.getName();
+        String stem = base;
+        String ext = "";
+        int dot = base.lastIndexOf('.');
+        if (dot > 0) {
+            stem = base.substring(0, dot);
+            ext = base.substring(dot);
+        }
+        while (dest.exists()) {
+            dest = new File(modsDir, stem + "-" + n + ext);
+            n++;
+        }
+        java.io.InputStream in = new java.io.FileInputStream(jar);
+        try {
+            java.io.OutputStream out = new java.io.FileOutputStream(dest);
+            try {
+                byte[] buf = new byte[65536];
+                int r;
+                while ((r = in.read(buf)) > 0) {
+                    out.write(buf, 0, r);
+                }
+            } finally {
+                out.close();
+            }
+        } finally {
+            in.close();
+        }
+        return dest;
+    }
+
     /** 读取文件头判断 jar 是否为有效 zip（用于安装后的快速校验）。 */
     public static boolean looksLikeJar(File file) {
         if (file == null || !file.isFile() || file.length() < 4) {

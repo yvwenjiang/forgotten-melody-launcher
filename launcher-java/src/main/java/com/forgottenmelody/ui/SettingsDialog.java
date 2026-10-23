@@ -45,6 +45,8 @@ public final class SettingsDialog extends JDialog {
     private final JLabel statusLabel = Theme.label(" ", 10.5f, Skin.MUTED);
     private final javax.swing.JCheckBox chineseBox =
             new javax.swing.JCheckBox("启动前把游戏语言设为简体中文（含强制 Unicode 字体）");
+    private final javax.swing.JCheckBox translateBox =
+            new javax.swing.JCheckBox("自动把模组 / 整合包的英文简介翻译成中文");
     private final JComboBox<String> scaleCombo = new JComboBox<String>(
             new String[]{"自动", "100%", "125%", "150%", "175%", "200%"});
     private String chosenJava;
@@ -246,6 +248,16 @@ public final class SettingsDialog extends JDialog {
         form.add(chineseBox, c);
         c.gridwidth = 1;
 
+        c.gridx = 1;
+        c.gridy = ++row;
+        c.gridwidth = 2;
+        translateBox.setOpaque(false);
+        translateBox.setFont(Theme.font(java.awt.Font.PLAIN, 11.5f));
+        translateBox.setForeground(Skin.TEXT);
+        translateBox.setSelected(config.getAutoTranslate());
+        form.add(translateBox, c);
+        c.gridwidth = 1;
+
         c.gridx = 0;
         c.gridy = ++row;
         c.weightx = 0;
@@ -374,6 +386,7 @@ public final class SettingsDialog extends JDialog {
         config.setUiScale(scaleValue(String.valueOf(scaleCombo.getSelectedItem())));
         String isolationLabel = String.valueOf(isolationCombo.getSelectedItem());
         config.setAutoChinese(chineseBox.isSelected());
+        config.setAutoTranslate(translateBox.isSelected());
         config.setIsolation(Isolation.FULL.equals(modeOf(isolationLabel)) ? Isolation.FULL
                 : Isolation.VERSION.equals(modeOf(isolationLabel)) ? Isolation.VERSION
                 : Isolation.OFF);

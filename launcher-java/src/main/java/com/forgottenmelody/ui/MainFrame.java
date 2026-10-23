@@ -5,12 +5,14 @@ import com.forgottenmelody.auth.AccountStore;
 import com.forgottenmelody.auth.AuthResult;
 import com.forgottenmelody.config.ConfigStore;
 import com.forgottenmelody.download.HttpUtil;
+import com.forgottenmelody.mc.AuthlibInjector;
 import com.forgottenmelody.mc.Compatibility;
 import com.forgottenmelody.mc.DownloadSources;
 import com.forgottenmelody.mc.Isolation;
 import com.forgottenmelody.mc.JavaRuntime;
 import com.forgottenmelody.mc.LogAnalyzer;
 import com.forgottenmelody.mc.MinecraftLauncher;
+import com.forgottenmelody.mc.Mods;
 
 import javax.imageio.ImageIO;
 import javax.swing.BorderFactory;
@@ -23,6 +25,7 @@ import javax.swing.JScrollPane;
 import javax.swing.JTextArea;
 import javax.swing.SwingUtilities;
 import javax.swing.WindowConstants;
+import java.io.IOException;
 import java.awt.BorderLayout;
 import java.awt.Color;
 import java.awt.Desktop;
@@ -113,6 +116,77 @@ public final class MainFrame extends JFrame {
         loadConfig();
         refreshAccounts();
         refreshInstalledVersions();
+        installDropTarget();
+    }
+
+    /** 拖入 .jar → 装进当前实例 mods；拖入整合包 → 打开模组中心并自动安装。 */
+    private void installDropTarget() {
+        setTransferHandler(new javax.swing.TransferHandler() {
+            @Override
+            public boolean canImport(TransferSupport support) {
+                return support.isDataFlavorSupported(java.awt.datatransfer.DataFlavor.javaFileListFlavor);
+            }
+
+            @Override
+            public boolean importData(TransferSupport support) {
+                if (!canImport(support)) {
+                    return false;
+                }
+                try {
+                    @SuppressWarnings("unchecked")
+                    java.util.List<File> files = (java.util.List<File>) support.getTransferable()
+                            .getTransferData(java.awt.datatransfer.DataFlavor.javaFileListFlavor);
+                    return handleDropped(files);
+                } catch (Exception e) {
+                    setStatus("拖入失败：" + e.getMessage(), Theme.STATUS_ERROR);
+                    return false;
+                }
+            }
+        });
+    }
+
+    private boolean handleDropped(java.util.List<File> files) {
+        String version = selectedVersion();
+        if (version == null) {
+            setStatus("请先选择游戏版本，再拖入模组或整合包", Theme.STATUS_ERROR);
+            return false;
+        }
+        File modsDir = Mods.modsDir(instanceDirOf(version), true);
+        File pack = null;
+        int mods = 0;
+        StringBuilder errors = new StringBuilder();
+        for (File file : files) {
+            String name = file.getName().toLowerCase(java.util.Locale.ROOT);
+            if (name.endsWith(".jar") || name.endsWith(".jar.disabled")) {
+                try {
+                    Mods.installJar(modsDir, file);
+                    mods++;
+                } catch (Exception e) {
+                    errors.append(file.getName()).append("：").append(e.getMessage()).append('\n');
+                }
+            } else if (name.endsWith(".mrpack") || name.endsWith(".zip")) {
+                pack = file;
+            } else {
+                errors.append(file.getName()).append("：不支持的格式\n");
+            }
+        }
+        if (mods > 0) {
+            log("拖入安装模组 ×" + mods + " → " + modsDir.getAbsolutePath());
+            setStatus("已安装 " + mods + " 个模组，重启游戏后生效", Theme.STATUS_OK);
+        }
+        if (pack != null) {
+            log("拖入整合包：" + pack.getName() + "，开始安装");
+            ModsDialog dialog = new ModsDialog(this, config, gameDir, version, pack);
+            dialog.setVisible(true);
+            if (dialog.installedPackVersion() != null) {
+                refreshInstalledVersions();
+                log("已安装整合包：" + dialog.installedPackVersion());
+            }
+        }
+        if (errors.length() > 0) {
+            new MessageDialog(this, "部分文件未安装", errors.toString(), true).setVisible(true);
+        }
+        return mods > 0 || pack != null;
     }
 
     // ---------------------------------------------------------------- 界面骨架
@@ -674,6 +748,19 @@ public final class MainFrame extends JFrame {
         cfg.memoryMB = config.getMemoryMb();
         cfg.segments = config.getSegmentCount();
         cfg.auth = auth;
+        cfg.authlibServer = auth.authlibServer == null ? "" : auth.authlibServer;
+        if (!cfg.authlibServer.isEmpty()) {
+            try {
+                cfg.authlibInjector = AuthlibInjector.ensure().getAbsolutePath();
+                log("外置登录：authlib-injector = " + cfg.authlibInjector + " → " + cfg.authlibServer);
+            } catch (IOException e) {
+                setStatus("外置登录组件下载失败", Theme.STATUS_ERROR);
+                new MessageDialog(this, "外置登录组件下载失败",
+                        e.getMessage() + "\n\n请检查网络后重试，或改用离线 / 微软账号。", true)
+                        .setVisible(true);
+                return;
+            }
+        }
         cfg.source = DownloadSources.byId(config.getDownloadSource());
         config.setVersion(version);
         config.save();

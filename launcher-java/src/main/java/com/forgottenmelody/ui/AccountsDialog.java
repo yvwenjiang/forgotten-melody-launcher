@@ -38,6 +38,7 @@ public final class AccountsDialog extends JDialog {
     private static final String LIST_VIEW = "list";
     private static final String DEVICE_VIEW = "device";
     private static final String OFFLINE_VIEW = "offline";
+    private static final String AUTHLIB_VIEW = "authlib";
 
     private final AccountStore store;
     private final DefaultListModel<Account> model = new DefaultListModel<Account>();
@@ -47,6 +48,7 @@ public final class AccountsDialog extends JDialog {
     private final JLabel hint = Theme.label(" ", 11f, Skin.MUTED);
     private final JButton msButton = Skin.button("微软登录", true);
     private final JButton offlineButton = Skin.button("离线登录", false);
+    private final JButton authlibButton = Skin.button("第三方登录", false);
     private final JButton removeButton = Skin.button("删除账号", false);
 
     private final JLabel codeLabel = new JLabel(" ");
@@ -78,6 +80,7 @@ public final class AccountsDialog extends JDialog {
         right.add(buildListPanel(), LIST_VIEW);
         right.add(buildDevicePanel(), DEVICE_VIEW);
         right.add(buildOfflinePanel(), OFFLINE_VIEW);
+        right.add(buildAuthlibPanel(), AUTHLIB_VIEW);
         root.add(right, BorderLayout.CENTER);
 
         JPanel bottom = new JPanel(new BorderLayout());
@@ -111,6 +114,7 @@ public final class AccountsDialog extends JDialog {
         });
         msButton.addActionListener(e -> startMicrosoftLogin());
         offlineButton.addActionListener(e -> showCard(OFFLINE_VIEW));
+        authlibButton.addActionListener(e -> showCard(AUTHLIB_VIEW));
         removeButton.addActionListener(e -> removeSelected());
     }
 
@@ -141,10 +145,11 @@ public final class AccountsDialog extends JDialog {
         c.fill = GridBagConstraints.BOTH;
         p.add(new JPanel() {{ setOpaque(false); }}, c);
 
-        JPanel actions = new JPanel(new java.awt.GridLayout(2, 1, 0, 8));
+        JPanel actions = new JPanel(new java.awt.GridLayout(3, 1, 0, 8));
         actions.setOpaque(false);
         actions.add(msButton);
         actions.add(offlineButton);
+        actions.add(authlibButton);
         c.gridy = 3;
         c.weighty = 0;
         c.fill = GridBagConstraints.HORIZONTAL;
@@ -337,6 +342,110 @@ public final class AccountsDialog extends JDialog {
         p.add(row, c);
 
         c.gridy = 5;
+        c.weighty = 1;
+        c.fill = GridBagConstraints.BOTH;
+        p.add(new JPanel() {{ setOpaque(false); }}, c);
+        return p;
+    }
+
+    // ---------------------------------------------------------------- 第三方（authlib-injector）
+
+    private JPanel buildAuthlibPanel() {
+        JPanel p = new JPanel(new GridBagLayout());
+        p.setOpaque(false);
+        GridBagConstraints c = new GridBagConstraints();
+        c.gridx = 0;
+        c.weightx = 1;
+        c.fill = GridBagConstraints.HORIZONTAL;
+        c.insets = new Insets(3, 0, 3, 0);
+
+        c.gridy = 0;
+        p.add(Skin.strong("第三方 / 外置登录", 13f), c);
+        c.gridy = 1;
+        p.add(Skin.muted("<html>支持 LittleSkin、Blessing Skin 等<br>兼容 authlib-injector 的服务器。</html>", 11f), c);
+
+        c.gridy = 2;
+        c.insets = new Insets(14, 0, 4, 0);
+        p.add(Skin.muted("服务器地址", 10.5f), c);
+        final JTextField server = Skin.field("https://littleskin.cn/api/yggdrasil");
+        c.gridy = 3;
+        c.insets = new Insets(0, 0, 8, 0);
+        p.add(server, c);
+
+        c.gridy = 4;
+        c.insets = new Insets(0, 0, 4, 0);
+        p.add(Skin.muted("邮箱 / 用户名", 10.5f), c);
+        final JTextField user = Skin.field("");
+        c.gridy = 5;
+        c.insets = new Insets(0, 0, 8, 0);
+        p.add(user, c);
+
+        c.gridy = 6;
+        c.insets = new Insets(0, 0, 4, 0);
+        p.add(Skin.muted("密码", 10.5f), c);
+        final javax.swing.JPasswordField pass = Skin.passwordField();
+        c.gridy = 7;
+        c.insets = new Insets(0, 0, 10, 0);
+        p.add(pass, c);
+
+        c.gridy = 8;
+        c.fill = GridBagConstraints.NONE;
+        c.anchor = GridBagConstraints.WEST;
+        JPanel row = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
+        row.setOpaque(false);
+        final JButton login = Skin.button("登录", true);
+        JButton back = Skin.button("返回", false);
+        final JLabel state = Skin.muted("密码只用于本次登录，不会保存。", 10.5f);
+        login.addActionListener(e -> {
+            final String srv = server.getText().trim();
+            final String name = user.getText().trim();
+            final String pwd = new String(pass.getPassword());
+            if (srv.isEmpty() || name.isEmpty() || pwd.isEmpty()) {
+                state.setText("请填写服务器地址、用户名和密码。");
+                return;
+            }
+            login.setEnabled(false);
+            state.setText("正在登录…");
+            new Thread(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        final com.forgottenmelody.auth.AuthResult result =
+                                com.forgottenmelody.auth.AuthlibLogin.login(srv, name, pwd);
+                        final Account account = Account.authlib(result,
+                                com.forgottenmelody.auth.AuthlibLogin.normalize(srv));
+                        SwingUtilities.invokeLater(new Runnable() {
+                            @Override
+                            public void run() {
+                                store.add(account);
+                                store.select(account);
+                                pass.setText("");
+                                reload();
+                                hint.setText("已登录外置账号：" + account.name);
+                                showCard(LIST_VIEW);
+                            }
+                        });
+                    } catch (final Exception ex) {
+                        SwingUtilities.invokeLater(new Runnable() {
+                            @Override
+                            public void run() {
+                                login.setEnabled(true);
+                                state.setText("登录失败");
+                                new MessageDialog(AccountsDialog.this, "第三方登录失败",
+                                        ex.getMessage(), true).setVisible(true);
+                            }
+                        });
+                    }
+                }
+            }, "authlib-login").start();
+        });
+        back.addActionListener(e -> showCard(LIST_VIEW));
+        row.add(login);
+        row.add(back);
+        row.add(state);
+        p.add(row, c);
+
+        c.gridy = 9;
         c.weighty = 1;
         c.fill = GridBagConstraints.BOTH;
         p.add(new JPanel() {{ setOpaque(false); }}, c);

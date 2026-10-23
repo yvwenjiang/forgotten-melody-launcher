@@ -8,6 +8,7 @@ import com.forgottenmelody.mc.DownloadSources;
 import com.forgottenmelody.mc.Isolation;
 import com.forgottenmelody.mc.Modpack;
 import com.forgottenmelody.mc.Modrinth;
+import com.forgottenmelody.mc.Translator;
 import com.forgottenmelody.mc.Mods;
 import com.forgottenmelody.mc.Paths;
 
@@ -102,6 +103,7 @@ public final class ModsDialog extends JDialog {
             new DefaultListModel<Modrinth.Project>();
     private final JList<Modrinth.Project> packList = new JList<Modrinth.Project>(packModel);
     private final JLabel packOnlineHint = Skin.muted("从 Modrinth 直接下载整合包（.mrpack）", 10.5f);
+    private final JTextArea packDesc = Skin.textArea("", false);
     private final JButton installPackButton = Skin.button("安装整合包", true);
     private final JTextField cfKeyField = Skin.field("");
     private final JButton cfKeySave = Skin.button("保存 Key", false);
@@ -110,11 +112,20 @@ public final class ModsDialog extends JDialog {
     private final JLabel statusLabel = Theme.label(" ", 11f, Skin.MUTED);
 
     private volatile boolean busy;
+    private int packDetailToken;
     private File packFile;
     private String installedPackVersion;
     private boolean changed;
 
     public ModsDialog(Window owner, ConfigStore config, File gameDir, String versionId) {
+        this(owner, config, gameDir, versionId, null);
+    }
+
+    /**
+     * @param autoPack 拖入窗口的整合包；非空时打开后立即安装
+     */
+    public ModsDialog(Window owner, ConfigStore config, File gameDir, String versionId,
+                      File autoPack) {
         super(owner, "模组和整合包", Dialog.ModalityType.APPLICATION_MODAL);
         this.config = config;
         this.gameDir = gameDir;
@@ -134,6 +145,12 @@ public final class ModsDialog extends JDialog {
         tabs.setFont(Theme.font(Font.PLAIN, 11.5f));
         tabs.addTab("已安装模组", buildInstalledPane());
         tabs.addTab("下载模组", buildSearchPane());
+        final File instance = modsDir().getParentFile();
+        final String mcForPacks = Mods.mcVersionOf(gameDir, versionId);
+        tabs.addTab("材质包", new ContentBrowser(instance, mcForPacks, config,
+                "resourcepack", "resourcepacks", "材质包"));
+        tabs.addTab("光影包", new ContentBrowser(instance, mcForPacks, config,
+                "shader", "shaderpacks", "光影包"));
         tabs.addTab("整合包", buildPackPane());
         root.add(tabs, BorderLayout.CENTER);
 
@@ -187,8 +204,12 @@ public final class ModsDialog extends JDialog {
         packSearchButton.addActionListener(e -> searchPacksOnline());
         packQuery.addActionListener(e -> searchPacksOnline());
         packOnlineButton.addActionListener(e -> installPackOnline());
-        packList.addListSelectionListener(e -> packOnlineButton.setEnabled(
-                !busy && packList.getSelectedValue() != null));
+        packList.addListSelectionListener(e -> {
+            packOnlineButton.setEnabled(!busy && packList.getSelectedValue() != null);
+            if (!e.getValueIsAdjusting()) {
+                loadPackDetail(packList.getSelectedValue());
+            }
+        });
         Skin.styleList(packList);
         packList.setCellRenderer(new javax.swing.DefaultListCellRenderer() {
             @Override
@@ -243,13 +264,82 @@ public final class ModsDialog extends JDialog {
             }
         });
 
+        installDropTarget();
         reloadMods();
         SwingUtilities.invokeLater(() -> {
             if (searchSplit != null) {
                 searchSplit.setDividerLocation(0.66);
             }
             autoLoadRecommendations();
+            searchPacks(null);
+            if (autoPack != null) {
+                selectPackFile(autoPack);
+                installPack();
+            }
         });
+    }
+
+    /** 拖入 .jar 自动装模组，拖入整合包自动安装。 */
+    private void installDropTarget() {
+        setTransferHandler(new javax.swing.TransferHandler() {
+            @Override
+            public boolean canImport(TransferSupport support) {
+                return support.isDataFlavorSupported(java.awt.datatransfer.DataFlavor.javaFileListFlavor);
+            }
+
+            @Override
+            public boolean importData(TransferSupport support) {
+                if (!canImport(support)) {
+                    return false;
+                }
+                try {
+                    @SuppressWarnings("unchecked")
+                    java.util.List<File> files = (java.util.List<File>) support.getTransferable()
+                            .getTransferData(java.awt.datatransfer.DataFlavor.javaFileListFlavor);
+                    return handleDropped(files);
+                } catch (Exception e) {
+                    statusLabel.setText("拖入失败：" + e.getMessage());
+                    return false;
+                }
+            }
+        });
+    }
+
+    private boolean handleDropped(java.util.List<File> files) {
+        if (files == null || files.isEmpty()) {
+            return false;
+        }
+        File pack = null;
+        int mods = 0;
+        StringBuilder errors = new StringBuilder();
+        for (File file : files) {
+            String name = file.getName().toLowerCase(java.util.Locale.ROOT);
+            if (name.endsWith(".jar") || name.endsWith(".jar.disabled")) {
+                try {
+                    Mods.installJar(modsDir(), file);
+                    mods++;
+                } catch (Exception e) {
+                    errors.append(file.getName()).append("：").append(brief(e.getMessage())).append('\n');
+                }
+            } else if (name.endsWith(".mrpack") || name.endsWith(".zip")) {
+                pack = file;
+            } else {
+                errors.append(file.getName()).append("：不支持的格式\n");
+            }
+        }
+        if (mods > 0) {
+            changed = true;
+            reloadMods();
+            statusLabel.setText("已安装 " + mods + " 个模组");
+        }
+        if (pack != null) {
+            selectPackFile(pack);
+            installPack();
+        }
+        if (errors.length() > 0) {
+            showError("部分文件未安装", errors.toString());
+        }
+        return mods > 0 || pack != null;
     }
 
     /** 是否安装了整合包（调用方据此刷新版本列表）。 */
@@ -417,14 +507,29 @@ public final class ModsDialog extends JDialog {
 
         JScrollPane listScroll = new JScrollPane(packList);
         listScroll.setBorder(BorderFactory.createLineBorder(Skin.LINE));
-        listScroll.setPreferredSize(new Dimension(10, 110));
-        packLog.setRows(6);
+        listScroll.setPreferredSize(new Dimension(10, 96));
+        packDesc.setRows(4);
+        packDesc.setEditable(false);
+        packDesc.setLineWrap(true);
+        packDesc.setWrapStyleWord(true);
+        packDesc.setFont(Theme.font(Font.PLAIN, 10.5f));
+        packDesc.setText("选中一个整合包查看简介（英文会自动翻译）。");
+        JScrollPane descScroll = Skin.scroll(packDesc);
+        descScroll.setBorder(BorderFactory.createLineBorder(Skin.LINE));
+        descScroll.setPreferredSize(new Dimension(10, 84));
+        packLog.setRows(4);
         packLog.setEditable(false);
         JScrollPane logScroll = Skin.scroll(packLog);
         logScroll.setBorder(BorderFactory.createLineBorder(Skin.LINE));
+        javax.swing.JSplitPane lower = new javax.swing.JSplitPane(
+                javax.swing.JSplitPane.VERTICAL_SPLIT, descScroll, logScroll);
+        lower.setResizeWeight(0.5);
+        lower.setDividerSize(6);
+        lower.setBorder(null);
+        lower.setOpaque(false);
         javax.swing.JSplitPane split = new javax.swing.JSplitPane(
-                javax.swing.JSplitPane.VERTICAL_SPLIT, listScroll, logScroll);
-        split.setResizeWeight(0.34);
+                javax.swing.JSplitPane.VERTICAL_SPLIT, listScroll, lower);
+        split.setResizeWeight(0.32);
         split.setDividerSize(6);
         split.setBorder(null);
         split.setOpaque(false);
@@ -734,8 +839,13 @@ public final class ModsDialog extends JDialog {
                     versions = new ArrayList<Modrinth.Version>();
                     description = "加载简介失败：" + brief(e.getMessage());
                 }
+                String translated = null;
+                if (config.getAutoTranslate() && description != null
+                        && !description.startsWith("加载简介失败")) {
+                    translated = Translator.toChinese(description);
+                }
                 final List<Modrinth.Version> result = versions;
-                final String desc = description;
+                final String desc = translated == null ? description : "【机器翻译】\n" + translated;
                 SwingUtilities.invokeLater(new Runnable() {
                     @Override
                     public void run() {
@@ -1243,23 +1353,25 @@ public final class ModsDialog extends JDialog {
 
     /** 在线搜索 Modrinth 整合包。 */
     private void searchPacksOnline() {
+        searchPacks(packQuery.getText().trim());
+    }
+
+    /** 搜索整合包；query 为空时加载热门推荐。 */
+    private void searchPacks(String query) {
         if (busy) {
             return;
         }
-        final String query = packQuery.getText().trim();
-        if (query.isEmpty()) {
-            packOnlineHint.setText("输入整合包名称后回车搜索");
-            return;
-        }
+        final String text = query == null ? "" : query;
+        final boolean recommend = text.isEmpty();
         packSearchButton.setEnabled(false);
-        packOnlineHint.setText("正在搜索整合包…");
+        packOnlineHint.setText(recommend ? "正在加载热门整合包推荐…" : "正在搜索整合包…");
         new Thread(new Runnable() {
             @Override
             public void run() {
                 java.util.List<Modrinth.Project> found;
                 String error = null;
                 try {
-                    found = Modrinth.searchPacks(query, null, 25);
+                    found = Modrinth.searchPacks(text, null, 25);
                 } catch (Exception e) {
                     found = new ArrayList<Modrinth.Project>();
                     error = brief(e.getMessage());
@@ -1276,11 +1388,51 @@ public final class ModsDialog extends JDialog {
                         }
                         packOnlineHint.setText(result.isEmpty()
                                 ? (fail == null ? "没有找到整合包" : "搜索失败：" + fail)
-                                : "找到 " + result.size() + " 个整合包，选中后点「下载并安装」");
+                                : (recommend ? "热门整合包推荐 · " : "找到 ")
+                                        + result.size() + " 个，选中后点「下载并安装」");
                     }
                 });
             }
         }, "pack-search").start();
+    }
+
+    /** 选中在线整合包时显示简介（英文自动翻译）。 */
+    private void loadPackDetail(final Modrinth.Project project) {
+        if (project == null) {
+            packDesc.setText("");
+            return;
+        }
+        final int token = ++packDetailToken;
+        packDesc.setText("正在加载整合包简介…");
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                String text = project.description == null ? "" : project.description;
+                try {
+                    Modrinth.Project full = Modrinth.project(project.slug);
+                    if (full != null && full.body != null && !full.body.trim().isEmpty()) {
+                        text = plain(full.body);
+                    }
+                } catch (Exception ignored) {
+                    // 用搜索结果的短简介
+                }
+                String translated = null;
+                if (config.getAutoTranslate()) {
+                    translated = Translator.toChinese(text);
+                }
+                final String show = translated == null ? text : "【机器翻译】\n" + translated;
+                SwingUtilities.invokeLater(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (token != packDetailToken) {
+                            return;
+                        }
+                        packDesc.setText(show.trim().isEmpty() ? "（没有简介）" : show);
+                        packDesc.setCaretPosition(0);
+                    }
+                });
+            }
+        }, "pack-detail").start();
     }
 
     /** 从 Modrinth 下载所选整合包并直接进入安装流程。 */
@@ -1542,18 +1694,25 @@ public final class ModsDialog extends JDialog {
     /** Modrinth 搜索结果行。 */
     private final class ProjectRenderer extends JPanel
             implements javax.swing.ListCellRenderer<Modrinth.Project> {
+        private final JLabel icon = new JLabel();
         private final JLabel title = new JLabel();
         private final JLabel meta = new JLabel();
 
         ProjectRenderer() {
             super(new BorderLayout(8, 0));
             setOpaque(true);
+            icon.setPreferredSize(new Dimension(40, 40));
+            icon.setBorder(BorderFactory.createEmptyBorder(2, 0, 2, 0));
+            JPanel text = new JPanel(new BorderLayout());
+            text.setOpaque(false);
             title.setFont(Theme.font(Font.BOLD, 12f));
             meta.setFont(Theme.font(Font.PLAIN, 10.5f));
             meta.setForeground(Skin.MUTED);
-            add(title, BorderLayout.NORTH);
-            add(meta, BorderLayout.CENTER);
-            setBorder(BorderFactory.createEmptyBorder(5, 8, 5, 8));
+            text.add(title, BorderLayout.NORTH);
+            text.add(meta, BorderLayout.CENTER);
+            add(icon, BorderLayout.WEST);
+            add(text, BorderLayout.CENTER);
+            setBorder(BorderFactory.createEmptyBorder(4, 6, 4, 8));
         }
 
         @Override
@@ -1563,8 +1722,15 @@ public final class ModsDialog extends JDialog {
             if (value == null) {
                 title.setText("");
                 meta.setText("");
+                icon.setIcon(null);
                 return this;
             }
+            icon.setIcon(IconCache.get(value.iconUrl, 40, new Runnable() {
+                @Override
+                public void run() {
+                    resultList.repaint();
+                }
+            }));
             title.setText(value.title);
             String desc = value.description == null ? "" : value.description;
             if (desc.length() > 110) {

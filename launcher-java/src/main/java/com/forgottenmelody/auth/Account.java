@@ -18,13 +18,27 @@ import java.util.UUID;
 public final class Account {
 
     public enum Type {
-        OFFLINE, MICROSOFT;
+        OFFLINE, MICROSOFT, AUTHLIB;
 
         static Type from(String s) {
             if ("microsoft".equalsIgnoreCase(s)) {
                 return MICROSOFT;
             }
+            if ("authlib".equalsIgnoreCase(s)) {
+                return AUTHLIB;
+            }
             return OFFLINE;
+        }
+
+        String id() {
+            switch (this) {
+                case MICROSOFT:
+                    return "microsoft";
+                case AUTHLIB:
+                    return "authlib";
+                default:
+                    return "offline";
+            }
         }
     }
 
@@ -34,6 +48,7 @@ public final class Account {
     public final String accessToken;  // 离线：空；正版：Minecraft 服务令牌
     public String xuid = "";          // 正版：XUID（1.20.5+ 启动参数使用）
     public String clientId = "";      // 正版：登录用的微软客户端 ID
+    public String server = "";        // 外置登录：authlib-injector 服务器地址
 
     public Account(Type type, String name, String uuid, String accessToken) {
         this.type = type == null ? Type.OFFLINE : type;
@@ -60,6 +75,14 @@ public final class Account {
         return account;
     }
 
+    /** 由外置登录结果创建第三方账号。 */
+    public static Account authlib(AuthResult result, String server) {
+        Account account = new Account(Type.AUTHLIB, result.playerName, result.uuid,
+                result.accessToken);
+        account.server = server == null ? "" : server;
+        return account;
+    }
+
     /** 转成启动游戏所需的 {@link AuthResult}。 */
     public AuthResult toAuthResult() {
         String userType = type == Type.MICROSOFT ? "msa" : "mojang";
@@ -67,6 +90,7 @@ public final class Account {
                 new LinkedHashMap<String, String>());
         result.xuid = xuid == null ? "" : xuid;
         result.clientId = clientId == null ? "" : clientId;
+        result.authlibServer = server == null ? "" : server;
         return result;
     }
 
@@ -76,7 +100,13 @@ public final class Account {
     }
 
     public String label() {
-        return (type == Type.MICROSOFT ? "正版 " : "离线 ") + name;
+        if (type == Type.MICROSOFT) {
+            return "正版 " + name;
+        }
+        if (type == Type.AUTHLIB) {
+            return "外置 " + name;
+        }
+        return "离线 " + name;
     }
 
     @Override

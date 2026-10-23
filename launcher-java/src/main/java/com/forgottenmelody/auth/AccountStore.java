@@ -66,6 +66,7 @@ public final class AccountStore {
                     Account account = new Account(Account.Type.from(type), name, uuid, token);
                     account.xuid = Json.str(m.get("xuid"), "");
                     account.clientId = Json.str(m.get("clientId"), "");
+                    account.server = Json.str(m.get("server"), "");
                     accounts.add(account);
                 }
             }
@@ -141,7 +142,7 @@ public final class AccountStore {
     }
 
     private static String keyOf(Account a) {
-        return (a.type == Account.Type.MICROSOFT ? "microsoft" : "offline") + "/" + a.name;
+        return a.type.id() + "/" + a.name;
     }
 
     /** 立即写盘（切换当前账号等操作后调用）。 */
@@ -176,12 +177,13 @@ public final class AccountStore {
                 sb.append(',');
             }
             Account a = accounts.get(i);
-            sb.append("{\"type\":\"").append(a.type == Account.Type.MICROSOFT ? "microsoft" : "offline")
+            sb.append("{\"type\":\"").append(a.type.id())
                     .append("\",\"name\":\"").append(esc(a.name))
                     .append("\",\"uuid\":\"").append(esc(a.uuid))
                     .append("\",\"token\":\"").append(esc(a.accessToken))
                     .append("\",\"xuid\":\"").append(esc(a.xuid))
-                    .append("\",\"clientId\":\"").append(esc(a.clientId)).append("\"}");
+                    .append("\",\"clientId\":\"").append(esc(a.clientId))
+                    .append("\",\"server\":\"").append(esc(a.server)).append("\"}");
         }
         return sb.append("]}").toString();
     }

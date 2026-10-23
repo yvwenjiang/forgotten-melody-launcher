@@ -199,6 +199,15 @@ public final class ConfigStore {
         put(SEC_LAUNCHER, "download_source", id == null ? "official" : id);
     }
 
+    /** 自动把英文简介翻译成中文（默认开启）。 */
+    public boolean getAutoTranslate() {
+        return !"false".equalsIgnoreCase(get(SEC_LAUNCHER, "auto_translate", "true"));
+    }
+
+    public void setAutoTranslate(boolean value) {
+        put(SEC_LAUNCHER, "auto_translate", value ? "true" : "false");
+    }
+
     /** 启动前自动把游戏语言设为简体中文（默认开启）。 */
     public boolean getAutoChinese() {
         return !"false".equalsIgnoreCase(get(SEC_LAUNCHER, "auto_chinese", "true"));

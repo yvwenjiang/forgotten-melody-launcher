@@ -379,13 +379,6 @@ public final class Modpack {
         log(l, "整合包：" + result.summary());
 
         List<Object> files = Json.list(manifest.get("files"));
-        boolean needsKey = files != null && !files.isEmpty();
-        if (needsKey && (apiKey == null || apiKey.trim().isEmpty())) {
-            throw new IOException("这是 CurseForge 整合包：" + result.packName + " " + result.packVersion
-                    + "，需要 CurseForge API Key 才能获取模组下载地址。\n"
-                    + "免费申请：https://console.curseforge.com/ → API Keys，"
-                    + "然后填到「模组中心 → 整合包 → CurseForge API Key」。");
-        }
 
         prepareBase(gameDir, javaPath, segments, source, result, l, cancel);
         result.loaderVersionId = ensureLoader(type, loaderVersion, gameDir, javaPath, segments,

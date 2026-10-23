@@ -189,6 +189,26 @@ OptiFabric）→ 生成继承加载器版本的版本 JSON，启动时 `--gameDi
 已有 `options.txt` 的其它设置原样保留，文件不存在时自动创建。
 可在「启动设置 → 游戏语言」关闭。
 
+**材质包 / 光影包**：「模组和整合包」新增两个页签，打开即显示热门推荐，支持关键词
+搜索、图标预览、简介（自动翻译）与一键安装。文件直接落到实例目录的
+`resourcepacks/` 或 `shaderpacks/`，进游戏即可在选项里看到。
+
+**整合包推荐 + 简介**：整合包页签打开时自动加载热门整合包（按下载量），选中后
+显示整合包简介并自动翻译；英文简介会先机器翻译再展示，原文过长时按句切块。
+
+**自动翻译**：新模块 `mc.Translator` 使用 MyMemory 免费接口（无需 Key），
+按句切块（≤420 字符、最多 6 段）翻译，失败时静默保留原文；中文内容自动跳过。
+可在「启动设置」关闭。
+
+**拖入安装**：把 `.jar` 拖进主窗口或模组中心 → 自动复制到当前实例 `mods/`
+（同名不覆盖，自动加 `-2/-3`）；把 `.mrpack` / `.zip` 整合包拖进窗口 →
+自动打开整合包安装流程并开始安装。
+
+**第三方登录（外置登录）**：账户管理新增「第三方登录」，支持 LittleSkin、
+自建 Blessing Skin 等兼容 authlib-injector 的服务端：填服务器地址 + 邮箱 + 密码，
+只保存角色名与访问令牌，不保存密码；启动时自动下载 authlib-injector 并挂
+`-javaagent`，登录失败会直接显示服务端返回的中文错误。
+
 **在线下载整合包**：「模组和整合包 → 整合包」新增 Modrinth 在线搜索框，选中项目后
 「下载并安装」会取该项目最新的 `.mrpack`（自动回退到全版本列表），下载到
 `~/.forgotten-melody/cache/` 并直接进入安装流程；本地 `.mrpack/.zip` 选择仍然保留。
@@ -201,8 +221,8 @@ Windows DLL 315392 → **248320 B**；EXE 图标改为 48/32/16 三档（32 KB �
 
 | 发行物 | 之前 | 现在 |
 |---|---|---|
-| `dist/windows/忘却的旋律.exe` | 616028 B | **572411 B（559 KB）** |
-| `dist/linux`（jar + so + run.sh） | 775271 B | **574237 B（561 KB）** |
+| `dist/windows/忘却的旋律.exe` | 616028 B | **592280 B（578 KB）** |
+| `dist/linux`（jar + so + run.sh） | 775271 B | **594107 B（580 KB）** |
 
 **重复依赖（ASM/Mixin）修复**：Fabric 会因为 classpath 上同时存在
 `asm:9.6` 与 `asm:9.10.1` 而抛出
@@ -477,9 +497,9 @@ Windows 上的 PowerShell 构建：
   `panic = "abort"` 下 `catch_unwind` 实际不生效（进程直接终止）。本实现的真正防护是
   「库代码内零 panic」——全程 `match` / `?` 显式错误处理，`unwrap`/`expect` 禁用；
   `catch_unwind` 仅作为 dev 构建（默认 unwind）下的额外兜底保留，并已在 `lib.rs` 注释中说明。
-- **体积（实测）**：单文件 `dist/windows/忘却的旋律.exe` **572411 B（559 KB）**
-  （内含 `launcher.exe.jar` 492539 B + Launch4j 头/图标）；Linux `launcher.jar` 356100 B +
-  `libmc_download.so` 217904 B + `run.sh` 233 B = **574237 B（561 KB）**。手段：
+- **体积（实测）**：单文件 `dist/windows/忘却的旋律.exe` **592280 B（578 KB）**
+  （内含 `launcher.exe.jar` + Launch4j 头/图标）；Linux `launcher.jar` 375970 B +
+  `libmc_download.so` 217904 B + `run.sh` 233 B = **594107 B（580 KB）**。手段：
   - `scripts/packjar.py`：除 `Boot` 与 `OptiFineHeadless` 外的全部 class 拼成一条
     Deflate 流（`classes.bin`），避免每个 class 独立压缩常量池；`Boot` 在启动时解包并
     用自定义类加载器加载（约 330 KB → 240 KB）。

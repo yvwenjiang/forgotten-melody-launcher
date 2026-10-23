@@ -48,6 +48,11 @@ public final class HttpUtil {
     private HttpUtil() {
     }
 
+    /** GET 原始字节（图标等二进制资源）。 */
+    public static byte[] getBytes(String url) throws IOException {
+        return get(url);
+    }
+
     public static String getString(String url) throws IOException {
         byte[] body = get(url);
         // 少数镜像会按 Content-Type 声明 GBK；优先用响应头，再用 UTF-8/GBK 兜底。

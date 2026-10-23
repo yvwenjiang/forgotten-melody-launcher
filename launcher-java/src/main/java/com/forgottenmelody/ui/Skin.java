@@ -65,6 +65,18 @@ public final class Skin {
         return f;
     }
 
+    public static javax.swing.JPasswordField passwordField() {
+        javax.swing.JPasswordField f = new javax.swing.JPasswordField();
+        f.setFont(Theme.font(Font.PLAIN, 12f));
+        f.setForeground(TEXT);
+        f.setBackground(FIELD);
+        f.setCaretColor(TEXT);
+        f.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createLineBorder(LINE),
+                BorderFactory.createEmptyBorder(5, 8, 5, 8)));
+        return f;
+    }
+
     public static JTextArea textArea(String value, boolean editable) {
         JTextArea area = new JTextArea(value == null ? "" : value);
         area.setEditable(editable);

@@ -245,9 +245,7 @@ public final class CurseForge {
      * @return 无 downloadUrl（作者禁用了第三方下载）时返回 null
      */
     public static FileRef resolve(String apiKey, long projectId, long fileId) throws IOException {
-        if (apiKey == null || apiKey.trim().isEmpty()) {
-            throw new IOException("未填写 CurseForge API Key");
-        }
+        // 未填 Key 时自动走 api.curse.tools 公共反代（无需账号）
         String url = base(apiKey) + "/mods/" + projectId + "/files/" + fileId;
         String body = HttpUtil.getString(url, headers(apiKey));
         Map<String, Object> root = Json.obj(Json.parse(body));

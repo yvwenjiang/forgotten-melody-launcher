@@ -106,7 +106,15 @@ public final class Modrinth {
     /** 分页 + 排序的模组搜索。 */
     public static List<Project> search(String query, String loader, String mcVersion, Sort sort,
                                        int limit, int offset) throws IOException {
-        StringBuilder facets = new StringBuilder("[[\"project_type:mod\"]");
+        return searchType("mod", query, loader, mcVersion, sort, limit, offset);
+    }
+
+    /** 按项目类型搜索（mod / resourcepack / shader / modpack）。 */
+    public static List<Project> searchType(String projectType, String query, String loader,
+                                           String mcVersion, Sort sort, int limit, int offset)
+            throws IOException {
+        StringBuilder facets = new StringBuilder("[[\"project_type:")
+                .append(projectType).append("\"]");
         if (loader != null && !loader.isEmpty()) {
             facets.append(",[\"categories:").append(loader).append("\"]");
         }
@@ -218,16 +226,19 @@ public final class Modrinth {
     /** 搜索整合包。 */
     public static List<Project> searchPacks(String query, String mcVersion, int limit)
             throws IOException {
-        StringBuilder facets = new StringBuilder("[[\"project_type:modpack\"]");
-        if (mcVersion != null && !mcVersion.isEmpty()) {
-            facets.append(",[\"versions:").append(mcVersion).append("\"]");
-        }
-        facets.append(']');
-        String url = API + "/search?limit=" + Math.max(1, Math.min(50, limit))
-                + "&index=downloads"
-                + "&query=" + encode(query == null ? "" : query)
-                + "&facets=" + encode(facets.toString());
-        return parseProjects(get(url));
+        return searchType("modpack", query, null, mcVersion, Sort.DOWNLOADS, limit, 0);
+    }
+
+    /** 搜索材质包。 */
+    public static List<Project> searchResourcePacks(String query, String mcVersion, int limit)
+            throws IOException {
+        return searchType("resourcepack", query, null, mcVersion, Sort.DOWNLOADS, limit, 0);
+    }
+
+    /** 搜索光影包。 */
+    public static List<Project> searchShaders(String query, String mcVersion, int limit)
+            throws IOException {
+        return searchType("shader", query, null, mcVersion, Sort.DOWNLOADS, limit, 0);
     }
 
     /** 某个项目适配指定 Minecraft 版本与加载器的文件列表（新→旧）。 */

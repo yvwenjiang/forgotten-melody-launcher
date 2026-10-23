@@ -19,6 +19,8 @@ public final class AuthResult {
     public String xuid = "";
     /** 登录使用的微软客户端 ID（{@code --clientId}）；离线账号为空。 */
     public String clientId = "";
+    /** 外置登录服务器地址（authlib-injector）；其它账号为空。 */
+    public String authlibServer = "";
 
     public AuthResult(String accessToken, String clientToken, String uuid, String playerName,
                       String userType, Map<String, String> userProperties) {
