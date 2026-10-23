@@ -722,7 +722,7 @@ public final class ModLoaders {
                 }
                 long started = System.currentTimeMillis();
                 try {
-                    FileDownloader.download(candidate, installer, segments, pc, cancel);
+                    downloadInstaller(candidate, installer, segments, pc, cancel);
                     // 镜像可能返回 200 但是错误页/截断文件：必须是能读出
                     // install_profile.json 或 version.json 的 zip 才算成功。
                     if (readProfile(installer) == null && readVersionJson(installer) == null) {
@@ -1040,6 +1040,35 @@ public final class ModLoaders {
         String file = artifact + "-" + version
                 + (classifier.isEmpty() ? "" : "-" + classifier) + ".jar";
         return group + "/" + artifact + "/" + version + "/" + file;
+    }
+
+    /**
+     * 下载安装器。
+     *
+     * <p>优先走 {@link BulkDownload}（Rust 批量下载器：多连接分段 + 请求超时 + 重试），
+     * 它比单文件分段下载器更抗「连接被接受但不发数据」的 CDN；失败再回退
+     * {@link FileDownloader}（纯 Java / 单文件分段两条链路）。
+     */
+    private static void downloadInstaller(String url, File dest, int segments,
+                                          HttpUtil.ProgressCallback pc,
+                                          HttpUtil.CancelCheck cancel) throws Exception {
+        BulkDownload.Item item = new BulkDownload.Item(url, dest, 0, "");
+        item.label = dest.getName();
+        try {
+            BulkDownload.fetch(java.util.Collections.singletonList(item),
+                    Math.max(6, Math.min(12, segments * 2)), pc, cancel);
+            if (dest.isFile() && dest.length() > 1024) {
+                return;
+            }
+        } catch (Exception first) {
+            if (cancel != null && cancel.isCancelled()) {
+                throw first;
+            }
+        }
+        if (dest.isFile()) {
+            dest.delete();
+        }
+        FileDownloader.download(url, dest, segments, pc, cancel);
     }
 
     /** 安装器可用的 Java 列表（去重）：用户指定 → 版本要求 → 当前 JVM。 */

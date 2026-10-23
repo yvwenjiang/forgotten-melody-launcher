@@ -58,7 +58,7 @@ public final class FileDownloader {
     private static final ThreadLocal<String> LAST_ERROR = new ThreadLocal<String>();
 
     /** 原生下载无进展多久后判定卡死（毫秒）。 */
-    private static final long STALL_TIMEOUT_MS = 120000L;
+    private static final long STALL_TIMEOUT_MS = 45000L;
 
     private enum NativeOutcome {
         OK, FAILED, NOT_STARTED
@@ -119,7 +119,7 @@ public final class FileDownloader {
             // 120 秒没有任何进展就认为原生下载卡死：主动取消并回退，避免
             // 后台线程永久挂在 while 循环里（界面表现为「卡在准备启动」）。
             if (System.currentTimeMillis() - lastActivity.get() > STALL_TIMEOUT_MS) {
-                LAST_ERROR.set("120 秒无数据（" + url + "）");
+                LAST_ERROR.set("45 秒无数据（" + url + "）");
                 task.cancel();
                 return NativeOutcome.FAILED;
             }

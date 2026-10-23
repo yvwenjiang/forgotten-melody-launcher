@@ -61,8 +61,11 @@ fn run_download(handle: &DownloadHandle, url: &str, segments: usize) -> Result<(
     let mut env = callback::attach_thread_env().map_err(|e| e.to_string())?;
 
     // 复用同一个客户端，连接池 / 会话由后端共享。
+    // 必须设置请求超时：某些 CDN 会接受连接后不发数据，没有超时就会永久阻塞
+    // （Java 侧的看门狗只能止损、无法回收这个线程）。
     crate::http::ensure_backend();
     let client = ClientBuilder::default()
+        .request_timeout(Duration::from_secs(45))
         .build_blocking()
         .map_err(|e| e.to_string())?;
 
@@ -175,7 +178,10 @@ fn run_download(handle: &DownloadHandle, url: &str, segments: usize) -> Result<(
 /// 返回 `(total_bytes, supports_range)`。
 fn probe(client: &BlockingClient, url: &str) -> Result<(u64, bool), String> {
     let resp = client
-        .request(Request::get(url.to_owned()).with_header("Range", "bytes=0-0"))
+        .request(Request::get(url.to_owned())
+            .with_header("Range", "bytes=0-0")
+            .with_header("Accept-Encoding", "identity")
+            .with_header("User-Agent", "Mozilla/5.0 (compatible; ForgottenMelodyLauncher/5.31)"))
         .map_err(|e| e.to_string())?;
     let code = resp.status().code();
     match code {
@@ -207,6 +213,17 @@ fn probe(client: &BlockingClient, url: &str) -> Result<(u64, bool), String> {
             std::io::copy(&mut stream, &mut std::io::sink()).map_err(|e| e.to_string())?;
             Ok((len, false))
         }
+        // 部分 CDN 对 Range 探测返回 403/416：按「不支持分段」处理，顺序下载
+        403 | 405 | 416 => {
+            let len = resp.content_length().unwrap_or(0);
+            let mut stream = resp.into_read();
+            let _ = std::io::copy(&mut stream, &mut std::io::sink());
+            if len > 0 {
+                Ok((len, false))
+            } else {
+                Err(format!("探测被拒绝（HTTP {code}）"))
+            }
+        }
         other => Err(format!("探测失败，HTTP 状态码: {other}")),
     }
 }
@@ -223,7 +240,9 @@ fn download_segment(
     downloaded: &AtomicU64,
     cancel: &AtomicBool,
 ) -> Result<(), String> {
-    let mut req = Request::get(url.to_owned());
+    let mut req = Request::get(url.to_owned())
+        .with_header("Accept-Encoding", "identity")
+        .with_header("User-Agent", "Mozilla/5.0 (compatible; ForgottenMelodyLauncher/5.31)");
     if send_range {
         req = req.with_header("Range", format!("bytes={start}-{end}"));
     }
