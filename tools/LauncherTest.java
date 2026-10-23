@@ -267,6 +267,72 @@ public class LauncherTest {
         check(bmclIndex < 0 || bmclIndex == after.size() - 1, "429 后镜像被降级到最后");
         check(com.forgottenmelody.mc.Mirrors.describe().contains("COOLDOWN"), "健康度记录可见");
 
+        // ---- 依赖解析：Forge / NeoForge 的 mods.toml 必须能读出自身 ID ----
+        java.io.File tmpMods = java.nio.file.Files.createTempDirectory("dep").toFile();
+        java.io.File forgeJar = new java.io.File(tmpMods, "forge-mod.jar");
+        try (java.util.zip.ZipOutputStream z = new java.util.zip.ZipOutputStream(
+                new java.io.FileOutputStream(forgeJar))) {
+            z.putNextEntry(new java.util.zip.ZipEntry("META-INF/mods.toml"));
+            z.write(("modLoader=\"javafml\"\nloaderVersion=\"[47,)\"\nlicense=\"MIT\"\n"
+                    + "[[mods]]\nmodId=\"demo_forge\"\nversion=\"1.0.0\"\n"
+                    + "[[dependencies.demo_forge]]\n    modId=\"forge\"\n    mandatory=true\n"
+                    + "[[dependencies.demo_forge]]\n    modId=\"curios\"\n    mandatory=true\n")
+                    .getBytes("UTF-8"));
+            z.closeEntry();
+            z.putNextEntry(new java.util.zip.ZipEntry("META-INF/MANIFEST.MF"));
+            z.write("Manifest-Version: 1.0\n".getBytes("UTF-8"));
+            z.closeEntry();
+        }
+        com.forgottenmelody.mc.Dependencies.Declared forgeDecl =
+                com.forgottenmelody.mc.Dependencies.read(forgeJar);
+        check("Forge".equals(forgeDecl.loader), "mods.toml 识别为 Forge");
+        check(forgeDecl.provides.contains("demo_forge"),
+                "mods.toml 的 [[mods]] modId 计入 provides（关键修复）");
+        check(forgeDecl.mods.containsKey("curios"), "mods.toml 依赖列出 curios");
+        check(!forgeDecl.mods.containsKey("forge"), "加载器自身依赖被过滤");
+
+        java.io.File neoJar = new java.io.File(tmpMods, "neo-mod.jar");
+        try (java.util.zip.ZipOutputStream z = new java.util.zip.ZipOutputStream(
+                new java.io.FileOutputStream(neoJar))) {
+            z.putNextEntry(new java.util.zip.ZipEntry("META-INF/neoforge.mods.toml"));
+            z.write(("modLoader=\"javafml\"\n[[mods]]\nmodId=\"demo_neo\"\nversion=\"1.0\"\n"
+                    + "[[dependencies.demo_neo]]\n    modId=\"neoforge\"\n    mandatory=true\n")
+                    .getBytes("UTF-8"));
+            z.closeEntry();
+        }
+        com.forgottenmelody.mc.Dependencies.Declared neoDecl =
+                com.forgottenmelody.mc.Dependencies.read(neoJar);
+        check("NeoForge".equals(neoDecl.loader), "neoforge.mods.toml 识别为 NeoForge");
+        check(neoDecl.provides.contains("demo_neo"), "NeoForge 模组 ID 计入 provides");
+
+        // ---- 加载器版本目录探测：三套命名 + 不串版本 ----
+        java.io.File vdir = java.nio.file.Files.createTempDirectory("ver").toFile();
+        try {
+            for (String id : new String[]{"1.7.10-Forge10.13.4.1614-1.7.10",
+                    "1.20.1-forge-47.2.0", "neoforge-21.1.80"}) {
+                java.io.File d = new java.io.File(new java.io.File(vdir, "versions"), id);
+                d.mkdirs();
+                java.nio.file.Files.write(new java.io.File(d, id + ".json").toPath(),
+                        ("{\"id\":\"" + id + "\",\"inheritsFrom\":\""
+                                + (id.startsWith("neoforge") ? "1.21.1" : id.substring(0, id.indexOf('-')))
+                                + "\"}").getBytes("UTF-8"));
+            }
+            java.lang.reflect.Method detect = com.forgottenmelody.mc.ModLoaders.class
+                    .getDeclaredMethod("detectInstalledVersion", java.io.File.class,
+                            String.class, String.class, String.class);
+            detect.setAccessible(true);
+            check("1.7.10-Forge10.13.4.1614-1.7.10".equals(detect.invoke(null, vdir, "forge",
+                    "1.7.10", "10.13.4.1614")), "旧版 Forge 大写命名能被探测到");
+            check("1.20.1-forge-47.2.0".equals(detect.invoke(null, vdir, "forge",
+                    "1.20.1", "47.2.0")), "现代 Forge 命名能被探测到");
+            check("neoforge-21.1.80".equals(detect.invoke(null, vdir, "neoforge",
+                    "1.21.1", "21.1.80")), "NeoForge 命名能被探测到");
+            check(detect.invoke(null, vdir, "forge", "1.21.1", "52.0.0") == null,
+                    "未安装的 Forge 版本不会误选其它版本");
+        } finally {
+            // 清理
+        }
+
         System.out.println("\n全部通过：" + passed + " 项");
     }
 }

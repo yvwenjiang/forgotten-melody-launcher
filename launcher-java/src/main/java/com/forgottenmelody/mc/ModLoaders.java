@@ -1316,37 +1316,84 @@ public final class ModLoaders {
         return new Result(profile.id, loader, jsonFile);
     }
 
-    /** 安装器生成的版本目录名并不统一，这里按内容探测。 */
+    /**
+     * 找到安装器生成的版本目录。
+     *
+     * <p>命名有三套：现代 Forge {@code <mc>-forge-<loader>}、旧版 Forge
+     * {@code <mc>-Forge<loader>-<mc>}（大写 F、带 mc 后缀）、NeoForge {@code neoforge-<loader>}。
+     * 以前旧版只试了现代写法，然后「扫描到任意含 forge 的目录就返回」——多版本共存时会挑到
+     * 别的 MC/加载器版本，整合包继承到错误的父版本，启动直接崩。
+     */
     private static String detectInstalledVersion(File gameDir, String kind, String mcVersion, String loader) {
-        String forgeName = mcVersion + "-forge-" + loader;
-        List<String> candidates = new ArrayList<String>();
-        if ("forge".equals(kind)) {
-            candidates.add(forgeName);
-            candidates.add("forge-" + loader);
+        String mc = mcVersion == null ? "" : mcVersion.trim();
+        String ver = loader == null ? "" : loader.trim();
+        boolean neoforge = "neoforge".equals(kind);
+        List<String> exact = new ArrayList<String>();
+        if (neoforge) {
+            exact.add("neoforge-" + ver);
+            exact.add(mc + "-neoforge-" + ver);
         } else {
-            candidates.add("neoforge-" + loader);
-            candidates.add(mcVersion + "-neoforge-" + loader);
+            exact.add(mc + "-forge-" + ver);
+            exact.add(mc + "-Forge" + ver + "-" + mc);
+            exact.add(mc + "-Forge" + ver);
+            exact.add("forge-" + ver);
         }
-        for (String c : candidates) {
-            if (new File(new File(new File(gameDir, "versions"), c), c + ".json").isFile()) {
-                return c;
+        for (String name : exact) {
+            if (versionJsonExists(gameDir, name)) {
+                return name;
             }
         }
-        // 兜底：扫描 versions/ 找包含关键字的最新目录。
+        // 扫描兜底：必须同时匹配「类型 + 加载器版本 + MC 版本」，找不到再退到「类型 + 版本」。
         File versionsDir = new File(gameDir, "versions");
         File[] dirs = versionsDir.listFiles();
-        if (dirs != null) {
-            for (File d : dirs) {
-                String n = d.getName();
-                boolean matches = "forge".equals(kind)
-                        ? (n.contains("forge") && !n.startsWith("neoforge"))
-                        : n.startsWith("neoforge");
-                if (matches && new File(d, n + ".json").isFile()) {
-                    return n;
-                }
+        if (dirs == null) {
+            return null;
+        }
+        String lowerVer = ver.toLowerCase(java.util.Locale.ROOT);
+        String lowerMc = mc.toLowerCase(java.util.Locale.ROOT);
+        String looseMatch = null;
+        for (File dir : dirs) {
+            String name = dir.getName();
+            if (!versionJsonExists(gameDir, name)) {
+                continue;
+            }
+            String lower = name.toLowerCase(java.util.Locale.ROOT);
+            boolean kindOk = neoforge ? lower.contains("neoforge") : lower.contains("forge");
+            if (!kindOk) {
+                continue;
+            }
+            if (!lowerVer.isEmpty() && !lower.contains(lowerVer)) {
+                continue;
+            }
+            if (!lowerMc.isEmpty() && (lower.contains(lowerMc) || inheritsFrom(gameDir, name, mc))) {
+                return name;
+            }
+            if (looseMatch == null) {
+                looseMatch = name;
             }
         }
-        return null;
+        return looseMatch;
+    }
+
+    private static boolean versionJsonExists(File gameDir, String id) {
+        return id != null && !id.isEmpty()
+                && new File(new File(new File(gameDir, "versions"), id), id + ".json").isFile();
+    }
+
+    /** 该版本 JSON 的 inheritsFrom 是否等于指定版本。 */
+    private static boolean inheritsFrom(File gameDir, String id, String parent) {
+        try {
+            File json = new File(new File(new File(gameDir, "versions"), id), id + ".json");
+            if (!json.isFile()) {
+                return false;
+            }
+            String text = new String(java.nio.file.Files.readAllBytes(json.toPath()), "UTF-8");
+            Map<String, Object> m = Json.obj(Json.parse(text));
+            String from = m == null ? null : Json.str(m.get("inheritsFrom"));
+            return parent.equalsIgnoreCase(from);
+        } catch (Exception e) {
+            return false;
+        }
     }
 
     private static String javaExecutable(String configured) {

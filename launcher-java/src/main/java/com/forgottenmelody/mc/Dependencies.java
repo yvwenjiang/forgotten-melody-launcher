@@ -173,7 +173,13 @@ public final class Dependencies {
                 }
                 continue;
             }
-            if (currentMod == null || line.isEmpty() || line.startsWith("#")) {
+            // [[mods]] 块里没有 currentMod，但这里的 modId 是「本模组自身的 ID」，
+            // 必须收进 provides，否则已安装的 Forge/NeoForge 模组对依赖解析来说是“不存在”，
+            // 每次「补全依赖」都会把已有前置重新下一次。
+            if (line.isEmpty() || line.startsWith("#")) {
+                continue;
+            }
+            if (!inModsBlock && currentMod == null) {
                 continue;
             }
             int eq = line.indexOf('=');

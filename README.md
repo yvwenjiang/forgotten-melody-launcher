@@ -335,6 +335,25 @@ Java（含启动器下载的），可一键设默认或打开安装目录。2014
   微软雅黑等中文字体没有这个字形；改为 `RetroFrame` 里用 Java2D 画两条圆头线。
   同类风险符号一并替换：`✖/⚠/✔/✘` → `[X]/[!]/[OK]`、列表里的 `⚠` → 「（未完成）」前缀。
 
+**整合包安装与依赖修补修复（v5.7.0）**
+- **`detectInstalledVersion` 认不出旧版 Forge 命名**：Forge 有三套版本目录名
+  （现代 `<mc>-forge-<loader>`、旧版 `<mc>-Forge<loader>-<mc>` 大写 F 带 mc 后缀、
+  NeoForge `neoforge-<loader>`）。以前旧版只试现代写法，然后「扫到任意含 forge 的目录
+  就返回」——多版本共存时会挑到别的 MC/加载器版本，整合包继承错误的父版本，
+  **启动直接崩**（GTNH 这类 1.7.10 Forge 包最容易踩）。
+  现在精确匹配三套命名；扫描兜底要求「类型 + 加载器版本 + MC 版本」同时命中，
+  找不到就返回 null（宁可报错也不串版本）。
+- **`mods.toml` 解析器读不出模组自身 ID**：`[[mods]]` 块里没有 `currentMod`，
+  旧逻辑直接 `continue`，导致 Forge/NeoForge 模组的 `provides` 永远为空 →
+  「补全依赖」认为所有已安装前置都不存在，**每次都会把已有前置重新下一次**，
+  还可能装重复版本。修复后 `[[mods]]` 的 `modId` 正常计入 `provides`。
+- 顺带验证并确认可用的路径：
+  - Modrinth `.mrpack`（Fabric / Quilt）、MultiMC `.zip`（Quilt / Forge）安装，
+    包版本 JSON 的 `inheritsFrom` 指向正确的加载器版本，父版本 JSON 存在；
+  - Fabric / Quilt / Forge 实例的「补全依赖」实测：
+    Fabric 补装 `fabric-api-0.92.12+1.20.1.jar`、Forge 补装
+    `curios-forge-5.14.1+1.20.1.jar`，未知项目正确进入 `unresolved`。
+
 **安装器下载不再僵死（v5.6.0）**
 - 用户实测日志里出现
   `安装器下载失败（…（120 秒无数据（https://maven.minecraftforge.net/…）））`：
@@ -946,8 +965,8 @@ WINDOWS_JRE=/path/to/win-jre ./scripts/wine-smoke.sh 1.5   # 150% 缩放（1366�
 
 | 发行形态 | 实测体积 |
 | --- | --- |
-| 单文件 EXE（内嵌 JAR + DLL） | **723,688 B（707 KB）** |
-| Linux（jar + `.so.deflate` + run.sh） | **656,498 B（641 KB）** |
+| 单文件 EXE（内嵌 JAR + DLL） | **724,003 B（707 KB）** |
+| Linux（jar + `.so.deflate` + run.sh） | **656,811 B（641 KB）** |
 两种都在 1 MB 预算内（白皮书硬性目标）。
 
 > 说明：v4.6–v4.7 曾提供「自带 JRE」与「GraalVM 原生」两种发行版，实测体积/构建成本都不划算
