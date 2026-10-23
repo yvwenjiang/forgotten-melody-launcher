@@ -675,36 +675,46 @@ public final class ModLoaders {
                     fl.onProgress(downloaded, total);
                 }
             };
-            // 候选顺序：旧版 Forge 先走 BMCLAPI 的 build 入口（官方 Maven 已下架），
-            // 再镜像、再官方；逐个尝试并记录失败原因。
-            java.util.List<String[]> candidates = new java.util.ArrayList<String[]>();
-            if ("forge".equals(kind)) {
-                String legacy = legacyForgeInstallerUrl(mcVersion, loader);
-                if (legacy != null) {
-                    candidates.add(new String[]{legacy, "BMCLAPI 旧版入口"});
-                }
-            }
-            candidates.add(new String[]{url, "镜像"});
-            if (officialUrl != null && !officialUrl.equals(url)) {
-                candidates.add(new String[]{officialUrl, "官方"});
-            }
+            // 候选来自 Mirrors：下载源 → 官方 maven → BMCLAPI → files.minecraftforge.net
+            // → BMCLAPI 旧版 build 入口（老版本官方已下架，只能走这里）。
+            // 每次成功/失败都会更新主机健康度，下次自动优先可用镜像。
+            List<String> candidates = "forge".equals(kind)
+                    ? Mirrors.forgeInstallerCandidates(mcVersion, loader, source)
+                    : new ArrayList<String>() {{
+                        add(url);
+                        if (officialUrl != null && !officialUrl.equals(url)) {
+                            add(officialUrl);
+                        }
+                        addAll(Mirrors.candidates(officialUrl == null ? url : officialUrl));
+                    }};
             boolean ok = false;
             IOException last = null;
-            for (String[] candidate : candidates) {
+            for (String candidate : candidates) {
+                if (candidate == null || candidate.isEmpty()) {
+                    continue;
+                }
+                long started = System.currentTimeMillis();
                 try {
-                    FileDownloader.download(candidate[0], installer, segments, pc, cancel);
+                    FileDownloader.download(candidate, installer, segments, pc, cancel);
+                    Mirrors.recordSuccess(candidate, installer.length(),
+                            System.currentTimeMillis() - started);
+                    if (!candidates.get(0).equals(candidate)) {
+                        l.onLog("已自动切换到可用镜像下载安装器：" + candidate);
+                    }
                     ok = true;
                     break;
                 } catch (IOException e) {
                     last = e;
-                    l.onLog(candidate[1] + "下载安装器失败（" + e.getMessage() + "）");
+                    Mirrors.recordFailure(candidate, e.getMessage());
+                    l.onLog("安装器下载失败（" + e.getMessage() + "），尝试下一个镜像");
                     if (installer.isFile()) {
                         installer.delete();
                     }
                 }
             }
             if (!ok) {
-                throw last == null ? new IOException("安装器下载失败") : last;
+                throw last == null ? new IOException("安装器下载失败（已尝试 "
+                        + candidates.size() + " 个镜像，请检查网络或在设置里换下载源）") : last;
             }
         } else {
             l.onLog("安装器已存在：" + fileName);
@@ -851,10 +861,15 @@ public final class ModLoaders {
                 if (!base.isEmpty()) {
                     // Fabric/Quilt 的 profile 用 "url" 给出 maven 基址
                     String full = base.endsWith("/") ? base + path : base + "/" + path;
-                    item = new BulkDownload.Item(source.rewrite(full), dest, size, sha1);
+                    List<String> cands = Mirrors.candidates(full);
+                    item = new BulkDownload.Item(cands.get(0), dest, size, sha1);
                     item.fallbackUrl = full;
+                    for (int i = 1; i < cands.size(); i++) {
+                        if (!cands.get(i).equals(full) && !cands.get(i).equals(item.url)) {
+                            item.candidates.add(cands.get(i));
+                        }
+                    }
                     item.label = name;
-                    preferMirror(item);
                     items.add(item);
                     continue;
                 }

@@ -46,11 +46,16 @@ public final class FileDownloader {
             return;
         }
         if (outcome == NativeOutcome.FAILED) {
-            throw new IOException("下载失败：" + dest.getName());
+            String reason = LAST_ERROR.get();
+            throw new IOException("下载失败：" + dest.getName()
+                    + (reason == null || reason.isEmpty() ? "" : "（" + reason + "）"));
         }
         // NOT_STARTED：原生启动失败，回退 HTTP。
         HttpUtil.downloadToFile(url, dest, progress, cancel);
     }
+
+    /** 最近一次原生下载的错误原因（供异常信息使用）。 */
+    private static final ThreadLocal<String> LAST_ERROR = new ThreadLocal<String>();
 
     /** 原生下载无进展多久后判定卡死（毫秒）。 */
     private static final long STALL_TIMEOUT_MS = 120000L;
@@ -66,6 +71,9 @@ public final class FileDownloader {
         final CountDownLatch latch = new CountDownLatch(1);
         final AtomicBoolean ok = new AtomicBoolean(false);
         final AtomicBoolean started = new AtomicBoolean(false);
+        // 保留 Rust 侧的错误原因（HTTP 状态码/超时等）——上层要靠它决定换镜像还是重试
+        final java.util.concurrent.atomic.AtomicReference<String> errorText =
+                new java.util.concurrent.atomic.AtomicReference<String>("");
         // 进度时间戳：用于检测「Rust 线程没结束也不再回调」的僵死状态。
         final java.util.concurrent.atomic.AtomicLong lastActivity =
                 new java.util.concurrent.atomic.AtomicLong(System.currentTimeMillis());
@@ -87,6 +95,7 @@ public final class FileDownloader {
 
             @Override
             public void onError(String message) {
+                errorText.set(message == null ? "" : message);
                 ok.set(false);
                 latch.countDown();
             }
@@ -110,10 +119,16 @@ public final class FileDownloader {
             // 120 秒没有任何进展就认为原生下载卡死：主动取消并回退，避免
             // 后台线程永久挂在 while 循环里（界面表现为「卡在准备启动」）。
             if (System.currentTimeMillis() - lastActivity.get() > STALL_TIMEOUT_MS) {
+                LAST_ERROR.set("120 秒无数据（" + url + "）");
                 task.cancel();
                 return NativeOutcome.FAILED;
             }
         }
-        return ok.get() ? NativeOutcome.OK : NativeOutcome.FAILED;
+        if (ok.get()) {
+            LAST_ERROR.remove();
+            return NativeOutcome.OK;
+        }
+        LAST_ERROR.set(errorText.get());
+        return NativeOutcome.FAILED;
     }
 }

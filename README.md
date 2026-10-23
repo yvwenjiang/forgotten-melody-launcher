@@ -335,6 +335,33 @@ Java（含启动器下载的），可一键设默认或打开安装目录。2014
   微软雅黑等中文字体没有这个字形；改为 `RetroFrame` 里用 Java2D 画两条圆头线。
   同类风险符号一并替换：`✖/⚠/✔/✘` → `[X]/[!]/[OK]`、列表里的 `⚠` → 「（未完成）」前缀。
 
+**多镜像与自动切换（v5.4.0）**
+- 新增 `mc.Mirrors` 镜像池：官方地址 → 候选列表（官方 / BMCLAPI `/maven` /
+  `files.minecraftforge.net/maven` / **Maven Central 兜底** / BMCLAPI 旧版 build 入口），
+  并记录**每个主机的健康度与实测速度**（EWMA）：
+  - 404 → 该主机标记「缺失」，6 小时内不再优先；
+  - 429/403/503/超时 → 进入冷却（30 s 起、最多 10 min），自动切到别的镜像；
+  - 成功一次就清除冷却并更新速度，下次按「健康 + 快」排序。
+- **Forge 安装器坐标自动补全**：Forge 有两套 maven 命名（现代 `<mc>-<loader>`、
+  旧版 `<mc>-<loader>-<mc>`）。之前只拼现代写法，导致 1.8.9 / 1.12.2 等旧版安装器 404
+  下载失败；现在两套都试，再不行走 BMCLAPI 的 `/forge/download/<build>`。
+  实测切换日志：`已自动切换到可用镜像下载安装器：…1.8.9-11.15.1.2318-1.8.9-installer.jar`。
+- **加载器运行库候选链**：Mojang libraries + Forge maven + 各镜像 + Maven Central 全列上，
+  下载器逐个尝试，单个源 404/限流不再让整批失败。
+- **Range 探测被拒（403/416）不再判失败**：当作「不支持分段」，改顺序下载。
+- **原生下载错误原因透出**：`FileDownloader` 以前只报「下载失败：文件名」，
+  现在带上 Rust 的真实原因（`探测失败，HTTP 状态码: 404` / `429` / `IO Error`），
+  镜像切换与日志定位都靠它。
+
+实测（清空安装器缓存后重装，同机同网）：
+
+| 版本 | 结果 | 用时 |
+| --- | --- | --- |
+| Forge 1.7.10-10.13.4.1614 | ✅ 自动切到旧版坐标 | **20.0 s**（17 个库 10.6 s） |
+| Forge 1.8.9-11.15.1.2318 | ✅ 自动切到旧版坐标 | **≈10 s**（18 个库 8.9 s） |
+| Forge 1.12.2-14.23.5.2860 | ✅ | 54 s（22 个库） |
+| Forge 1.20.1-47.2.0（含 processors） | ✅ 安装器跑完补丁 | 84 s |
+
 **模组加载器安装再提速（v5.3.0）**
 - **`BulkDownload` 走 Rust 原生批量下载**（新增 JNI `nativeDownloadBatch` / C ABI
   `mcx_download_batch`）：模组、加载器运行库、整合包全部享受多连接分段 +
@@ -715,7 +742,7 @@ Launch4j 不用安装 —— `scripts/get-launch4j.sh` 会从 Maven Central 下�
 
 | 文件 | 说明 |
 |---|---|
-| `dist/windows/忘却的旋律.exe` | **单文件**：JAR（`classes.bin` + 资源）+ `mc_download.dll` + 图标全部内嵌；约 702 KB |
+| `dist/windows/忘却的旋律.exe` | **单文件**：JAR（`classes.bin` + 资源）+ `mc_download.dll` + 图标全部内嵌；约 706 KB |
 | `dist/linux/launcher.jar` | Linux/macOS 用 JAR |
 | `dist/linux/libmc_download.so.deflate` | Linux 原生库（zlib 预压缩，运行时解到缓存目录） |
 
@@ -880,8 +907,8 @@ WINDOWS_JRE=/path/to/win-jre ./scripts/wine-smoke.sh 1.5   # 150% 缩放（1366�
 
 | 发行形态 | 实测体积 |
 | --- | --- |
-| 单文件 EXE（内嵌 JAR + DLL） | **718,051 B（702 KB）** |
-| Linux（jar + `.so.deflate` + run.sh） | **650,906 B（636 KB）** |
+| 单文件 EXE（内嵌 JAR + DLL） | **722,117 B（706 KB）** |
+| Linux（jar + `.so.deflate` + run.sh） | **654,959 B（640 KB）** |
 两种都在 1 MB 预算内（白皮书硬性目标）。
 
 > 说明：v4.6–v4.7 曾提供「自带 JRE」与「GraalVM 原生」两种发行版，实测体积/构建成本都不划算

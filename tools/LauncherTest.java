@@ -221,6 +221,52 @@ public class LauncherTest {
         check(com.forgottenmelody.mc.JavaPlan.loaderJava("1.7.10-LiteLoader1.12.2") == 8,
                 "LiteLoader 需要 Java 8");
 
+        // ---- 镜像池与自动切换 ----
+        java.util.List<String> forgeCands = com.forgottenmelody.mc.Mirrors.forgeInstallerCandidates(
+                "1.8.9", "11.15.1.2318", com.forgottenmelody.mc.DownloadSources.OFFICIAL);
+        boolean hasLegacyCoord = false;
+        boolean hasModernCoord = false;
+        boolean hasBmcl = false;
+        for (String u : forgeCands) {
+            if (u.contains("forge/1.8.9-11.15.1.2318-1.8.9/forge-1.8.9-11.15.1.2318-1.8.9-installer.jar")) {
+                hasLegacyCoord = true;
+            }
+            if (u.contains("forge/1.8.9-11.15.1.2318/forge-1.8.9-11.15.1.2318-installer.jar")) {
+                hasModernCoord = true;
+            }
+            if (u.startsWith("https://bmclapi2.bangbang93.com/")) {
+                hasBmcl = true;
+            }
+        }
+        check(hasLegacyCoord, "Forge 旧版坐标 <mc>-<loader>-<mc> 在候选里");
+        check(hasModernCoord, "Forge 现代坐标 <mc>-<loader> 也在候选里");
+        check(hasBmcl, "Forge 安装器候选包含 BMCLAPI 镜像");
+        check(forgeCands.size() >= 5, "Forge 安装器至少 5 个候选（官方/镜像/旧版入口）");
+
+        java.util.List<String> libCands = com.forgottenmelody.mc.Mirrors.candidates(
+                "https://libraries.minecraft.net/com/google/guava/guava/17.0/guava-17.0.jar");
+        check(libCands.get(0).startsWith("https://libraries.minecraft.net/"), "默认官方优先");
+        boolean hasCentral = false;
+        for (String u : libCands) {
+            if (u.startsWith("https://repo1.maven.org/maven2/")) {
+                hasCentral = true;
+            }
+        }
+        check(hasCentral, "Mojang libraries 兜底包含 Maven Central");
+        // 429 之后该镜像应排到后面
+        com.forgottenmelody.mc.Mirrors.recordFailure(
+                "https://bmclapi2.bangbang93.com/maven/a.jar", "HTTP 429：限流");
+        java.util.List<String> after = com.forgottenmelody.mc.Mirrors.candidates(
+                "https://libraries.minecraft.net/com/google/guava/guava/17.0/guava-17.0.jar");
+        int bmclIndex = -1;
+        for (int i = 0; i < after.size(); i++) {
+            if (after.get(i).startsWith("https://bmclapi2.bangbang93.com/")) {
+                bmclIndex = i;
+            }
+        }
+        check(bmclIndex < 0 || bmclIndex == after.size() - 1, "429 后镜像被降级到最后");
+        check(com.forgottenmelody.mc.Mirrors.describe().contains("COOLDOWN"), "健康度记录可见");
+
         System.out.println("\n全部通过：" + passed + " 项");
     }
 }
