@@ -177,6 +177,50 @@ public class LauncherTest {
         check(unix.text.contains("JAVA_HOME"), "sh 支持 JAVA_HOME 回退");
         check(unix.pathingJar == null, "Unix 不需要 pathing jar");
 
+        // ---- 版本类型 / 愚人节 / 远古版 ----
+        check(com.forgottenmelody.mc.VersionManifest.isAprilFools("15w14a"), "15w14a 是愚人节版");
+        check(com.forgottenmelody.mc.VersionManifest.isAprilFools("24w14potato"), "24w14potato 是愚人节版");
+        check(!com.forgottenmelody.mc.VersionManifest.isAprilFools("1.20.1"), "正式版不是愚人节版");
+        check("远古版".equals(com.forgottenmelody.mc.VersionManifest.kindLabel("b1.7.3", "old_beta")),
+                "old_beta 归类为远古版");
+        check("愚人节".equals(com.forgottenmelody.mc.VersionManifest.kindLabel("15w14a", "snapshot")),
+                "愚人节快照单独归类");
+        check("快照".equals(com.forgottenmelody.mc.VersionManifest.kindLabel("25w01a", "snapshot")),
+                "普通快照归类");
+
+        // ---- GTNH 等大型整合包的推荐参数 ----
+        com.forgottenmelody.mc.PackTuning.Recommendation gtnh =
+                com.forgottenmelody.mc.PackTuning.match("GT-New-Horizons-2.6.0", "GTNH");
+        check(gtnh != null && gtnh.memoryMb >= 4096, "GTNH 推荐内存 >= 4G");
+        check(gtnh != null && gtnh.jvmArgs.contains("UseG1GC"), "GTNH 推荐 G1GC");
+        check(com.forgottenmelody.mc.PackTuning.match("atm10", "All the Mods 10") != null,
+                "All the Mods 有推荐");
+        check(com.forgottenmelody.mc.PackTuning.match("whatever", "Some Pack") == null,
+                "未知整合包不瞎写参数");
+        String tuneHome = System.getProperty("user.home");
+        java.io.File tuneDir = java.nio.file.Files.createTempDirectory("tune").toFile();
+        System.setProperty("user.home", tuneDir.getAbsolutePath());
+        try {
+            com.forgottenmelody.config.ConfigStore cfgStore =
+                    new com.forgottenmelody.config.ConfigStore();
+            cfgStore.setMemoryMb(1024);
+            java.util.List<String> notes = com.forgottenmelody.mc.PackTuning.apply(
+                    cfgStore, "gtnh-1", "GT-New-Horizons", "GTNH");
+            check(cfgStore.getMemoryMb() >= 4096, "应用推荐后内存被提升");
+            check(cfgStore.getInstanceJvmArgs("gtnh-1").contains("UseG1GC"), "推荐 JVM 参数落盘");
+            check(!notes.isEmpty(), "推荐会返回说明文字");
+        } finally {
+            System.setProperty("user.home", tuneHome);
+        }
+
+        // ---- 自定义加载器（Cleanroom / LiteLoader / RFB） ----
+        check(com.forgottenmelody.mc.Compatibility.baseVersion("1.7.10-Cleanroom-0.2.4")
+                .equals("1.7.10"), "Cleanroom 版本原始版本号解析");
+        check(com.forgottenmelody.mc.JavaPlan.loaderJava("1.7.10-Cleanroom-0.2.4") == 8,
+                "Cleanroom 需要 Java 8");
+        check(com.forgottenmelody.mc.JavaPlan.loaderJava("1.7.10-LiteLoader1.12.2") == 8,
+                "LiteLoader 需要 Java 8");
+
         System.out.println("\n全部通过：" + passed + " 项");
     }
 }

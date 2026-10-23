@@ -975,6 +975,7 @@ public final class MainFrame extends JFrame {
         cfg.reuseDirs = config.getReuseDirs();
         // 启动路径默认只校验大小（快）；下载/安装/校验修复才做全量 SHA-1
         cfg.strictVerify = config.getStrictVerify() && config.getVerifyOnLaunch();
+        cfg.extraJvmArgs = config.getInstanceJvmArgs(version);
         lastLaunchJava = cfg.javaPath;
         lastLaunchVersion = version;
         config.setVersion(version);

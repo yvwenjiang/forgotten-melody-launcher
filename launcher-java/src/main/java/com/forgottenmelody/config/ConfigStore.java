@@ -332,6 +332,21 @@ public final class ConfigStore {
     // ---- 整合包实例目录 ----
 
     /** 某个版本使用的实例目录；空表示直接使用游戏目录。 */
+    /** 每实例额外 JVM 参数（GTNH 之类需要 -XX:+UseG1GC、-Xmx4G 的整合包）。 */
+    public String getInstanceJvmArgs(String versionId) {
+        if (versionId == null || versionId.trim().isEmpty()) {
+            return "";
+        }
+        return get("instance_jvm", versionId.trim(), "");
+    }
+
+    public void setInstanceJvmArgs(String versionId, String args) {
+        if (versionId == null || versionId.trim().isEmpty()) {
+            return;
+        }
+        put("instance_jvm", versionId.trim(), args == null ? "" : args.trim());
+    }
+
     public String getInstanceDir(String versionId) {
         return get(SEC_INSTANCE, key(versionId), "");
     }

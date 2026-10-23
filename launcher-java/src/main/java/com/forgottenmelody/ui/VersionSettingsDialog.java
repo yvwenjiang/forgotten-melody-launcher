@@ -39,6 +39,7 @@ public final class VersionSettingsDialog extends JDialog {
     private final String versionId;
     private final JComboBox<JavaRuntime> javaCombo = new JComboBox<JavaRuntime>();
     private final JTextArea report = Skin.textArea("", false);
+    private final javax.swing.JTextField jvmArgsField = Skin.field("");
 
     private boolean changed;
     private String initialJava = "";
@@ -124,6 +125,20 @@ public final class VersionSettingsDialog extends JDialog {
 
         c.gridx = 0;
         c.gridy = 2;
+        c.weightx = 0;
+        c.gridwidth = 1;
+        form.add(Skin.strong("JVM 参数", 12f), c);
+        c.gridx = 1;
+        c.gridwidth = 2;
+        c.weightx = 1;
+        jvmArgsField.setText(config.getInstanceJvmArgs(versionId));
+        jvmArgsField.setToolTipText("每实例额外 JVM 参数，空格分隔。"
+                + "GTNH 等 1.7.10 大型整合包建议："
+                + "-XX:+UseG1GC -XX:+UnlockExperimentalVMOptions -Dfml.ignoreInvalidMinecraftCertificates=true");
+        form.add(jvmArgsField, c);
+
+        c.gridx = 0;
+        c.gridy = 3;
         c.gridwidth = 3;
         c.weightx = 1;
         c.fill = GridBagConstraints.BOTH;
@@ -300,6 +315,7 @@ public final class VersionSettingsDialog extends JDialog {
 
     private void save() {
         config.setJavaForVersion(versionId, chosenPath());
+        config.setInstanceJvmArgs(versionId, jvmArgsField.getText().trim());
         config.save();
         changed = true;
         dispose();

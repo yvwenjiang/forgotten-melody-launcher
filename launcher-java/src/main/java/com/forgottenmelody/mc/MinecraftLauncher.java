@@ -72,6 +72,8 @@ public final class MinecraftLauncher {
         public java.util.List<File> reuseDirs = new java.util.ArrayList<File>();
         /** 严格校验：已存在的文件也重新算 SHA-1。 */
         public boolean strictVerify = true;
+        /** 额外的 JVM 参数（空格分隔），用于 GTNH 这类需要特定 GC / 堆参数的整合包。 */
+        public String extraJvmArgs = "";
     }
 
     private MinecraftLauncher() {
@@ -602,6 +604,7 @@ public final class MinecraftLauncher {
         List<String> cmd = new ArrayList<String>();
         cmd.add(javaExecutable(cfg.javaPath));
         cmd.add("-Xmx" + cfg.memoryMB + "M");
+        addExtraJvmArgs(cfg, cmd);
         addAuthlibAgent(cfg, cmd);
 
         String id = Json.str(result.get("id"), cfg.versionId);
@@ -1389,11 +1392,24 @@ public final class MinecraftLauncher {
 
     // ---- 命令构建 ----
 
+    /** 追加每实例的自定义 JVM 参数（例如 GTNH 的 -XX:+UseG1GC -Xmx4G）。 */
+    private static void addExtraJvmArgs(Config cfg, List<String> cmd) {
+        if (cfg == null || cfg.extraJvmArgs == null) {
+            return;
+        }
+        for (String part : cfg.extraJvmArgs.trim().split("\\s+")) {
+            if (!part.isEmpty()) {
+                cmd.add(part);
+            }
+        }
+    }
+
     private static List<String> buildCommand(Config cfg, VersionInfo vi, List<File> classpath,
                                              File nativesDir, File assetsRoot) {
         List<String> cmd = new ArrayList<String>();
         cmd.add(javaExecutable(cfg.javaPath));
         cmd.add("-Xmx" + cfg.memoryMB + "M");
+        addExtraJvmArgs(cfg, cmd);
         addAuthlibAgent(cfg, cmd);
 
         Map<String, String> tokens = buildTokens(cfg, vi.id, vi.assetIndexId, assetsRoot);
@@ -1438,6 +1454,10 @@ public final class MinecraftLauncher {
         t.put("game_directory", gameDirectory(cfg).getAbsolutePath());
         t.put("assets_root", assetsRoot.getAbsolutePath());
         t.put("assets_index_name", assetIndexId == null ? "" : assetIndexId);
+        // 1.6 及更早的版本用 ${game_assets}：官方启动器指向 legacy 虚拟资源目录
+        File legacyAssets = new File(assetsRoot, "virtual" + File.separator + "legacy");
+        t.put("game_assets", legacyAssets.isDirectory()
+                ? legacyAssets.getAbsolutePath() : assetsRoot.getAbsolutePath());
         t.put("launcher_name", LAUNCHER_NAME);
         t.put("launcher_version", LAUNCHER_VERSION);
         t.put("classpath_separator", File.pathSeparator);

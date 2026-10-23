@@ -66,12 +66,21 @@ public final class JavaPlan {
             if (estimated > 0) {
                 required = Math.max(required, estimated);
                 String base = Compatibility.baseVersion(versionId);
+                if (base == null) {
+                    base = Compatibility.baseFromChain(gameDir, versionId);
+                }
                 why.add("按 Minecraft 版本" + (base == null ? "" : " " + base)
                         + " 推断需要 Java " + estimated);
             }
         }
 
+        // 整合包（GTNH 等）的 ID 里没有版本号，沿继承链找出真正的 1.7.10 再判断加载器规则
+        String chainIds = Compatibility.chainIds(gameDir, versionId);
+        String baseChain = Compatibility.baseFromChain(gameDir, versionId);
         int loader = loaderJava(versionId);
+        if (loader == 0 && !chainIds.isEmpty()) {
+            loader = loaderJava(chainIds.trim().replace(' ', '-'));
+        }
         if (loader > 0) {
             required = Math.max(required, loader);
             why.add("加载器要求 Java " + loader);
@@ -90,6 +99,9 @@ public final class JavaPlan {
         }
 
         int maxSuggested = Compatibility.strictJava(versionId);
+        if (maxSuggested == 0 && baseChain != null) {
+            maxSuggested = Compatibility.strictJava(baseChain);
+        }
         if (maxSuggested > 0 && maxSuggested < required) {
             maxSuggested = 0;   // 版本自己要求更高时，上限没有意义
         }
@@ -165,6 +177,12 @@ public final class JavaPlan {
             if (Compatibility.compareVersion(base, "1.17") >= 0) {
                 return 16;
             }
+            return 8;
+        }
+        // 自定义加载器：Cleanroom / LiteLoader / Rift / RetroFuturaBootstrap(RFB) 都基于
+        // LaunchWrapper（1.7.10 / 1.12.2 时代），必须 Java 8。
+        if (lower.contains("cleanroom") || lower.contains("liteloader")
+                || lower.contains("rift") || lower.contains("-rfb-") || lower.contains("rfb")) {
             return 8;
         }
         if (modded && base != null) {

@@ -333,6 +333,41 @@ Java（含启动器下载的），可一键设默认或打开安装目录。2014
   微软雅黑等中文字体没有这个字形；改为 `RetroFrame` 里用 Java2D 画两条圆头线。
   同类风险符号一并替换：`✖/⚠/✔/✘` → `[X]/[!]/[OK]`、列表里的 `⚠` → 「（未完成）」前缀。
 
+**版本类型：快照 / 愚人节 / 远古版（v5.1.0）**
+- 在线清单改为一次拉取**全部类型**（`install::manifest` 在 `include_snapshots` 时保留
+  `release / snapshot / old_beta / old_alpha`），Java 侧本地过滤，切类型不再联网。
+  实测清单 920 条：正式版 103、快照 756、Beta 26、Alpha 35。
+- 版本管理右侧新增「版本类型」下拉：**正式版 / 快照（含愚人节）/ 愚人节版 /
+  远古版 (Beta/Alpha) / 全部类型**，徽标行显示
+  `正式版 103 · 快照 756（愚人节 8） · 远古 61 · 官方源`。
+- 愚人节版用已知 ID 识别（`15w14a`、`1.RV-Pre1`、`3D Shareware v1.34`、`20w14infinite`、
+  `22w13oneblockatatime`、`23w13a_or_b`、`24w14potato`、`25w14craftmine`），
+  `VersionManifest.isAprilFools/kindLabel` 提供分类，可单测。
+- 远古版兼容：
+  - 资源索引 `pre-1.6` / `legacy` 即使没有 `virtual` 字段也按**虚拟资源**处理
+    （官方启动器的隐藏规则），会生成 `assets/virtual/legacy/`；
+  - 新增 `${game_assets}` 令牌（1.6 及更早的 `--assetsDir`），存在虚拟目录时指向它；
+  - 老版本原生的 `${arch}` 分类器、LWJGL2 natives、launchwrapper 主类都走已验证的路径。
+  实测下载并准备 `1.5.2`、`b1.7.3`、`15w14a`（愚人节）：文件全部校验通过，
+  `1.5.2` 得到 8 条类路径 / 7 个原生库，`15w14a` 得到 31 条类路径且参数完整。
+
+**GTNH 等大型 / 自定义加载器整合包（v5.1.0）**
+- **每实例 JVM 参数**：`mc.PackTuning` + 配置 `[instance_jvm]`，在「实例设置 → JVM 参数」
+  可编辑；启动时插到 `-Xmx` 之后（native 与 Java 两条链路都生效）。
+  实测 `-XX:+UseG1GC -Dfml.ignoreInvalidMinecraftCertificates=true` 正确出现在命令行里。
+- **已知整合包推荐参数**：安装完成后按包名自动写入（GTNH → 4 GB + G1GC +
+  `-Dfml.ignore*`，All the Mods → 6 GB，RLCraft → 4 GB），只在用户没设置过时写入，
+  并写日志说明。实测 `GT-New-Horizons-2.6.0` 命中、`Some Pack` 不命中。
+- **继承链推断版本**：GTNH 这类包 ID 里没有 Minecraft 版本号，新增
+  `Compatibility.baseFromChain/chainIds` 沿 `inheritsFrom` 找真正的 `1.7.10`，
+  于是 `requiredJava=8`、`maxSuggested=8`（会优先选 Java 8 并提示不要用更新的 Java）。
+  实测链 `GT-New-Horizons-2.6.0 → 1.7.10-Forge10.13.4.1614-1.7.10 → 1.7.10` 判定正确。
+- **自定义加载器识别**：Cleanroom / LiteLoader / Rift / RetroFuturaBootstrap(RFB)
+  统一按 LaunchWrapper 时代处理（Java 8），`JavaPlan.loaderJava` 与
+  `Compatibility.baseVersion` 都能从 `1.7.10-Cleanroom-0.2.4` 这类 ID 里取出 `1.7.10`。
+- 旧版 Forge 安装器（1.7.10 / 1.8.9）官方 maven 404 时仍走 BMCLAPI 镜像，
+  这是 GTNH 安装能成功的关键路径（沿用 v4.x 的行为）。
+
 **下载与安装（v5.0.0）**
 - **复用本地已有文件**：设置页可填「复用已有目录」（可多个，`;` 分隔）。下载前先在
   这些目录（通常是另一个 `.minecraft`）里按相同相对路径找文件，**大小 + SHA-1 都通过**
@@ -632,7 +667,7 @@ Launch4j 不用安装 —— `scripts/get-launch4j.sh` 会从 Maven Central 下�
 
 | 文件 | 说明 |
 |---|---|
-| `dist/windows/忘却的旋律.exe` | **单文件**：JAR（`classes.bin` + 资源）+ `mc_download.dll` + 图标全部内嵌；约 687 KB |
+| `dist/windows/忘却的旋律.exe` | **单文件**：JAR（`classes.bin` + 资源）+ `mc_download.dll` + 图标全部内嵌；约 691 KB |
 | `dist/linux/launcher.jar` | Linux/macOS 用 JAR |
 | `dist/linux/libmc_download.so.deflate` | Linux 原生库（zlib 预压缩，运行时解到缓存目录） |
 
@@ -797,8 +832,8 @@ WINDOWS_JRE=/path/to/win-jre ./scripts/wine-smoke.sh 1.5   # 150% 缩放（1366�
 
 | 发行形态 | 实测体积 |
 | --- | --- |
-| 单文件 EXE（内嵌 JAR + DLL） | **704,001 B（687 KB）** |
-| Linux（jar + `.so.deflate` + run.sh） | **637,319 B（622 KB）** |
+| 单文件 EXE（内嵌 JAR + DLL） | **708,148 B（691 KB）** |
+| Linux（jar + `.so.deflate` + run.sh） | **641,415 B（626 KB）** |
 两种都在 1 MB 预算内（白皮书硬性目标）。
 
 > 说明：v4.6–v4.7 曾提供「自带 JRE」与「GraalVM 原生」两种发行版，实测体积/构建成本都不划算

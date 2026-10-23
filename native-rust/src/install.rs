@@ -77,7 +77,11 @@ struct Task {
     official: String,
 }
 
-/// 拉取远程版本清单（release/快照可选），返回 `{"ok":true,"versions":[...]}`。
+/// 拉取远程版本清单，返回 `{"ok":true,"versions":[...]}`。
+///
+/// `include_snapshots` 为 true 时返回**全部类型**（release / snapshot / old_beta /
+/// old_alpha），由 Java 侧按类型过滤（这样快照、愚人节版、远古版都能列出来）；
+/// 为 false 时只返回正式版。
 pub fn manifest(source: &SourceConfig, include_snapshots: bool) -> Result<Value, String> {
     let http = Http::new(30)?;
     let body = http.get_text_retry(&source.manifest_url(), 3)?;
@@ -93,6 +97,7 @@ pub fn manifest(source: &SourceConfig, include_snapshots: bool) -> Result<Value,
         if id.is_empty() || (!include_snapshots && kind != "release") {
             continue;
         }
+        // 类型一律保留原值（snapshot / old_beta / old_alpha），Java 侧据此分类
         let mut entry = Value::obj();
         entry.set("id", Value::Str(id));
         entry.set("type", Value::Str(kind));
@@ -494,7 +499,15 @@ fn find_inherited_client(versions_root: &Path, own_dir: &Path, ancestors: &[Stri
 fn load_asset_index(path: &Path) -> Result<(Option<PathBuf>, Vec<(String, String, i64)>), String> {
     let text = fs::read_to_string(path).map_err(|e| e.to_string())?;
     let root = Value::parse(&text)?;
-    let virtual_enabled = root.bool_or("virtual", false);
+    // 官方启动器把 index id 为 pre-1.6 / legacy 的资源索引当作「虚拟资源」处理
+    // （这些老索引里没有 virtual 字段，但游戏是按文件名读资源的）。
+    let index_id = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let legacy_id = index_id == "pre-1.6" || index_id == "legacy";
+    let virtual_enabled = root.bool_or("virtual", false) || legacy_id;
     let objects_map: BTreeMap<String, Value> = root
         .get("objects")
         .and_then(|o| o.as_obj())

@@ -24,6 +24,37 @@ public final class VersionManifest {
     public static final String MANIFEST_URL =
             "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json";
 
+    /**
+     * 已知的愚人节版本（Mojang 每年 4 月 1 日的快照，清单里 type 都是 snapshot）。
+     */
+    private static final java.util.Set<String> APRIL_FOOLS = new java.util.HashSet<String>(
+            java.util.Arrays.asList(
+                    "15w14a",              // 2015 Love and Hugs
+                    "1.RV-Pre1",           // 2016 Trendy
+                    "3D Shareware v1.34",  // 2019
+                    "20w14infinite",       // 2020 Infinite Dimensions
+                    "22w13oneblockatatime",// 2022 One Block at a Time
+                    "23w13a_or_b",         // 2023 Vote Update
+                    "24w14potato",         // 2024 Poisonous Potato
+                    "25w14craftmine"       // 2025 Craftmine
+            ));
+
+    /** 是否是愚人节版本。 */
+    public static boolean isAprilFools(String id) {
+        return id != null && APRIL_FOOLS.contains(id);
+    }
+
+    /** 分类标签：正式版 / 快照 / 愚人节 / 远古版。 */
+    public static String kindLabel(String id, String type) {
+        if ("old_beta".equals(type) || "old_alpha".equals(type)) {
+            return "远古版";
+        }
+        if (isAprilFools(id)) {
+            return "愚人节";
+        }
+        return "snapshot".equals(type) ? "快照" : "正式版";
+    }
+
     /** 版本清单条目：ID、类型（release/snapshot）、版本 JSON 下载地址。 */
     public static final class Entry {
         public final String id;

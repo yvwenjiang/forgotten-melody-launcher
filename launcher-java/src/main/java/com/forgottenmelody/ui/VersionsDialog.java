@@ -89,6 +89,12 @@ public final class VersionsDialog extends JDialog {
     private final java.util.Set<String> incomplete = new java.util.HashSet<String>();
 
     private final List<String> remote = new ArrayList<String>();
+    /** 在线清单的完整条目（含快照 / 远古版），切换类型时本地过滤，不再联网。 */
+    private final List<VersionManifest.Entry> remoteEntries =
+            new ArrayList<VersionManifest.Entry>();
+    private final JComboBox<String> versionTypeCombo = new JComboBox<String>(new String[]{
+            "正式版", "快照（含愚人节）", "愚人节版", "远古版 (Beta/Alpha)", "全部类型"});
+
     private final AtomicBoolean cancel = new AtomicBoolean(false);
     private JButton cancelButton;
     private volatile boolean busy;
@@ -151,6 +157,11 @@ public final class VersionsDialog extends JDialog {
         verifyButton.addActionListener(e -> openVerify());
         installButton.addActionListener(e -> install());
         loaderCombo.addActionListener(e -> onLoaderChanged());
+        versionTypeCombo.addActionListener(e -> {
+            if (!remoteEntries.isEmpty()) {
+                applyVersionFilter(plainVersion(config.getVersion()));
+            }
+        });
         optifineCheck.addActionListener(e -> onLoaderChanged());
         optifineCombo.addActionListener(e -> {
             // 选版本不需要重新查询，但保持安装按钮可用
@@ -235,7 +246,14 @@ public final class VersionsDialog extends JDialog {
 
         c.gridy = 1;
         c.insets = new Insets(8, 0, 2, 0);
-        side.add(Skin.muted("Minecraft 版本", 10.5f), c);
+        JPanel typeRow = new JPanel(new BorderLayout(6, 0));
+        typeRow.setOpaque(false);
+        typeRow.add(Skin.muted("Minecraft 版本", 10.5f), BorderLayout.WEST);
+        Skin.styleCombo(versionTypeCombo);
+        versionTypeCombo.setPreferredSize(new Dimension(150, 24));
+        versionTypeCombo.setToolTipText("正式版 / 快照（含愚人节）/ 远古版（Beta、Alpha）");
+        typeRow.add(versionTypeCombo, BorderLayout.EAST);
+        side.add(typeRow, c);
 
         c.gridy = 2;
         c.insets = new Insets(0, 0, 2, 0);
@@ -550,7 +568,7 @@ public final class VersionsDialog extends JDialog {
                         continue;
                     }
                     try {
-                        entries = VersionManifest.fetch(false, s);
+                        entries = VersionManifest.fetch(true, s);
                         used = s;
                         break;
                     } catch (Exception ex) {
@@ -564,29 +582,79 @@ public final class VersionsDialog extends JDialog {
                     if (token != remoteToken) {
                         return;
                     }
-                    remote.clear();
-                    mcCombo.removeAllItems();
-                    if (fetched == null || fetched.isEmpty()) {
-                        mcHint.setText(fail == null ? "无法获取在线版本，可手动输入版本号"
-                                : "在线清单获取失败，可手动输入版本号");
-                    } else {
-                        for (VersionManifest.Entry e : fetched) {
-                            remote.add(e.id);
-                            mcCombo.addItem(e.id);
-                        }
-                        String want = plainVersion(config.getVersion());
-                        int index = want == null ? -1 : remote.indexOf(want);
-                        if (index >= 0) {
-                            mcCombo.setSelectedIndex(index);
-                        }
-                        mcHint.setText(remote.size() + " 个正式版 · " + usedSource.name);
+                    remoteEntries.clear();
+                    if (fetched != null) {
+                        remoteEntries.addAll(fetched);
                     }
+                    remoteSource = usedSource;
+                    remoteFail = fail;
+                    applyVersionFilter(config.getVersion());
                     mcCombo.setEnabled(true);
                     remoteToken++;
                     onLoaderChanged();
                 });
             }
         }, "versions-remote").start();
+    }
+
+    /** 当前生效的在线来源（用于提示文案）。 */
+    private DownloadSource remoteSource = DownloadSources.OFFICIAL;
+    private String remoteFail;
+
+    /** 按「版本类型」下拉过滤在线清单（纯本地操作，切类型不用重新联网）。 */
+    private void applyVersionFilter(String prefer) {
+        if (remoteEntries.isEmpty()) {
+            remote.clear();
+            mcCombo.removeAllItems();
+            mcHint.setText(remoteFail == null ? "无法获取在线版本，可手动输入版本号"
+                    : "在线清单获取失败，可手动输入版本号");
+            return;
+        }
+        String type = String.valueOf(versionTypeCombo.getSelectedItem());
+        remote.clear();
+        mcCombo.removeAllItems();
+        int releases = 0;
+        int snapshots = 0;
+        int ancient = 0;
+        int fools = 0;
+        for (VersionManifest.Entry e : remoteEntries) {
+            boolean isAncient = "old_beta".equals(e.type) || "old_alpha".equals(e.type);
+            boolean isFools = VersionManifest.isAprilFools(e.id);
+            if ("release".equals(e.type)) {
+                releases++;
+            } else if (isAncient) {
+                ancient++;
+            } else {
+                snapshots++;
+            }
+            if (isFools) {
+                fools++;
+            }
+            boolean keep;
+            if ("正式版".equals(type)) {
+                keep = "release".equals(e.type);
+            } else if ("快照（含愚人节）".equals(type)) {
+                keep = "snapshot".equals(e.type);
+            } else if ("愚人节版".equals(type)) {
+                keep = isFools;
+            } else if ("远古版 (Beta/Alpha)".equals(type)) {
+                keep = isAncient;
+            } else {
+                keep = true;
+            }
+            if (keep) {
+                remote.add(e.id);
+                mcCombo.addItem(e.id);
+            }
+        }
+        String want = plainVersion(prefer);
+        int index = want == null ? -1 : remote.indexOf(want);
+        if (index >= 0) {
+            mcCombo.setSelectedIndex(index);
+        }
+        mcHint.setText("正式版 " + releases + " · 快照 " + snapshots + "（愚人节 " + fools + "）"
+                + " · 远古 " + ancient + " · " + remoteSource.name
+                + (remote.isEmpty() ? "（当前筛选为空）" : ""));
     }
 
     /** 从已安装的加载器版本名中反推出基础 Minecraft 版本。 */
@@ -831,6 +899,7 @@ public final class VersionsDialog extends JDialog {
         cfg.source = config.source();
         cfg.reuseDirs = config.getReuseDirs();
         cfg.strictVerify = config.getStrictVerify();
+        cfg.extraJvmArgs = config.getInstanceJvmArgs(mc);
         Account account = accounts.selected();
         cfg.auth = account == null ? null : account.toAuthResult();
 

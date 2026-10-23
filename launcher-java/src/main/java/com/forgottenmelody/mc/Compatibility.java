@@ -294,6 +294,62 @@ public final class Compatibility {
         return null;
     }
 
+    /**
+     * 沿 {@code inheritsFrom} 链找「能解出基础版本号」的那一层。
+     *
+     * <p>整合包（如 GTNH）的版本 ID 本身不含 Minecraft 版本号，真正的 1.7.10 在
+     * {@code inheritsFrom} 指向的加载器版本里；只看 ID 会把基础版本判断成"未知"，
+     * 从而既算不出 Java 需求，也算不出「不建议超过 Java 8」的上限。
+     */
+    public static String baseFromChain(File gameDir, String versionId) {
+        String id = versionId;
+        java.util.Set<String> seen = new java.util.HashSet<String>();
+        for (int depth = 0; depth < 8 && id != null && !id.isEmpty(); depth++) {
+            if (!seen.add(id)) {
+                break;
+            }
+            String base = baseVersion(id);
+            if (base != null && !base.isEmpty()) {
+                return base;
+            }
+            File json = new File(new File(new File(gameDir, "versions"), id), id + ".json");
+            VersionInfo info = readVersion(json);
+            if (info == null) {
+                break;
+            }
+            String parent = info.inheritsFrom;
+            if (parent == null || parent.isEmpty()) {
+                break;
+            }
+            id = parent;
+        }
+        return null;
+    }
+
+    /** 整个继承链上所有 ID 拼成的字符串（用于识别加载器类型）。 */
+    public static String chainIds(File gameDir, String versionId) {
+        StringBuilder sb = new StringBuilder();
+        String id = versionId;
+        java.util.Set<String> seen = new java.util.HashSet<String>();
+        for (int depth = 0; depth < 8 && id != null && !id.isEmpty(); depth++) {
+            if (!seen.add(id)) {
+                break;
+            }
+            sb.append(id.toLowerCase(java.util.Locale.ROOT)).append(' ');
+            File json = new File(new File(new File(gameDir, "versions"), id), id + ".json");
+            VersionInfo info = readVersion(json);
+            if (info == null) {
+                break;
+            }
+            String parent = info.inheritsFrom;
+            if (parent == null || parent.isEmpty()) {
+                break;
+            }
+            id = parent;
+        }
+        return sb.toString();
+    }
+
     /** 版本 JSON 声明的 Java 需求；没有声明时按版本号估算。 */
     static int estimateJava(String mcVersion) {
         if (mcVersion == null) {

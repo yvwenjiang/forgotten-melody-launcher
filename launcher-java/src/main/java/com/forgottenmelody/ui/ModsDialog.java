@@ -9,6 +9,7 @@ import com.forgottenmelody.mc.DownloadSources;
 import com.forgottenmelody.mc.Isolation;
 import com.forgottenmelody.mc.Modpack;
 import com.forgottenmelody.mc.Modrinth;
+import com.forgottenmelody.mc.PackTuning;
 import com.forgottenmelody.mc.Translator;
 import com.forgottenmelody.mc.Mods;
 import com.forgottenmelody.mc.Paths;
@@ -1882,6 +1883,11 @@ public final class ModsDialog extends JDialog {
                                     progress(done, total);
                                 }
                             }, NEVER);
+                    // 已知大型整合包（GTNH / ATM / RLCraft）写推荐内存与 JVM 参数
+                    for (String note : PackTuning.apply(config, result.packId,
+                            result.packId, result.packName)) {
+                        appendPack(note);
+                    }
                     // 实例目录相对游戏目录保存，便于整体移动
                     String path = result.instanceDir.getAbsolutePath();
                     String base = gameDir.getAbsolutePath();
