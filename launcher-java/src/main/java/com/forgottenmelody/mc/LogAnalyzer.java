@@ -72,6 +72,13 @@ public final class LogAnalyzer {
                     "模组依赖缺失或冲突",
                     "Forge/Fabric 在解析模组时发现缺少必需前置或版本冲突。",
                     "用「模组和整合包 → 补全依赖」补齐前置；仍失败时按提示移除冲突模组。"),
+            new Rule("duplicate .* classes found on classpath|duplicate ASM classes|"
+                            + "Found duplicate classes|duplicate library",
+                    "类路径存在重复的库",
+                    "同一依赖的多个版本（常见 ASM / Mixin）同时出现在 classpath 上；"
+                            + "Fabric 加载器会直接拒绝启动。",
+                    "点「一键自动修复」会重新合并依赖并保留最高版本；"
+                            + "若仍出现，请在实例 mods 中移除自带旧版 asm 的模组。"),
             new Rule("Mixin apply failed|MixinTransformerError|MixinApplyError|"
                             + "org\\.spongepowered\\.asm\\.mixin",
                     "模组与游戏版本不兼容",

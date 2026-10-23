@@ -48,6 +48,27 @@ public final class VersionInfo {
         public final Map<String, String> natives = new LinkedHashMap<String, String>();   // os -> classifier key
         public final Map<String, Download> classifiers = new LinkedHashMap<String, Download>();
         public final List<Rule> rules = new ArrayList<Rule>();
+
+        /** group:artifact[:classifier]，用于跨版本去重（忽略版本号）。 */
+        String dedupeKey() {
+            String[] parts = name == null ? new String[0] : name.split(":");
+            if (parts.length < 2) {
+                return name == null ? "" : name;
+            }
+            StringBuilder sb = new StringBuilder(parts[0]).append(':').append(parts[1]);
+            if (parts.length >= 4) {
+                sb.append(':').append(parts[3]);
+            }
+            if (!natives.isEmpty()) {
+                sb.append("|native");
+            }
+            return sb.toString();
+        }
+
+        String artifactVersion() {
+            String[] parts = name == null ? new String[0] : name.split(":");
+            return parts.length >= 3 ? parts[2] : "";
+        }
     }
 
     /** 构件下载描述（path/url/sha1/size）。 */
@@ -118,6 +139,60 @@ public final class VersionInfo {
                     libraries.add(lib);
                 }
             }
+            dedupeLibraries(libraries);
+        }
+    }
+
+    /**
+     * 同一 group:artifact 只保留版本最高的一个。
+     *
+     * <p>Fabric 加载器会检查类路径上是否有重复的 ASM 等库，一旦同时出现
+     * {@code asm:9.6} 与 {@code asm:9.10.1} 就直接报
+     * {@code duplicate ASM classes found on classpath}。
+     */
+    static void dedupeLibraries(List<Library> list) {
+        java.util.Map<String, Integer> index = new java.util.LinkedHashMap<String, Integer>();
+        for (int i = 0; i < list.size(); i++) {
+            Library lib = list.get(i);
+            String key = lib.dedupeKey();
+            Integer at = index.get(key);
+            if (at == null) {
+                index.put(key, i);
+                continue;
+            }
+            Library existing = list.get(at);
+            if (compareVersion(lib.artifactVersion(), existing.artifactVersion()) > 0) {
+                list.set(at, lib);
+            }
+            list.remove(i);
+            i--;
+        }
+    }
+
+    /** 数字段版本比较（1.2.3 / 9.10.1 / 20240101）。 */
+    static int compareVersion(String a, String b) {
+        String[] as = (a == null ? "" : a).split("[.\\-_+]");
+        String[] bs = (b == null ? "" : b).split("[.\\-_+]");
+        int n = Math.max(as.length, bs.length);
+        for (int i = 0; i < n; i++) {
+            int av = i < as.length ? number(as[i]) : 0;
+            int bv = i < bs.length ? number(bs[i]) : 0;
+            if (av != bv) {
+                return av < bv ? -1 : 1;
+            }
+        }
+        return 0;
+    }
+
+    private static int number(String s) {
+        int end = 0;
+        while (end < s.length() && Character.isDigit(s.charAt(end))) {
+            end++;
+        }
+        try {
+            return end == 0 ? 0 : Integer.parseInt(s.substring(0, end));
+        } catch (NumberFormatException e) {
+            return 0;
         }
     }
 
@@ -292,22 +367,25 @@ public final class VersionInfo {
             clientSize = parent.clientSize;
             jarName = id + ".jar";
         }
-        // 库：子在前（launchwrapper 必须最先），父在后，按 name + 角色去重。
-        // 注意：同名库可能一为普通构件、一为 natives（如 lwjgl），二者都必须保留。
+        // 库：子在前（launchwrapper 必须最先），父在后；同一 group:artifact
+        // 只保留版本最高的一个（否则 Fabric 会因重复 ASM/Mixin 拒绝启动）。
         List<Library> merged = new ArrayList<Library>(libraries);
         for (Library pl : parent.libraries) {
-            boolean dup = false;
-            for (Library existing : merged) {
-                if (existing.name.equals(pl.name)
-                        && (existing.natives.isEmpty() == pl.natives.isEmpty())) {
-                    dup = true;
+            int found = -1;
+            for (int i = 0; i < merged.size(); i++) {
+                if (merged.get(i).dedupeKey().equals(pl.dedupeKey())) {
+                    found = i;
                     break;
                 }
             }
-            if (!dup) {
+            if (found < 0) {
                 merged.add(pl);
+            } else if (compareVersion(pl.artifactVersion(),
+                    merged.get(found).artifactVersion()) > 0) {
+                merged.set(found, pl);
             }
         }
+        dedupeLibraries(merged);
         libraries.clear();
         libraries.addAll(merged);
     }

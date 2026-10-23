@@ -183,6 +183,13 @@ OptiFabric）→ 生成继承加载器版本的版本 JSON，启动时 `--gameDi
   验证并缓存，缺少中文字体的机器会给出控制台提示而不是静默显示方框；日志窗口改用
   带中文字形的等宽字体。
 
+**重复依赖（ASM/Mixin）修复**：Fabric 会因为 classpath 上同时存在
+`asm:9.6` 与 `asm:9.10.1` 而抛出
+`IllegalStateException: duplicate ASM classes found on classpath` 并拒绝启动。
+现在版本合并（Java 与 Rust 两条链路）按 **group:artifact(+classifier)** 去重，
+只保留版本最高的一项（同一 JSON 内的重复也会清理）；错误分析也新增了该模式，
+会提示用「一键自动修复」或移除自带旧 asm 的模组。
+
 **启动失败自动建议 + 一键修复**：启动失败（异常、异常退出、兼容性硬错误）会弹出
 `ui.RepairDialog`：上半部分是按优先级排列的中文错误结论与建议，按钮为
 「一键自动修复 / 重试启动 / 关闭」。自动修复由 `mc.AutoRepair` 执行：
@@ -449,9 +456,9 @@ Windows 上的 PowerShell 构建：
   `panic = "abort"` 下 `catch_unwind` 实际不生效（进程直接终止）。本实现的真正防护是
   「库代码内零 panic」——全程 `match` / `?` 显式错误处理，`unwrap`/`expect` 禁用；
   `catch_unwind` 仅作为 dev 构建（默认 unwind）下的额外兜底保留，并已在 `lib.rs` 注释中说明。
-- **体积（实测）**：单文件 `dist/windows/忘却的旋律.exe` **614833 B（600 KB）**
-  （内含 `launcher.exe.jar` + Launch4j 头/图标）；Linux `launcher.jar` 351739 B +
-  `libmc_download.so` 419192 B + `run.sh` 233 B = **771164 B（753 KB）**。手段：
+- **体积（实测）**：单文件 `dist/windows/忘却的旋律.exe` **616028 B（602 KB）**
+  （内含 `launcher.exe.jar` + Launch4j 头/图标）；Linux `launcher.jar` 352934 B +
+  `libmc_download.so` 422104 B + `run.sh` 233 B = **775271 B（757 KB）**。手段：
   - `scripts/packjar.py`：除 `Boot` 与 `OptiFineHeadless` 外的全部 class 拼成一条
     Deflate 流（`classes.bin`），避免每个 class 独立压缩常量池；`Boot` 在启动时解包并
     用自定义类加载器加载（约 330 KB → 240 KB）。

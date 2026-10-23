@@ -245,6 +245,70 @@ impl Library {
     }
 }
 
+impl Library {
+    /// group:artifact[:classifier]，跨版本去重用的键（忽略版本号）。
+    pub fn dedupe_key(&self) -> String {
+        let parts: Vec<&str> = self.name.split(':').collect();
+        if parts.len() < 2 {
+            return self.name.clone();
+        }
+        let mut key = format!("{}:{}", parts[0], parts[1]);
+        if parts.len() >= 4 {
+            key.push(':');
+            key.push_str(parts[3]);
+        }
+        if !self.natives.is_empty() {
+            key.push_str("|native");
+        }
+        key
+    }
+
+    pub fn artifact_version(&self) -> String {
+        let parts: Vec<&str> = self.name.split(':').collect();
+        if parts.len() >= 3 {
+            parts[2].to_string()
+        } else {
+            String::new()
+        }
+    }
+}
+
+/// 数字段版本比较。
+pub fn compare_version(a: &str, b: &str) -> i32 {
+    let pa: Vec<&str> = a.split(|c| c == '.' || c == '-' || c == '_' || c == '+').collect();
+    let pb: Vec<&str> = b.split(|c| c == '.' || c == '-' || c == '_' || c == '+').collect();
+    let n = pa.len().max(pb.len());
+    for i in 0..n {
+        let av = pa.get(i).map(|s| parse_num(s)).unwrap_or(0);
+        let bv = pb.get(i).map(|s| parse_num(s)).unwrap_or(0);
+        if av != bv {
+            return if av < bv { -1 } else { 1 };
+        }
+    }
+    0
+}
+
+fn parse_num(s: &str) -> u64 {
+    let digits: String = s.chars().take_while(|c| c.is_ascii_digit()).collect();
+    digits.parse::<u64>().unwrap_or(0)
+}
+
+/// 同一 group:artifact 只保留版本最高者（Fabric 会拒绝重复的 ASM/Mixin）。
+pub fn dedupe_libraries(list: &mut Vec<Library>) {
+    let mut out: Vec<Library> = Vec::with_capacity(list.len());
+    for lib in list.drain(..) {
+        match out.iter().position(|x| x.dedupe_key() == lib.dedupe_key()) {
+            Some(idx) => {
+                if compare_version(&lib.artifact_version(), &out[idx].artifact_version()) > 0 {
+                    out[idx] = lib;
+                }
+            }
+            None => out.push(lib),
+        }
+    }
+    *list = out;
+}
+
 /// 版本 JSON。
 #[derive(Clone, Debug, Default)]
 pub struct Version {
@@ -398,17 +462,21 @@ impl Version {
             self.version_type = parent.version_type.clone();
         }
 
-        // 库：子在前（launchwrapper 必须最先），父在后，按 name + 角色去重。
+        // 库：子在前（launchwrapper 必须最先），父在后；同一 group:artifact
+        // 只保留版本最高的一个（重复 ASM 会让 Fabric 拒绝启动）。
         let mut merged = self.libraries.clone();
         for parent_lib in &parent.libraries {
-            let dup = merged.iter().any(|existing| {
-                existing.name == parent_lib.name
-                    && existing.natives.is_empty() == parent_lib.natives.is_empty()
-            });
-            if !dup {
-                merged.push(parent_lib.clone());
+            match merged.iter().position(|x| x.dedupe_key() == parent_lib.dedupe_key()) {
+                None => merged.push(parent_lib.clone()),
+                Some(i) => {
+                    if compare_version(&parent_lib.artifact_version(),
+                        &merged[i].artifact_version()) > 0 {
+                        merged[i] = parent_lib.clone();
+                    }
+                }
             }
         }
+        dedupe_libraries(&mut merged);
         self.libraries = merged;
     }
 }
@@ -601,6 +669,22 @@ mod tests {
             "natives-windows-32"
         );
         assert_eq!(resolve_arch("natives-linux", &platform), "natives-linux");
+    }
+
+    #[test]
+    fn duplicate_asm_keeps_highest_version() {
+        let mut list = vec![
+            Library { name: "org.ow2.asm:asm:9.6".into(), ..Library::default() },
+            Library { name: "org.ow2.asm:asm:9.10.1".into(), ..Library::default() },
+            Library { name: "org.ow2.asm:asm-analysis:9.6".into(), ..Library::default() },
+        ];
+        dedupe_libraries(&mut list);
+        assert_eq!(list.len(), 2);
+        assert_eq!(list[0].name, "org.ow2.asm:asm:9.10.1");
+        assert_eq!(list[1].name, "org.ow2.asm:asm-analysis:9.6");
+        assert!(compare_version("9.10.1", "9.6") > 0);
+        assert!(compare_version("1.20.1", "1.20") > 0);
+        assert_eq!(compare_version("9.6", "9.6"), 0);
     }
 
     #[test]
