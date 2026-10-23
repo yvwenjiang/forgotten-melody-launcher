@@ -56,6 +56,53 @@ public final class Paths {
         return sub("cache");
     }
 
+    /** 安装元数据文件：版本 JSON 丢失时用于自动重建。 */
+    public static final String META = ".mclauncher-meta";
+
+    /** 记录版本由哪种加载器安装（kind/mc/loader），供自动修复重建。 */
+    public static void writeVersionMeta(File gameDir, String versionId, String kind,
+                                        String mc, String loader) {
+        File dir = new File(new File(gameDir, "versions"), versionId);
+        if (!dir.isDirectory()) {
+            return;
+        }
+        java.util.Map<String, Object> m = new java.util.LinkedHashMap<String, Object>();
+        m.put("kind", kind == null ? "" : kind);
+        m.put("mc", mc == null ? "" : mc);
+        m.put("loader", loader == null ? "" : loader);
+        try {
+            com.forgottenmelody.util.Text.write(new File(dir, META),
+                    com.forgottenmelody.util.Json.stringify(m));
+        } catch (Exception ignored) {
+            // 元数据写入失败不影响安装
+        }
+    }
+
+    /** 读取安装元数据；没有或损坏时返回 null。 */
+    public static String[] readVersionMeta(File gameDir, String versionId) {
+        File file = new File(new File(new File(gameDir, "versions"), versionId), META);
+        try {
+            String text = com.forgottenmelody.util.Text.readOrNull(file);
+            if (text == null) {
+                return null;
+            }
+            java.util.Map<String, Object> m = com.forgottenmelody.util.Json.obj(
+                    com.forgottenmelody.util.Json.parse(text));
+            if (m == null) {
+                return null;
+            }
+            String kind = com.forgottenmelody.util.Json.str(m.get("kind"), "");
+            String mc = com.forgottenmelody.util.Json.str(m.get("mc"), "");
+            String loader = com.forgottenmelody.util.Json.str(m.get("loader"), "");
+            if (kind.isEmpty() || mc.isEmpty() || loader.isEmpty()) {
+                return null;
+            }
+            return new String[]{kind, mc, loader};
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
     /** 标记为「中间版本」：文件仍保留（供 inheritance 使用），但不在版本列表里显示。 */
     public static void markIntermediate(File gameDir, String versionId) {
         File dir = new File(new File(gameDir, "versions"), versionId);

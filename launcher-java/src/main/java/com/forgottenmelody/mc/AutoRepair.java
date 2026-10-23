@@ -133,7 +133,22 @@ public final class AutoRepair {
             report.steps.add(new Step("文件校验", false, brief(e.getMessage())));
         }
 
-        // 2. 重新下载缺失/损坏文件
+        // 2. 版本 JSON 丢失时尝试重建（加载器 / OptiFine 可以重建，整合包不能）
+        File versionJson = new File(new File(new File(gameDir, "versions"), versionId),
+                versionId + ".json");
+        if (!versionJson.isFile()) {
+            status(l, "正在尝试重建版本 JSON…");
+            String rebuilt = rebuildVersionJson(cfg, gameDir, versionId, l, cancel);
+            if (rebuilt == null) {
+                report.steps.add(new Step("重建版本 JSON", false,
+                        "这是整合包或自定义版本，版本 JSON 丢失后无法自动重建；"
+                                + "请重新安装整合包，或从备份恢复 versions/" + versionId));
+            } else {
+                report.steps.add(new Step("重建版本 JSON", true, rebuilt));
+            }
+        }
+
+        // 3. 重新下载缺失/损坏文件
         status(l, "正在补齐缺失文件…");
         try {
             MinecraftLauncher.Config downloadCfg = cfg;
@@ -158,7 +173,40 @@ public final class AutoRepair {
             }, cancel);
             report.steps.add(new Step("重新下载", true, "版本文件已就绪"));
         } catch (Exception e) {
-            report.steps.add(new Step("重新下载", false, brief(e.getMessage())));
+            log(l, "重新下载失败：" + e.getMessage());
+            // 换一个 Java 再试：有些版本对 Java 位数/版本很敏感
+            try {
+                JavaRuntime fallbackJava = JavaRuntime.current();
+                if (fallbackJava != null) {
+                    MinecraftLauncher.Config retryCfg = cfg;
+                    retryCfg.javaPath = fallbackJava.path;
+                    MinecraftLauncher.prepare(retryCfg, new MinecraftLauncher.Listener() {
+                        @Override
+                        public void onLog(String line) {
+                            log(l, line);
+                        }
+
+                        @Override
+                        public void onStatus(String text) {
+                            status(l, text);
+                        }
+
+                        @Override
+                        public void onProgress(long done, long total) {
+                            if (l != null) {
+                                l.onProgress(done, total);
+                            }
+                        }
+                    }, cancel);
+                    report.steps.add(new Step("重新下载", true,
+                            "原 Java 失败，已改用 Java " + fallbackJava.major + " 重试成功"));
+                } else {
+                    report.steps.add(new Step("重新下载", false, brief(e.getMessage())));
+                }
+            } catch (Exception retry) {
+                log(l, "改用当前 JVM 重试仍失败：" + retry.getMessage());
+                report.steps.add(new Step("重新下载", false, brief(retry.getMessage())));
+            }
         }
 
         // 3. 补全模组依赖
@@ -281,6 +329,184 @@ public final class AutoRepair {
         }
         status(l, report.summary());
         return report;
+    }
+
+    /**
+     * 版本 JSON 丢失时按版本 ID 的形状尝试重建。
+     *
+     * <ul>
+     *   <li>{@code fabric-loader-<v>-<mc>} / {@code quilt-loader-<v>-<mc>} → 重装加载器；</li>
+     *   <li>{@code <mc>-forge-<v>} / {@code <mc>-neoforge-<v>} → 重跑加载器安装；</li>
+     *   <li>{@code <mc>-OptiFine_<type>_<patch>} → 重装 OptiFine；</li>
+     *   <li>其它（整合包 ID、哈希 ID 等）无法推断 → 返回 null。</li>
+     * </ul>
+     *
+     * @return 成功时的说明文字；无法重建时返回 null
+     */
+    static String rebuildVersionJson(MinecraftLauncher.Config cfg, File gameDir, String versionId,
+                                     Listener l, HttpUtil.CancelCheck cancel) {
+        try {
+            String lower = versionId.toLowerCase();
+            String mc = null;
+            ModLoaders.Type type = null;
+            String loader = "";
+            // 1) 优先用安装时写入的元数据（最可靠，兼容各种 ID 命名）
+            String[] meta = Paths.readVersionMeta(gameDir, versionId);
+            if (meta != null && ("pack".equals(meta[0]) || "combo".equals(meta[0]))) {
+                // 整合包/组合版本：JSON 只是一层 inheritsFrom，按记录的加载器版本重建即可
+                String parent = meta[2];
+                File parentJson = new File(new File(new File(gameDir, "versions"), parent),
+                        parent + ".json");
+                if (!parentJson.isFile()) {
+                    String rebuiltParent = rebuildVersionJson(cfg, gameDir, parent, l, cancel);
+                    if (rebuiltParent == null && !parentJson.isFile()) {
+                        log(l, "加载器父版本也丢失，无法重建：" + parent);
+                        return null;
+                    }
+                }
+                writeInheritedJson(gameDir, versionId, parent);
+                return "已按 " + parent + " 重建整合包版本 JSON";
+            }
+            if (meta != null) {
+                type = "fabric".equals(meta[0]) ? ModLoaders.Type.FABRIC
+                        : "quilt".equals(meta[0]) ? ModLoaders.Type.QUILT
+                        : "forge".equals(meta[0]) ? ModLoaders.Type.FORGE
+                        : "neoforge".equals(meta[0]) ? ModLoaders.Type.NEOFORGE : null;
+                if (type != null) {
+                    mc = meta[1];
+                    loader = meta[2];
+                }
+            }
+            // 2) 没有元数据时按 ID 形状推断（含 1.7.10/1.8.9 的旧版 Forge 命名）
+            if (type == null && (lower.startsWith("fabric-loader-")
+                    || lower.startsWith("quilt-loader-"))) {
+                type = lower.startsWith("fabric-loader-") ? ModLoaders.Type.FABRIC
+                        : ModLoaders.Type.QUILT;
+                String prefix = lower.startsWith("fabric-loader-") ? "fabric-loader-"
+                        : "quilt-loader-";
+                String rest = versionId.substring(prefix.length());
+                int dash = rest.indexOf('-');
+                if (dash <= 0) {
+                    return null;
+                }
+                loader = rest.substring(0, dash);
+                mc = rest.substring(dash + 1);
+            } else if (type == null && (lower.contains("-forge") || lower.contains("-neoforge"))) {
+                boolean neo = lower.contains("-neoforge");
+                type = neo ? ModLoaders.Type.NEOFORGE : ModLoaders.Type.FORGE;
+                int at = neo ? lower.indexOf("-neoforge") : lower.indexOf("-forge");
+                mc = versionId.substring(0, at);
+                String rest = versionId.substring(at + (neo ? "-neoforge".length()
+                        : "-forge".length()));
+                if (rest.startsWith("-")) {
+                    rest = rest.substring(1);
+                }
+                // 旧版命名会带上前后的 MC 版本：forge1.8.9-11.15.1.2318-1.8.9
+                if (rest.startsWith(mc + "-")) {
+                    rest = rest.substring(mc.length() + 1);
+                }
+                if (rest.endsWith("-" + mc)) {
+                    rest = rest.substring(0, rest.length() - mc.length() - 1);
+                }
+                loader = rest;
+            } else if (type == null && lower.contains("-optifine_")) {
+                int at = lower.indexOf("-optifine_");
+                mc = versionId.substring(0, at);
+                String label = versionId.substring(at + "-optifine_".length());
+                java.util.List<OptiFine.Release> releases = OptiFine.releases(mc);
+                OptiFine.Release release = OptiFine.byLabel(releases, label);
+                if (release == null) {
+                    return null;
+                }
+                OptiFine.install(gameDir, mc, release, cfg.javaPath, new OptiFine.Listener() {
+                    @Override
+                    public void onLog(String line) {
+                        log(l, line);
+                    }
+
+                    @Override
+                    public void onStatus(String text) {
+                        status(l, text);
+                    }
+
+                    @Override
+                    public void onProgress(long done, long total) {
+                        if (l != null) {
+                            l.onProgress(done, total);
+                        }
+                    }
+                }, cancel);
+                return "已用 OptiFine 安装器重建 " + versionId;
+            }
+            if (type == null || mc == null || mc.isEmpty()) {
+                return null;
+            }
+            if (!new File(new File(new File(gameDir, "versions"), mc), mc + ".json").isFile()) {
+                // 基版缺失：先补基版，加载器安装也能继续
+                MinecraftLauncher.Config baseCfg = cfg;
+                baseCfg.versionId = mc;
+                MinecraftLauncher.prepare(baseCfg, new MinecraftLauncher.Listener() {
+                    @Override
+                    public void onLog(String line) {
+                        log(l, line);
+                    }
+
+                    @Override
+                    public void onStatus(String text) {
+                        status(l, text);
+                    }
+
+                    @Override
+                    public void onProgress(long done, long total) {
+                        if (l != null) {
+                            l.onProgress(done, total);
+                        }
+                    }
+                }, cancel);
+            }
+            status(l, "正在重装 " + type.displayName + " " + loader + "…");
+            ModLoaders.install(type, mc, loader, gameDir, cfg.javaPath, cfg.segments,
+                    new ModLoaders.Listener() {
+                        @Override
+                        public void onLog(String line) {
+                            log(l, line);
+                        }
+
+                        @Override
+                        public void onStatus(String text) {
+                            status(l, text);
+                        }
+
+                        @Override
+                        public void onProgress(long done, long total) {
+                            if (l != null) {
+                                l.onProgress(done, total);
+                            }
+                        }
+                    }, cancel, cfg.source);
+            return "已重装 " + type.displayName + " " + loader + "（" + mc + "）";
+        } catch (Exception e) {
+            log(l, "重建版本 JSON 失败：" + e.getMessage());
+            return null;
+        }
+    }
+
+    /** 写一个只含 inheritsFrom 的版本 JSON（整合包/组合版本修复用）。 */
+    static void writeInheritedJson(File gameDir, String versionId, String parentId) {
+        try {
+            java.io.File dir = new java.io.File(new java.io.File(gameDir, "versions"), versionId);
+            dir.mkdirs();
+            java.util.Map<String, Object> m = new java.util.LinkedHashMap<String, Object>();
+            m.put("id", versionId);
+            m.put("inheritsFrom", parentId);
+            m.put("type", "release");
+            m.put("releaseTime", new java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssXXX")
+                    .format(new java.util.Date()));
+            com.forgottenmelody.util.Text.write(new java.io.File(dir, versionId + ".json"),
+                    com.forgottenmelody.util.Json.stringify(m));
+        } catch (Exception ignored) {
+            // 写入失败会在后续 prepare 中体现
+        }
     }
 
     private static void status(Listener l, String text) {

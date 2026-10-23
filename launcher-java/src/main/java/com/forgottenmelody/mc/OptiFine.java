@@ -265,6 +265,7 @@ public final class OptiFine {
 
         // 5. 版本 JSON
         writeVersionJson(gameDir, versionId, baseId);
+        Paths.writeVersionMeta(gameDir, versionId, "combo", mc, baseId);
         java.util.Set<String> after = Paths.versionIds(gameDir);
         for (String id : after) {
             if (id.equals(versionId) || before.contains(id)) {

@@ -323,6 +323,18 @@ public final class ModLoaders {
         }
         final String loaderVer = loader;
         l.onLog("准备安装 " + type.displayName + " " + loaderVer + "（Minecraft " + mc + "）");
+        Result result = installByType(type, mc, loaderVer, gameDir, javaPath, segments, l, cancel, source);
+        if (result != null) {
+            // 记录安装来源，版本 JSON 丢失时自动修复可以据此重建
+            Paths.writeVersionMeta(gameDir, result.versionId, type.id, mc, loaderVer);
+        }
+        return result;
+    }
+
+    private static Result installByType(Type type, String mc, String loaderVer, File gameDir,
+                                        String javaPath, int segments, Listener l,
+                                        HttpUtil.CancelCheck cancel, DownloadSource source)
+            throws Exception {
         switch (type) {
             case FABRIC: {
                 String existing = "fabric-loader-" + loaderVer + "-" + mc;

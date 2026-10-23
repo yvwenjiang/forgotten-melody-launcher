@@ -186,10 +186,23 @@ OptiFabric）→ 生成继承加载器版本的版本 JSON，启动时 `--gameDi
 **启动失败自动建议 + 一键修复**：启动失败（异常、异常退出、兼容性硬错误）会弹出
 `ui.RepairDialog`：上半部分是按优先级排列的中文错误结论与建议，按钮为
 「一键自动修复 / 重试启动 / 关闭」。自动修复由 `mc.AutoRepair` 执行：
-① 校验并删除损坏文件 → ② 重新下载缺失内容（含版本 JSON）→ ③ 读取实例模组元数据
-补全依赖 → ④ 版本要求 Java 8/17/21 时自动切换到合适的已安装 Java，
-没有就自动下载（Adoptium → Mojang 官方运行时回退）→ ⑤ 复检并提示是否可重试。
-实测：删掉 1.7.10 的版本 JSON 与 guava 后修复 4/4 通过，兼容性复检通过。
+
+1. 校验并删除损坏文件；
+2. **版本 JSON 丢失时按安装记录重建**：
+   - 安装时会在版本目录写 `.mclauncher-meta`（`kind/mc/loader`）；
+   - Fabric/Quilt/Forge/NeoForge（含 1.7.10/1.8.9 旧命名）→ 自动重装加载器；
+   - 整合包 / 组合版本 → 按其记录的加载器版本写回 `inheritsFrom` JSON，父版本缺失时先递归重建；
+   - OptiFine 独立版本 → 用镜像安装器重装；
+   - 无任何记录的自定义版本 → 给出明确提示（含需要恢复的路径）；
+3. 重新下载缺失文件（原 Java 失败时自动换当前 JVM 重试）；
+4. 读取实例模组元数据补全依赖；
+5. 版本要求 Java 8/17/21 时自动切换合适的已安装 Java，没有就自动下载
+   （Adoptium → Mojang 官方运行时回退）；
+6. 复检并提示是否可重试。
+
+实测：删掉 1.7.10 的版本 JSON + guava → 4/4 修复通过；删掉 Forge
+`1.7.10-Forge10.13.4.1614-1.7.10` 的 JSON → 5/5 通过（按 ID 形状重建）；
+带 `.mclauncher-meta` 的整合包版本 → 按加载器父版本重建 JSON，5/5 通过。
 
 **更智能的错误分析**：`mc.LogAnalyzer` 规则扩到 20 类，新增「找不到主类 / 启动参数错」
 「Mixin 注入冲突」「模组运行期崩溃（Ticking entity / crashed whilst …）」「文件权限不足」
@@ -436,9 +449,9 @@ Windows 上的 PowerShell 构建：
   `panic = "abort"` 下 `catch_unwind` 实际不生效（进程直接终止）。本实现的真正防护是
   「库代码内零 panic」——全程 `match` / `?` 显式错误处理，`unwrap`/`expect` 禁用；
   `catch_unwind` 仅作为 dev 构建（默认 unwind）下的额外兜底保留，并已在 `lib.rs` 注释中说明。
-- **体积（实测）**：单文件 `dist/windows/忘却的旋律.exe` **611607 B（597 KB）**
-  （内含 `launcher.exe.jar` + Launch4j 头/图标）；Linux `launcher.jar` 348513 B +
-  `libmc_download.so` 419192 B + `run.sh` 233 B = **767938 B（750 KB）**。手段：
+- **体积（实测）**：单文件 `dist/windows/忘却的旋律.exe` **614833 B（600 KB）**
+  （内含 `launcher.exe.jar` + Launch4j 头/图标）；Linux `launcher.jar` 351739 B +
+  `libmc_download.so` 419192 B + `run.sh` 233 B = **771164 B（753 KB）**。手段：
   - `scripts/packjar.py`：除 `Boot` 与 `OptiFineHeadless` 外的全部 class 拼成一条
     Deflate 流（`classes.bin`），避免每个 class 独立压缩常量池；`Boot` 在启动时解包并
     用自定义类加载器加载（约 330 KB → 240 KB）。

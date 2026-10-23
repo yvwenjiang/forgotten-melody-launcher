@@ -125,6 +125,9 @@ public final class Modpack {
                             fallbackVersion, result, l, cancel);
                     break;
             }
+            // 记录整合包的基版/加载器，供版本 JSON 丢失时自动重建
+            Paths.writeVersionMeta(gameDir, result.packId, "pack", result.mcVersion,
+                    result.loaderVersionId);
             // 整合包安装时会先补基版、再装加载器；这些中间版本不在列表里显示，
             // 只保留整合包自己的版本（文件保留供 inheritsFrom 使用）。
             for (String id : Paths.versionIds(gameDir)) {
