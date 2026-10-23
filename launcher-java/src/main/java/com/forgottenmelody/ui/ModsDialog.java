@@ -144,8 +144,9 @@ public final class ModsDialog extends JDialog {
         setContentPane(root);
         GlassDialog.wrap(this);
         pack();
-        setSize(new Dimension(820, 560));
-        setMinimumSize(new Dimension(740, 500));
+        // 页签内容随功能增加变高：按首选尺寸撑开，避免底部按钮/文字被裁
+        setSize(new Dimension(Math.max(880, getWidth()), Math.max(690, getHeight())));
+        setMinimumSize(new Dimension(820, 620));
         setLocationRelativeTo(owner);
 
         filter.getDocument().addDocumentListener(new javax.swing.event.DocumentListener() {

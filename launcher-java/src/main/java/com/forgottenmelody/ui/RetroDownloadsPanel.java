@@ -23,7 +23,7 @@ final class RetroDownloadsPanel extends JPanel {
         setOpaque(true);
         setBackground(CARD_BG);
         setBorder(BorderFactory.createEmptyBorder(16, 20, 14, 20));
-        setPreferredSize(new Dimension(560, 300));
+        setPreferredSize(new Dimension(700, 430));
 
         JLabel title = Theme.label("更新及下载", Theme.font(Font.BOLD, 18f), TEXT);
         JLabel subtitle = Theme.label("版本、加载器、整合包与工具都在这里", Theme.font(Font.PLAIN, 11f), MUTED);
@@ -33,7 +33,7 @@ final class RetroDownloadsPanel extends JPanel {
         head.add(subtitle, BorderLayout.CENTER);
         add(head, BorderLayout.NORTH);
 
-        JPanel grid = new JPanel(new GridLayout(2, 2, 10, 10));
+        JPanel grid = new JPanel(new GridLayout(2, 2, 12, 12));
         grid.setOpaque(false);
         grid.add(action("版本管理与下载", "原版 / Fabric / Quilt / Forge / NeoForge",
                 () -> {
@@ -71,9 +71,10 @@ final class RetroDownloadsPanel extends JPanel {
         card.setBackground(new Color(0xFF, 0xFF, 0xFF));
         card.setBorder(BorderFactory.createCompoundBorder(
                 BorderFactory.createLineBorder(new Color(0xD6, 0xD0, 0xC6)),
-                BorderFactory.createEmptyBorder(10, 12, 10, 12)));
+                BorderFactory.createEmptyBorder(10, 12, 8, 12)));
         card.add(Theme.label(title, Theme.font(Font.BOLD, 13f), TEXT), BorderLayout.NORTH);
-        card.add(Theme.label(hint, Theme.font(Font.PLAIN, 10.5f), MUTED), BorderLayout.CENTER);
+        card.add(Theme.label("<html><body style='width:190px'>" + hint + "</body></html>",
+                Theme.font(Font.PLAIN, 10.5f), MUTED), BorderLayout.CENTER);
         JButton go = Skin.button("打开", false);
         go.addActionListener(e -> action.run());
         JPanel bottom = new JPanel(new FlowLayout(FlowLayout.RIGHT, 0, 0));

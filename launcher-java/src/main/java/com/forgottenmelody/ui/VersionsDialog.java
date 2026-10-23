@@ -812,6 +812,7 @@ public final class VersionsDialog extends JDialog {
                 try {
                     // 原版重复安装：已存在同名版本时创建一个继承它的别名版本
                     // （只写几行 JSON，不复制客户端 jar），从而实现多份独立实例。
+                    java.util.Set<String> beforeIds = Paths.versionIds(gameDir);
                     String prepareId = mc;
                     if (type == null && !optifine) {
                         File baseJson = new File(new File(new File(gameDir, "versions"), mc),
@@ -901,6 +902,14 @@ public final class VersionsDialog extends JDialog {
                         finalId = result.versionId;
                     }
 
+                    // 把本次新增的「基版 / 加载器版本」标记为中间版本：
+                    // 列表里只保留最终安装的那个版本，避免一次下载冒出多个条目。
+                    for (String id : Paths.versionIds(gameDir)) {
+                        if (!id.equals(finalId) && !beforeIds.contains(id)) {
+                            Paths.markIntermediate(gameDir, id);
+                            log("已隐藏中间版本（文件保留）：" + id);
+                        }
+                    }
                     final String installed = finalId;
                     changed = true;
                     selectedVersion = installed;

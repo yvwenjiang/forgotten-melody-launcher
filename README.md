@@ -197,13 +197,17 @@ OptiFabric）→ 生成继承加载器版本的版本 JSON，启动时 `--gameDi
 **CurseForge 免 Key**：没有填写 API Key 时自动使用 `api.curse.tools` 的公共反代
 （`/v1/cf`），搜索、文件列表、简介、下载全部可用；填了 Key 则走官方 API。
 
-**组合安装只留一个版本**：安装「加载器 + OptiFine」时，安装过程新增的「基版」与
-「加载器版本」会写入 `.mclauncher-intermediate` 标记，不在版本列表里显示（文件保留，
-供组合版本 `inheritsFrom` 使用），列表里只出现最终的组合版本。
+**一次下载只产生一个版本**：安装加载器（Fabric/Quilt/Forge/NeoForge）、组合版本
+（加载器 + OptiFine）或整合包时，本次新增的「基版」与「加载器版本」都会写入
+`.mclauncher-intermediate` 标记，不在版本列表里显示（文件保留，供 `inheritsFrom` 使用），
+列表里只出现最终安装的那个版本。
 
-**字体/裁切修复**：对话框毛玻璃改为**零外边距**（卡片半透明铺满内容区），
-不再因为 8px 内边距挤压内容导致文字/按钮被裁；面板尺寸恢复为原来的
-920×615 / 530×410 / 692×517 等。
+**字体/裁切修复**：
+- 对话框毛玻璃改为**零外边距**（卡片半透明铺满内容区），尺寸恢复
+  920×615 / 530×410 / 692×517 等；
+- 2014「更新及下载」卡片放大到 700×430，说明文字改用 HTML 自动换行
+  （之前被压成 1px 高，几乎看不见）；
+- 「模组和整合包」按首选尺寸撑到 **880×693**（原来固定 820×560，底部按钮/文字被裁）。
 
 **其它窗口的毛玻璃**：`ui.GlassDialog` 在对话框打开时截取所属窗口并模糊，
 作为对话框背景，卡片做成半透明（`rgba(250,248,244,0.80)`）并留 8px 模糊边框；
@@ -421,9 +425,9 @@ Windows 上的 PowerShell 构建：
   `panic = "abort"` 下 `catch_unwind` 实际不生效（进程直接终止）。本实现的真正防护是
   「库代码内零 panic」——全程 `match` / `?` 显式错误处理，`unwrap`/`expect` 禁用；
   `catch_unwind` 仅作为 dev 构建（默认 unwind）下的额外兜底保留，并已在 `lib.rs` 注释中说明。
-- **体积（实测）**：单文件 `dist/windows/忘却的旋律.exe` **598284 B（584 KB）**
-  （内含 `launcher.exe.jar` + Launch4j 头/图标）；Linux `launcher.jar` 335190 B +
-  `libmc_download.so` 419192 B + `run.sh` 233 B = **754615 B（737 KB）**。手段：
+- **体积（实测）**：单文件 `dist/windows/忘却的旋律.exe` **598917 B（585 KB）**
+  （内含 `launcher.exe.jar` + Launch4j 头/图标）；Linux `launcher.jar` 335823 B +
+  `libmc_download.so` 419192 B + `run.sh` 233 B = **755248 B（738 KB）**。手段：
   - `scripts/packjar.py`：除 `Boot` 与 `OptiFineHeadless` 外的全部 class 拼成一条
     Deflate 流（`classes.bin`），避免每个 class 独立压缩常量池；`Boot` 在启动时解包并
     用自定义类加载器加载（约 330 KB → 240 KB）。

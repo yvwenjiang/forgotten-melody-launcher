@@ -106,6 +106,7 @@ public final class Modpack {
         ZipFile zip = new ZipFile(packFile);
         try {
             Format format = detect(zip);
+            java.util.Set<String> beforeIds = Paths.versionIds(gameDir);
             Result result = new Result();
             result.format = format;
             switch (format) {
@@ -123,6 +124,14 @@ public final class Modpack {
                     installPlain(zip, packFile, gameDir, javaPath, segments, source,
                             fallbackVersion, result, l, cancel);
                     break;
+            }
+            // 整合包安装时会先补基版、再装加载器；这些中间版本不在列表里显示，
+            // 只保留整合包自己的版本（文件保留供 inheritsFrom 使用）。
+            for (String id : Paths.versionIds(gameDir)) {
+                if (!id.equals(result.packId) && !beforeIds.contains(id)) {
+                    Paths.markIntermediate(gameDir, id);
+                    log(l, "已隐藏中间版本（文件保留）：" + id);
+                }
             }
             log(l, "完成：" + result.summary() + "，版本 ID " + result.packId);
             return result;
