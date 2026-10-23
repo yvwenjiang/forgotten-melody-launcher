@@ -356,7 +356,28 @@ public final class ModLoaders {
         }
         final String loaderVer = loader;
         l.onLog("准备安装 " + type.displayName + " " + loaderVer + "（Minecraft " + mc + "）");
-        Result result = installByType(type, mc, loaderVer, gameDir, javaPath, segments, l, cancel, source);
+        Result result = null;
+        Exception firstError = null;
+        for (int attempt = 1; attempt <= 2 && result == null; attempt++) {
+            try {
+                result = installByType(type, mc, loaderVer, gameDir, javaPath, segments, l,
+                        cancel, source);
+            } catch (Exception e) {
+                if (cancel != null && cancel.isCancelled()) {
+                    throw e;
+                }
+                if (firstError == null) {
+                    firstError = e;
+                }
+                if (attempt == 1) {
+                    // 网络抖动/镜像限流很常见：把失败主机冷却一下，整体再来一次
+                    l.onLog("安装未成功（" + brief(e.getMessage()) + "），清理后自动重试一次");
+                }
+            }
+        }
+        if (result == null) {
+            throw firstError == null ? new Exception("安装失败") : firstError;
+        }
         if (result != null) {
             // 记录安装来源，版本 JSON 丢失时自动修复可以据此重建
             Paths.writeVersionMeta(gameDir, result.versionId, type.id, mc, loaderVer);
@@ -666,7 +687,13 @@ public final class ModLoaders {
             throw new IOException("无法创建目录：" + installerDir);
         }
         File installer = new File(installerDir, fileName);
-        if (!installer.isFile() || installer.length() == 0) {
+        // 缓存的安装器也要校验：截断/错误页/上次失败的残骸都当成不存在，重新下载。
+        boolean cachedValid = installer.isFile() && installer.length() > 1024
+                && (readProfile(installer) != null || readVersionJson(installer) != null);
+        if (!cachedValid) {
+            if (installer.isFile()) {
+                installer.delete();
+            }
             l.onStatus("下载安装器 " + fileName);
             final Listener fl = l;
             HttpUtil.ProgressCallback pc = new HttpUtil.ProgressCallback() {
@@ -696,6 +723,11 @@ public final class ModLoaders {
                 long started = System.currentTimeMillis();
                 try {
                     FileDownloader.download(candidate, installer, segments, pc, cancel);
+                    // 镜像可能返回 200 但是错误页/截断文件：必须是能读出
+                    // install_profile.json 或 version.json 的 zip 才算成功。
+                    if (readProfile(installer) == null && readVersionJson(installer) == null) {
+                        throw new IOException("安装器内容无效（不是有效的 Forge 安装器）");
+                    }
                     Mirrors.recordSuccess(candidate, installer.length(),
                             System.currentTimeMillis() - started);
                     if (!candidates.get(0).equals(candidate)) {
@@ -737,20 +769,42 @@ public final class ModLoaders {
         if (installerVersion != null) {
             prefetchLibraries(gameDir, installerVersion, source, segments, l, cancel);
         }
+        if (profile != null && profile.libraries != null && !profile.libraries.isEmpty()) {
+            // install_profile.json 顶层 libraries（processors 依赖）与 version.json 不是同一份，
+            // 之前漏了这部分：安装器随后会自己串行下载，慢且容易超时失败。
+            Map<String, Object> topLibraries = new java.util.LinkedHashMap<String, Object>();
+            topLibraries.put("libraries", profile.libraries);
+            prefetchLibraries(gameDir, topLibraries, source, segments, l, cancel);
+        }
 
         // 官方安装器要求 launcher_profiles.json 存在；若原本没有，安装结束后删掉，
         // 保持 .minecraft 目录结构与原来一致（不留下启动器生成的文件）。
         boolean createdProfiles = ensureLauncherProfiles(gameDir);
         int code = 1;
+        // Java 候选：用户指定 → 版本要求的最低 Java → 当前 JVM。
+        // 安装器对 Java 版本敏感（1.17 前要 8、1.18+ 要 17、1.20.5+ 要 21），
+        // 用错版本会直接抛 UnsupportedClassVersionError 退出。
+        java.util.List<String> javaCandidates = installerJavaCandidates(javaPath, mcVersion);
         try {
-            for (int attempt = 1; attempt <= 2; attempt++) {
-                l.onStatus("正在运行 " + kind + " 安装器（第 " + attempt + " 次，会联网下载依赖，请耐心等待）...");
-                code = runInstaller(installer, gameDir, javaPath, kind, l, cancel);
+            for (int index = 0; index < javaCandidates.size(); index++) {
+                String java = javaCandidates.get(index);
+                for (int attempt = 1; attempt <= 2; attempt++) {
+                    l.onStatus("正在运行 " + kind + " 安装器"
+                            + (javaCandidates.size() > 1 ? "（Java " + briefJava(java) + "）" : "")
+                            + "（第 " + attempt + " 次，会联网下载依赖，请耐心等待）...");
+                    code = runInstaller(installer, gameDir, java, kind, l, cancel);
+                    if (code == 0) {
+                        break;
+                    }
+                    if (attempt == 1) {
+                        l.onLog(kind + " 安装器第 1 次运行未完成（常见原因：个别库下载超时），自动重试一次");
+                    }
+                }
                 if (code == 0) {
                     break;
                 }
-                if (attempt == 1) {
-                    l.onLog(kind + " 安装器第 1 次运行未完成（常见原因：个别库下载超时），自动重试一次");
+                if (index + 1 < javaCandidates.size()) {
+                    l.onLog("安装器仍未成功，换一个 Java 重试：" + briefJava(javaCandidates.get(index + 1)));
                 }
             }
         } finally {
@@ -988,6 +1042,53 @@ public final class ModLoaders {
         return group + "/" + artifact + "/" + version + "/" + file;
     }
 
+    /** 安装器可用的 Java 列表（去重）：用户指定 → 版本要求 → 当前 JVM。 */
+    private static List<String> installerJavaCandidates(String configured, String mcVersion) {
+        List<String> out = new ArrayList<String>();
+        if (configured != null && !configured.trim().isEmpty()) {
+            out.add(configured.trim());
+        }
+        int required = 0;
+        try {
+            required = Compatibility.estimateJava(mcVersion);
+        } catch (Throwable ignored) {
+            required = 0;
+        }
+        JavaRuntime best = JavaRuntime.bestFor(required);
+        if (best != null && !out.contains(best.path)) {
+            out.add(best.path);
+        }
+        JavaRuntime current = JavaRuntime.current();
+        if (current != null && !out.contains(current.path)) {
+            out.add(current.path);
+        }
+        if (out.isEmpty()) {
+            out.add("");
+        }
+        return out;
+    }
+
+    /** 日志用的短消息（截断 + 去换行）。 */
+    private static String brief(String message) {
+        if (message == null) {
+            return "";
+        }
+        String text = message.replace('\n', ' ').trim();
+        return text.length() > 120 ? text.substring(0, 120) + "…" : text;
+    }
+
+    private static String briefJava(String path) {
+        if (path == null || path.isEmpty()) {
+            return "当前 JVM";
+        }
+        try {
+            JavaRuntime rt = JavaRuntime.probe(path);
+            return rt == null ? new File(path).getName() : "Java " + rt.major;
+        } catch (Throwable e) {
+            return new File(path).getName();
+        }
+    }
+
     /** 运行安装器并转发输出，返回退出码。 */
     private static int runInstaller(File installer, File gameDir, String javaPath, String kind,
                                     Listener l, HttpUtil.CancelCheck cancel) throws Exception {
@@ -1042,6 +1143,8 @@ public final class ModLoaders {
     private static final class ProfileInstall {
         String id;
         Map<String, Object> versionInfo;
+        /** install_profile.json 顶层的 libraries（安装器自己要用的，含 processors 依赖）。 */
+        List<Object> libraries;
         String filePath;
         boolean canInstallWithoutInstaller;
     }
@@ -1078,6 +1181,7 @@ public final class ModLoaders {
                 return null;
             }
             result.versionInfo = versionInfo;
+            result.libraries = Json.list(profile.get("libraries"));
             result.id = Json.str(versionInfo.get("id"), "");
             result.filePath = Json.str(install.get("filePath"), "");
             List<Object> processors = Json.list(profile.get("processors"));

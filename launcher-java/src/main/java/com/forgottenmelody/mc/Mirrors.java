@@ -53,6 +53,12 @@ public final class Mirrors {
             // Maven Central 兜底：asm / guava / scala / akka / commons 等公共库都有
             {"https://libraries.minecraft.net/", "https://repo1.maven.org/maven2/"},
             {"https://maven.minecraftforge.net/", "https://repo1.maven.org/maven2/"},
+            // 国内 Maven Central 代理：asm / guava / scala / akka / commons 等公共库的兜底
+            {"https://libraries.minecraft.net/", "https://maven.aliyun.com/repository/public/"},
+            {"https://maven.minecraftforge.net/", "https://maven.aliyun.com/repository/public/"},
+            {"https://libraries.minecraft.net/", "https://mirrors.huaweicloud.com/repository/maven/"},
+            {"https://libraries.minecraft.net/",
+                    "https://mirrors.cloud.tencent.com/nexus/repository/maven-public/"},
     };
 
     /** 主机名 → 主页地址（用于统计与提示）。 */

@@ -335,6 +335,31 @@ Java（含启动器下载的），可一键设默认或打开安装目录。2014
   微软雅黑等中文字体没有这个字形；改为 `RetroFrame` 里用 Java2D 画两条圆头线。
   同类风险符号一并替换：`✖/⚠/✔/✘` → `[X]/[!]/[OK]`、列表里的 `⚠` → 「（未完成）」前缀。
 
+**Forge 安装稳健性（v5.5.0）**
+- **镜像池扩容**：在原有官方 / BMCLAPI `/maven` / `files.minecraftforge.net` 之外，
+  新增 **Maven Central**、**阿里云**、**华为云**、**腾讯云** 的 Maven 代理兜底
+  （asm / guava / scala / akka / commons 这类公共库几乎必命中）。
+- **缓存安装器也要校验**：以前只要文件存在就直接运行，截断/错误页/上次失败的残骸会让
+  安装器报 `Invalid or corrupt jarfile`；现在必须是能读出 `install_profile.json`
+  或 `version.json` 的 zip，否则删除重下。
+- **镜像返回 200 但内容是错误页** 也会被识别（同样做 zip 校验）并换下一个镜像。
+- **安装器换 Java 重试**：用户指定 → 版本要求的最低 Java（1.16.5 及更早 8、1.18+ 17、
+  1.20.5+ 21）→ 当前 JVM，逐个尝试；装错版本会抛 `UnsupportedClassVersionError` 的环境
+  也能自动纠正。
+- **运行库预取失败不再中断安装**：镜像限流/404 时只记一条日志，安装器与首次启动会自行补齐。
+- **整体重试一次**：安装失败（非用户取消）时把失败主机冷却后完整重来一次。
+- **install_profile 顶层 libraries 也会预取**（46 个 processors 依赖），
+  减少安装器自己串行下载的等待。
+
+实测（清空安装器缓存，同机同网）：
+
+| 版本 | 结果 | 用时 |
+| --- | --- | --- |
+| Forge 1.7.10-10.13.4.1614 | ✅ | 20.0 s |
+| Forge 1.8.9-11.15.1.2318（含坏安装器缓存） | ✅ 检出并重下 | ≈11 s |
+| Forge 1.12.2-14.23.5.2860 | ✅ | 54 s |
+| Forge 1.20.1-47.2.0（processors） | ✅ | 169 s（含 ~250 MB 依赖） |
+
 **多镜像与自动切换（v5.4.0）**
 - 新增 `mc.Mirrors` 镜像池：官方地址 → 候选列表（官方 / BMCLAPI `/maven` /
   `files.minecraftforge.net/maven` / **Maven Central 兜底** / BMCLAPI 旧版 build 入口），
@@ -742,7 +767,7 @@ Launch4j 不用安装 —— `scripts/get-launch4j.sh` 会从 Maven Central 下�
 
 | 文件 | 说明 |
 |---|---|
-| `dist/windows/忘却的旋律.exe` | **单文件**：JAR（`classes.bin` + 资源）+ `mc_download.dll` + 图标全部内嵌；约 706 KB |
+| `dist/windows/忘却的旋律.exe` | **单文件**：JAR（`classes.bin` + 资源）+ `mc_download.dll` + 图标全部内嵌；约 707 KB |
 | `dist/linux/launcher.jar` | Linux/macOS 用 JAR |
 | `dist/linux/libmc_download.so.deflate` | Linux 原生库（zlib 预压缩，运行时解到缓存目录） |
 
@@ -907,8 +932,8 @@ WINDOWS_JRE=/path/to/win-jre ./scripts/wine-smoke.sh 1.5   # 150% 缩放（1366�
 
 | 发行形态 | 实测体积 |
 | --- | --- |
-| 单文件 EXE（内嵌 JAR + DLL） | **722,117 B（706 KB）** |
-| Linux（jar + `.so.deflate` + run.sh） | **654,959 B（640 KB）** |
+| 单文件 EXE（内嵌 JAR + DLL） | **723,282 B（707 KB）** |
+| Linux（jar + `.so.deflate` + run.sh） | **656,166 B（641 KB）** |
 两种都在 1 MB 预算内（白皮书硬性目标）。
 
 > 说明：v4.6–v4.7 曾提供「自带 JRE」与「GraalVM 原生」两种发行版，实测体积/构建成本都不划算
