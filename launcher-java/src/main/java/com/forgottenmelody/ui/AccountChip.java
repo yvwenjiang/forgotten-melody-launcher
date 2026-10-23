@@ -146,7 +146,13 @@ public final class AccountChip extends JPanel {
             return;
         }
         name = account.name;
-        kind.setText(account.type == Account.Type.MICROSOFT ? "微软账户" : "离线账户");
+        if (account.type == Account.Type.MICROSOFT) {
+            kind.setText("微软账户");
+        } else if (account.type == Account.Type.AUTHLIB) {
+            kind.setText("外置登录");
+        } else {
+            kind.setText("离线账户");
+        }
         who.setText(account.name);
         head.repaint();
     }

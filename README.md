@@ -221,8 +221,8 @@ Windows DLL 315392 → **248320 B**；EXE 图标改为 48/32/16 三档（32 KB �
 
 | 发行物 | 之前 | 现在 |
 |---|---|---|
-| `dist/windows/忘却的旋律.exe` | 616028 B | **592280 B（578 KB）** |
-| `dist/linux`（jar + so + run.sh） | 775271 B | **594107 B（580 KB）** |
+| `dist/windows/忘却的旋律.exe` | 616028 B | **592295 B（578 KB）** |
+| `dist/linux`（jar + so + run.sh） | 775271 B | **594121 B（580 KB）** |
 
 **重复依赖（ASM/Mixin）修复**：Fabric 会因为 classpath 上同时存在
 `asm:9.6` 与 `asm:9.10.1` 而抛出
@@ -497,9 +497,9 @@ Windows 上的 PowerShell 构建：
   `panic = "abort"` 下 `catch_unwind` 实际不生效（进程直接终止）。本实现的真正防护是
   「库代码内零 panic」——全程 `match` / `?` 显式错误处理，`unwrap`/`expect` 禁用；
   `catch_unwind` 仅作为 dev 构建（默认 unwind）下的额外兜底保留，并已在 `lib.rs` 注释中说明。
-- **体积（实测）**：单文件 `dist/windows/忘却的旋律.exe` **592280 B（578 KB）**
+- **体积（实测）**：单文件 `dist/windows/忘却的旋律.exe` **592295 B（578 KB）**
   （内含 `launcher.exe.jar` + Launch4j 头/图标）；Linux `launcher.jar` 375970 B +
-  `libmc_download.so` 217904 B + `run.sh` 233 B = **594107 B（580 KB）**。手段：
+  `libmc_download.so` 217904 B + `run.sh` 233 B = **594121 B（580 KB）**。手段：
   - `scripts/packjar.py`：除 `Boot` 与 `OptiFineHeadless` 外的全部 class 拼成一条
     Deflate 流（`classes.bin`），避免每个 class 独立压缩常量池；`Boot` 在启动时解包并
     用自定义类加载器加载（约 330 KB → 240 KB）。
