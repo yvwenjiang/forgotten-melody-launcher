@@ -335,6 +335,29 @@ Java（含启动器下载的），可一键设默认或打开安装目录。2014
   微软雅黑等中文字体没有这个字形；改为 `RetroFrame` 里用 Java2D 画两条圆头线。
   同类风险符号一并替换：`✖/⚠/✔/✘` → `[X]/[!]/[OK]`、列表里的 `⚠` → 「（未完成）」前缀。
 
+**校验/修复：整合包不再误报「客户端 jar 缺失」（v5.8.0）**
+- 现象：装好的整合包（如 `zombie-invade-100-days-2-3-2`）在「校验/修复」里永远显示
+  `[客户端 jar] <版本>.jar — 缺失`，点修复也修不掉。
+- 根因：整合包 / Forge 版本自己的目录里**没有** jar，客户端 jar 属于继承链上的原版
+  （`1.20.1/1.20.1.jar`）。但
+  1. `VersionInfo.merge` 继承客户端时把 jar 名字写成了「子版本 id + .jar」；
+  2. `VersionIntegrity.resolveClientJar` 只往上看**一层**，遇到
+     「整合包 → Forge → 原版」就找不到 jar；
+  3. 修复时又把下载目标放在整合包目录里，凭空多出一份 23 MB 副本，原版那边仍是缺的。
+- 修复：
+  - 继承客户端时 jar 名字跟随父版本；
+  - `resolveClientJar` 沿整条链找 jar，找不到时返回「真正声明 `downloads.client` 的那个
+    版本」的期望路径（报告与修复都指向正确文件）；
+  - Java 与 Rust 两条 prepare 链路都改成把缺失的客户端 jar 恢复到**声明者**的版本目录；
+  - 「原生库尚未解压」不再算作问题（以前每个刚装好未启动的版本都会显示 1 处可修复）。
+- 实测（本机实际安装）：
+  - `zombie-invade-100-days-2-3-2`（100 Days 整合包，Forge 1.20.1）
+    → **校验通过（3684 个文件）**，`problems=0`；
+  - 故意删掉 `versions/1.20.1/1.20.1.jar` → 报告 `[客户端 jar] 1.20.1.jar — 缺失`；
+    点修复后 jar 恢复到**原版目录**（23,028,853 B），再校验 `problems=0`；
+  - `1.20.1` / `1.20.1-forge-47.4.10` / `fabulously-optimized-15-0-0-beta-2-2`
+    全部 `problems=0`。
+
 **整合包安装与依赖修补修复（v5.7.0）**
 - **`detectInstalledVersion` 认不出旧版 Forge 命名**：Forge 有三套版本目录名
   （现代 `<mc>-forge-<loader>`、旧版 `<mc>-Forge<loader>-<mc>` 大写 F 带 mc 后缀、
@@ -965,8 +988,8 @@ WINDOWS_JRE=/path/to/win-jre ./scripts/wine-smoke.sh 1.5   # 150% 缩放（1366�
 
 | 发行形态 | 实测体积 |
 | --- | --- |
-| 单文件 EXE（内嵌 JAR + DLL） | **724,003 B（707 KB）** |
-| Linux（jar + `.so.deflate` + run.sh） | **656,811 B（641 KB）** |
+| 单文件 EXE（内嵌 JAR + DLL） | **724,755 B（708 KB）** |
+| Linux（jar + `.so.deflate` + run.sh） | **657,783 B（642 KB）** |
 两种都在 1 MB 预算内（白皮书硬性目标）。
 
 > 说明：v4.6–v4.7 曾提供「自带 JRE」与「GraalVM 原生」两种发行版，实测体积/构建成本都不划算

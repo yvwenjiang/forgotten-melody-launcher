@@ -253,11 +253,30 @@ pub fn install(opts: &InstallOptions, rep: &dyn Reporter) -> Result<InstallResul
         client_jar = find_inherited_client(&versions_root, &versions_dir, &ancestors);
         if client_jar.is_none() {
             if let Some(client) = &merged.client {
-                let name = merged
-                    .jar_name
-                    .clone()
-                    .unwrap_or_else(|| format!("{}.jar", merged.id));
-                let dest = versions_dir.join(&name);
+                // 客户端 jar 属于继承链上「真正声明 downloads.client」的那个版本（通常是原版），
+                // 所以缺了要补到它自己的目录里；补到整合包目录会在原版那边留下"损坏"，
+                // 而且每次启动都多一份 20+ MB 的副本。
+                let owner = chain
+                    .iter()
+                    .find(|v| v.client.is_some())
+                    .map(|v| (v.id.clone(), v.jar_name.clone()));
+                let (dest_dir, name) = match owner {
+                    Some((owner_id, owner_name)) => (
+                        versions_root.join(&owner_id),
+                        owner_name.unwrap_or_else(|| format!("{owner_id}.jar")),
+                    ),
+                    None => (
+                        versions_dir.clone(),
+                        merged
+                            .jar_name
+                            .clone()
+                            .unwrap_or_else(|| format!("{}.jar", merged.id)),
+                    ),
+                };
+                if !dest_dir.is_dir() {
+                    let _ = fs::create_dir_all(&dest_dir);
+                }
+                let dest = dest_dir.join(&name);
                 client_jar = Some(dest.clone());
                 push_task(&mut tasks, opts, "客户端", dest, client);
             }

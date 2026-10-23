@@ -333,6 +333,67 @@ public class LauncherTest {
             // 清理
         }
 
+        // ---- 整合包/加载器版本不拥有自己的客户端 jar（校验必须认继承） ----
+        java.io.File chainDir = java.nio.file.Files.createTempDirectory("chain").toFile();
+        java.io.File vdir2 = new java.io.File(chainDir, "versions");
+        java.io.File vanilla = new java.io.File(vdir2, "1.20.1");
+        vanilla.mkdirs();
+        byte[] fakeJar = new byte[4096];
+        for (int i = 0; i < fakeJar.length; i++) {
+            fakeJar[i] = (byte) (i * 31);
+        }
+        java.nio.file.Files.write(new java.io.File(vanilla, "1.20.1.jar").toPath(), fakeJar);
+        String fakeSha = com.forgottenmelody.util.Digest.sha1(new java.io.File(vanilla, "1.20.1.jar"));
+        java.nio.file.Files.write(new java.io.File(vanilla, "1.20.1.json").toPath(),
+                ("{\"id\":\"1.20.1\",\"type\":\"release\",\"mainClass\":\"a.B\","
+                        + "\"downloads\":{\"client\":{\"url\":\"https://x/c.jar\","
+                        + "\"sha1\":\"" + fakeSha + "\",\"size\":" + fakeJar.length + "}},"
+                        + "\"assetIndex\":{\"id\":\"5\",\"url\":\"https://x\",\"sha1\":\"x\",\"size\":1},"
+                        + "\"libraries\":[]}").getBytes("UTF-8"));
+        java.io.File forgeVer = new java.io.File(vdir2, "1.20.1-forge-47.4.10");
+        forgeVer.mkdirs();
+        java.nio.file.Files.write(new java.io.File(forgeVer, "1.20.1-forge-47.4.10.json").toPath(),
+                "{\"id\":\"1.20.1-forge-47.4.10\",\"inheritsFrom\":\"1.20.1\",\"type\":\"release\"}"
+                        .getBytes("UTF-8"));
+        java.io.File pack = new java.io.File(vdir2, "zombie-invade-100-days-2-3-2");
+        pack.mkdirs();
+        java.nio.file.Files.write(new java.io.File(pack, "zombie-invade-100-days-2-3-2.json").toPath(),
+                ("{\"id\":\"zombie-invade-100-days-2-3-2\","
+                        + "\"inheritsFrom\":\"1.20.1-forge-47.4.10\",\"type\":\"release\"}")
+                        .getBytes("UTF-8"));
+        VersionInfo mergedChain = VersionInfo.parse(new String(java.nio.file.Files.readAllBytes(
+                new java.io.File(pack, "zombie-invade-100-days-2-3-2.json").toPath()), "UTF-8"));
+        mergedChain.merge(VersionInfo.parse(new String(java.nio.file.Files.readAllBytes(
+                new java.io.File(forgeVer, "1.20.1-forge-47.4.10.json").toPath()), "UTF-8")));
+        mergedChain.merge(VersionInfo.parse(new String(java.nio.file.Files.readAllBytes(
+                new java.io.File(vanilla, "1.20.1.json").toPath()), "UTF-8")));
+        check("1.20.1.jar".equals(mergedChain.jarName),
+                "继承客户端时 jar 名字跟随父版本（不是 <子id>.jar）");
+        com.forgottenmelody.mc.VersionIntegrity.Report chainReport =
+                com.forgottenmelody.mc.VersionIntegrity.check(chainDir,
+                        "zombie-invade-100-days-2-3-2", false, null);
+        boolean clientJarFalsePositive = false;
+        for (com.forgottenmelody.mc.VersionIntegrity.Problem p : chainReport.problems) {
+            if ("客户端 jar".equals(p.kind)) {
+                clientJarFalsePositive = true;
+            }
+        }
+        check(!clientJarFalsePositive,
+                "整合包 → Forge → 原版 链不误报客户端 jar 缺失");
+        java.io.File vanillaJar = new java.io.File(vanilla, "1.20.1.jar");
+        vanillaJar.delete();
+        com.forgottenmelody.mc.VersionIntegrity.Report brokenChain =
+                com.forgottenmelody.mc.VersionIntegrity.check(chainDir,
+                        "zombie-invade-100-days-2-3-2", false, null);
+        java.io.File reported = null;
+        for (com.forgottenmelody.mc.VersionIntegrity.Problem p : brokenChain.problems) {
+            if ("客户端 jar".equals(p.kind)) {
+                reported = p.file;
+            }
+        }
+        check(reported != null && reported.getName().equals("1.20.1.jar"),
+                "删掉原版 jar 后问题指向原版 jar（而不是整合包目录里的假 jar）");
+
         System.out.println("\n全部通过：" + passed + " 项");
     }
 }

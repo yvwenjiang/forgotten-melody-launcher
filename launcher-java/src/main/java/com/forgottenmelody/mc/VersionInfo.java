@@ -365,7 +365,12 @@ public final class VersionInfo {
             clientUrl = parent.clientUrl;
             clientSha1 = parent.clientSha1;
             clientSize = parent.clientSize;
-            jarName = id + ".jar";
+            // 继承父版本的客户端时，jar 名字也要跟着父版本走：
+            // Forge/整合包通常没有自己的 jar，实际用的是基础版本（如 1.20.1.jar）。
+            // 以前这里写成「子版本 id + .jar」，导致完整性校验误报客户端 jar 缺失，
+            // 并让某些路径去下载一个根本不存在的 <子版本>.jar。
+            jarName = parent.jarName == null || parent.jarName.isEmpty()
+                    ? id + ".jar" : parent.jarName;
         }
         // 库：子在前（launchwrapper 必须最先），父在后；同一 group:artifact
         // 只保留版本最高的一个（否则 Fabric 会因重复 ASM/Mixin 拒绝启动）。

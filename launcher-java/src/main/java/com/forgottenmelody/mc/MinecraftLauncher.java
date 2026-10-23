@@ -39,7 +39,7 @@ public final class MinecraftLauncher {
     public static final String LAUNCHER_NAME = "MClauncher";
     public static final String LAUNCHER_VERSION = "5.31";
     /** 界面/日志里展示的启动器版本（与发行标签一致）。 */
-    public static final String LAUNCHER_UI_VERSION = "5.7.0";
+    public static final String LAUNCHER_UI_VERSION = "5.8.0";
     public static final String LIBRARIES_BASE = "https://libraries.minecraft.net/";
     public static final String RESOURCES_BASE = "https://resources.download.minecraft.net/";
 
@@ -814,8 +814,54 @@ public final class MinecraftLauncher {
             }
             throw new Exception("该版本没有可用的客户端下载地址，请手动放置 " + vi.jarName);
         }
-        downloadIfNeeded(source.rewrite(vi.clientUrl), vi.clientUrl, ownJar, vi.clientSize,
+        // 客户端 jar 属于继承链上的哪个版本，就恢复到哪个版本目录里：
+        // 整合包/Forge 自己没有 jar，删坏后应该修好「原版」的 jar，而不是在整合包目录里
+        // 凭空造一个，否则原版版本自己又会变成"损坏"。
+        String ownerId = clientOwnerId(versionsDir, vi.id);
+        File dest = ownJar;
+        if (ownerId != null && !ownerId.equals(vi.id)) {
+            File ownerDir = new File(versionsDir, ownerId);
+            if (ownerDir.isDirectory()) {
+                File ownerJar = findClientJar(versionsDir, ownerId, 0);
+                String name = ownerJar != null ? ownerJar.getName() : vi.jarName;
+                dest = new File(ownerDir, name);
+            }
+        }
+        downloadIfNeeded(source.rewrite(vi.clientUrl), vi.clientUrl, dest, vi.clientSize,
                 segments, l, cancel);
+    }
+
+    /** 沿继承链找到「真正声明 downloads.client」的那个版本 ID；找不到返回 null。 */
+    static String clientOwnerId(File versionsDir, String versionId) {
+        String id = versionId;
+        java.util.Set<String> seen = new java.util.HashSet<String>();
+        for (int depth = 0; depth < 8 && id != null && !id.isEmpty(); depth++) {
+            if (!seen.add(id)) {
+                return null;
+            }
+            File json = new File(new File(versionsDir, id), id + ".json");
+            if (!json.isFile()) {
+                return null;
+            }
+            try {
+                Map<String, Object> m = Json.obj(Json.parse(
+                        new String(java.nio.file.Files.readAllBytes(json.toPath()), "UTF-8")));
+                if (m == null) {
+                    return null;
+                }
+                Map<String, Object> downloads = Json.obj(m.get("downloads"));
+                Map<String, Object> client = downloads == null ? null
+                        : Json.obj(downloads.get("client"));
+                if (client != null && Json.str(client.get("url"), "") != null
+                        && !Json.str(client.get("url"), "").isEmpty()) {
+                    return id;
+                }
+                id = Json.str(m.get("inheritsFrom"), "");
+            } catch (Exception e) {
+                return null;
+            }
+        }
+        return null;
     }
 
     /** 该版本的 JSON 是否自己声明了 {@code downloads.client}。 */

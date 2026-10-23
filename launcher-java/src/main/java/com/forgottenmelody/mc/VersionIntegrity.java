@@ -248,13 +248,13 @@ public final class VersionIntegrity {
             }
         }
 
-        // 6. 旧版 natives 目录（首次启动会自动解压，缺失只提示）
+        // 6. 旧版 natives 目录（首次启动会自动解压）
+        //    这里只写日志、不计入问题：否则每个刚装好还没启动过的版本都会被判「1 处可修复」，
+        //    用户点修复也只是删掉一个不存在的目录，误以为校验坏掉了。
         if (needsNatives(merged)) {
             File natives = new File(new File(versionsDir, merged.id), merged.id + "-natives");
             if (!natives.isDirectory()) {
-                report.problems.add(new Problem("原生库", natives,
-                        "尚未解压，首次启动时会自动生成", true));
-                report.repairable.add(natives);
+                log(listener, "原生库尚未解压（首次启动会自动生成）：" + natives.getName());
             }
         }
 
@@ -393,10 +393,37 @@ public final class VersionIntegrity {
         }
     }
 
-    /** 客户端 jar：子版本优先，其次父版本目录。 */
+    /**
+     * 客户端 jar：子版本优先，然后沿 {@code inheritsFrom} 链一路往上找。
+     *
+     * <p>Forge / 整合包通常没有自己的 jar，实际用的是基础版本（如 1.20.1/1.20.1.jar）。
+     * 只往上看一层会把 {@code <forge 版本>.jar} 判成缺失，导致「校验/修复」永远修不好。
+     * 找不到 jar 时返回「真正声明 downloads.client 的那个版本」的期望路径，
+     * 这样报告与修复动作都指向正确的文件。
+     */
     private static File resolveClientJar(File versionsDir, VersionInfo info, VersionInfo merged) {
-        String jarName = info.jarName;
-        File dir = new File(versionsDir, info.id);
+        File found = findJarInChain(versionsDir, info.id, info.jarName, 0);
+        if (found != null && found.isFile()) {
+            return found;
+        }
+        String owner = MinecraftLauncher.clientOwnerId(versionsDir, info.id);
+        if (owner == null || owner.isEmpty()) {
+            owner = merged.inheritsFrom;
+        }
+        if (owner != null && !owner.isEmpty()) {
+            File ownerDir = new File(versionsDir, owner);
+            return new File(ownerDir, jarNameOf(versionsDir, owner));
+        }
+        return new File(new File(versionsDir, info.id),
+                info.jarName == null || info.jarName.isEmpty() ? info.id + ".jar" : info.jarName);
+    }
+
+    /** 沿继承链找实际存在的客户端 jar；找不到返回 null。 */
+    private static File findJarInChain(File versionsDir, String versionId, String jarName, int depth) {
+        if (versionId == null || versionId.isEmpty() || depth > 8) {
+            return null;
+        }
+        File dir = new File(versionsDir, versionId);
         if (jarName != null && !jarName.isEmpty()) {
             File candidate = new File(dir, jarName);
             if (candidate.isFile()) {
@@ -406,27 +433,44 @@ public final class VersionIntegrity {
         File[] jars = dir.listFiles();
         if (jars != null) {
             for (File f : jars) {
-                String n = f.getName().toLowerCase();
-                if (n.endsWith(".jar") && !n.contains("natives")) {
+                String n = f.getName().toLowerCase(java.util.Locale.ROOT);
+                if (f.isFile() && n.endsWith(".jar") && !n.contains("natives")) {
                     return f;
                 }
             }
         }
-        if (merged.inheritsFrom != null && !merged.inheritsFrom.isEmpty()) {
-            File parentDir = new File(versionsDir, merged.inheritsFrom);
-            File parentJson = new File(parentDir, merged.inheritsFrom + ".json");
-            if (parentJson.isFile()) {
-                try {
-                    VersionInfo parent = VersionInfo.parse(new String(
-                            Files.readAllBytes(parentJson.toPath()), StandardCharsets.UTF_8));
-                    return new File(parentDir, parent.jarName);
-                } catch (Exception ignored) {
-                    // 落到默认命名。
+        File json = new File(dir, versionId + ".json");
+        if (json.isFile()) {
+            try {
+                VersionInfo parent = VersionInfo.parse(new String(
+                        Files.readAllBytes(json.toPath()), StandardCharsets.UTF_8));
+                if (parent.inheritsFrom != null && !parent.inheritsFrom.isEmpty()) {
+                    return findJarInChain(versionsDir, parent.inheritsFrom, parent.jarName,
+                            depth + 1);
                 }
+            } catch (Exception ignored) {
+                // 继续返回 null
             }
-            return new File(parentDir, merged.inheritsFrom + ".jar");
         }
-        return new File(dir, info.id + ".jar");
+        return null;
+    }
+
+    /** 某个版本声明的 jar 文件名（JSON 的 jar 字段，否则 <id>.jar）。 */
+    private static String jarNameOf(File versionsDir, String versionId) {
+        File json = new File(new File(versionsDir, versionId), versionId + ".json");
+        if (json.isFile()) {
+            try {
+                VersionInfo info = VersionInfo.parse(new String(
+                        Files.readAllBytes(json.toPath()), StandardCharsets.UTF_8));
+                if (info.jarName != null && !info.jarName.isEmpty()
+                        && !info.jarName.equals(versionId + ".jar")) {
+                    return info.jarName;
+                }
+            } catch (Exception ignored) {
+                // 用默认命名
+            }
+        }
+        return versionId + ".jar";
     }
 
     private static boolean applies(VersionInfo.Library lib, String os, String arch) {
