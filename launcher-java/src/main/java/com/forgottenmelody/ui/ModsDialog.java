@@ -1113,6 +1113,7 @@ public final class ModsDialog extends JDialog {
             public void run() {
                 List<Modrinth.Project> found;
                 String error = null;
+                boolean fellBack = false;
                 try {
                     if (cf) {
                         String key = requireCurseForgeKey();
@@ -1124,10 +1125,22 @@ public final class ModsDialog extends JDialog {
                 } catch (Exception e) {
                     found = new ArrayList<Modrinth.Project>();
                     error = brief(e.getMessage());
+                    if (cf && requireCurseForgeKey().isEmpty()) {
+                        // CF 搜索没有 Key 不可用：自动改用 Modrinth，别让用户卡住
+                        try {
+                            found = Modrinth.search(text, loader, mc, sort, 20, offset);
+                            error = null;
+                            fellBack = true;
+                        } catch (Exception second) {
+                            found = new ArrayList<Modrinth.Project>();
+                            error = brief(second.getMessage());
+                        }
+                    }
                 }
                 final List<Modrinth.Project> result = found;
                 final String fail = error;
                 final boolean isRecommend = recommend;
+                final boolean fallback = fellBack;
                 SwingUtilities.invokeLater(new Runnable() {
                     @Override
                     public void run() {
@@ -1158,6 +1171,10 @@ public final class ModsDialog extends JDialog {
                         IconCache.prefetch(icons, 44);
                         searchOffset = resultIndex.size();
                         canLoadMore = result.size() >= 20;
+                        if (fallback) {
+                            sourceCombo.setSelectedIndex(0);
+                            appendPack("CurseForge 搜索需要 API Key（设置里可填），已自动改用 Modrinth 搜索");
+                        }
                         installButton.setEnabled(false);
                         setBusy(false, resultIndex.isEmpty()
                                 ? (fail == null ? (isRecommend ? "暂时无法获取推荐" : "没有找到匹配的模组")

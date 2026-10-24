@@ -704,6 +704,36 @@ public class LauncherTest {
                 "关闭隔离时拒绝重命名实例（不会搬走整个游戏目录）");
         deleteTree(offGame);
 
+        // ---- CurseForge 下载修复（无 Key 也能装 + 版本过滤） ----
+        check(com.forgottenmelody.mc.CurseForge.matchesGameVersions(
+                        java.util.Arrays.asList((Object) "1.20.1", (Object) "Forge"),
+                        "forge", "1.20.1"),
+                "CF 文件的 gameVersions 能匹配 1.20.1 / Forge");
+        check(!com.forgottenmelody.mc.CurseForge.matchesGameVersions(
+                        java.util.Arrays.asList((Object) "1.12.2", (Object) "Forge"),
+                        "forge", "1.20.1"),
+                "CF 1.12.2 的文件不会被当成 1.20.1（下载错版本的根因）");
+        check(!com.forgottenmelody.mc.CurseForge.matchesGameVersions(
+                        java.util.Arrays.asList((Object) "1.20.1", (Object) "Fabric"),
+                        "forge", "1.20.1"),
+                "CF Fabric 文件不会被装进 Forge 版本");
+        check(com.forgottenmelody.mc.CurseForge.matchesGameVersions(
+                        java.util.Collections.<Object>emptyList(), "forge", "1.20.1"),
+                "没有 gameVersions 信息的文件不误杀");
+        check("https://mediafilez.forgecdn.net/files/9298/209/jei-1.20.1-forge-15.74.0.229.jar"
+                        .equals(com.forgottenmelody.mc.CurseForge.cdnUrl(9298209,
+                                "jei-1.20.1-forge-15.74.0.229.jar")),
+                "CF CDN 地址规则正确（fileId → a/b/文件名）");
+        check("https://edge.forgecdn.net/files/9298/209/x.jar"
+                        .equals(com.forgottenmelody.mc.CurseForge.cdnUrlEdge(9298209, "x.jar")),
+                "CF 备用 CDN（edge）地址正确");
+        check(com.forgottenmelody.mc.CurseForge.looksLikeFileUrl(
+                        "https://mediafilez.forgecdn.net/files/1/2/a.jar"),
+                "可信下载地址识别：forgecdn 的 jar");
+        check(!com.forgottenmelody.mc.CurseForge.looksLikeFileUrl(
+                        "https://api.curse.tools/v1/cf/mods/1/files/2"),
+                "接口地址不会被当成下载文件（防止缓存里塞坏链接）");
+
         System.out.println("\n全部通过：" + passed + " 项");
     }
 }

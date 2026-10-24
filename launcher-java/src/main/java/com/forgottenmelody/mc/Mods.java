@@ -217,7 +217,17 @@ public final class Mods {
             }
             id = parent;
         }
-        return null;
+        // 版本 JSON 丢了（整合包半成品）时，用安装记录 / 元数据兜底
+        InstallRecord record = InstallRecord.read(gameDir, versionId);
+        if (record != null && record.loaderType != null && !record.loaderType.isEmpty()) {
+            return record.loaderType;
+        }
+        String[] meta = Paths.readVersionMeta(gameDir, versionId);
+        if (meta != null && meta.length >= 3) {
+            return meta[2];
+        }
+        String[] sniffed = sniffFromInstance(gameDir, versionId);
+        return sniffed[1];
     }
 
     /** 沿继承链找到真正的基础 Minecraft 版本号。 */
@@ -242,7 +252,95 @@ public final class Mods {
             }
             id = parent;
         }
-        return direct;
+        InstallRecord record = InstallRecord.read(gameDir, versionId);
+        if (record != null && record.mc != null && !record.mc.isEmpty()) {
+            return record.mc;
+        }
+        String[] meta = Paths.readVersionMeta(gameDir, versionId);
+        if (meta != null && meta.length >= 2) {
+            return meta[1];
+        }
+        String[] sniffed = sniffFromInstance(gameDir, versionId);
+        return sniffed[0] == null ? direct : sniffed[0];
+    }
+
+    /** 推断结果缓存：gameDir|versionId -> {mc, loader}。 */
+    private static final Map<String, String[]> SNIFF_CACHE =
+            java.util.Collections.synchronizedMap(new java.util.HashMap<String, String[]>());
+
+    /**
+     * 版本 JSON / 安装记录都没有时，从实例 mods 里的 jar 推断 MC 版本与加载器。
+     *
+     * <p>老版本启动器装的整合包可能只剩实例目录，没有版本 JSON；这时如果不去推断，
+     * 模组搜索会因为「当前版本未知」而下载错版本的模组，进游戏当然加载失败。
+     */
+    static String[] sniffFromInstance(File gameDir, String versionId) {
+        String key = gameDir.getAbsolutePath() + "|" + versionId;
+        String[] cached = SNIFF_CACHE.get(key);
+        if (cached != null) {
+            return cached;
+        }
+        String[] result = new String[]{null, null};
+        try {
+            com.forgottenmelody.config.ConfigStore config =
+                    new com.forgottenmelody.config.ConfigStore();
+            File instance = Isolation.resolve(gameDir, versionId,
+                    config.getInstanceDir(versionId), config.getIsolation());
+            File modsDir = new File(instance, "mods");
+            File[] jars = modsDir.listFiles();
+            if (jars == null) {
+                modsDir = new File(gameDir, "mods");
+                jars = modsDir.listFiles();
+            }
+            if (jars == null) {
+                SNIFF_CACHE.put(key, result);
+                return result;
+            }
+            java.util.Map<String, Integer> mcVotes = new java.util.HashMap<String, Integer>();
+            java.util.Map<String, Integer> loaderVotes = new java.util.HashMap<String, Integer>();
+            int checked = 0;
+            for (File jar : jars) {
+                if (checked >= 12) {
+                    break;
+                }
+                if (!jar.isFile() || !jar.getName().toLowerCase(java.util.Locale.ROOT).endsWith(".jar")) {
+                    continue;
+                }
+                checked++;
+                try {
+                    ModSorter.Spec spec = ModSorter.metaSpec(jar);
+                    if (spec != null && spec.known()) {
+                        Integer c = mcVotes.get(spec.version);
+                        mcVotes.put(spec.version, c == null ? 1 : c + 1);
+                    }
+                    String loader = ModSorter.loaderOf(jar);
+                    if (loader != null && !loader.isEmpty()) {
+                        Integer c = loaderVotes.get(loader);
+                        loaderVotes.put(loader, c == null ? 1 : c + 1);
+                    }
+                } catch (Throwable ignored) {
+                    // 单个坏 jar 不影响推断
+                }
+            }
+            result[0] = mostVoted(mcVotes);
+            result[1] = mostVoted(loaderVotes);
+        } catch (Throwable ignored) {
+            // 推断失败就当未知
+        }
+        SNIFF_CACHE.put(key, result);
+        return result;
+    }
+
+    private static String mostVoted(Map<String, Integer> votes) {
+        String best = null;
+        int bestCount = 0;
+        for (Map.Entry<String, Integer> e : votes.entrySet()) {
+            if (e.getValue() > bestCount) {
+                best = e.getKey();
+                bestCount = e.getValue();
+            }
+        }
+        return best;
     }
 
     private static Map<String, Object> readVersionJson(File gameDir, String id) {

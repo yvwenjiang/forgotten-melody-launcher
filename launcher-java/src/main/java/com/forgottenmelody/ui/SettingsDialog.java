@@ -465,7 +465,7 @@ public final class SettingsDialog extends JDialog {
         c.gridwidth = 3;
         c.weightx = 1;
         JLabel note = Skin.muted("<html>选择“自动”时会按版本要求挑选合适的 Java；"
-                + "单个版本可以在「切换版本 → 实例设置」中单独指定。"
+                + "单个版本可以在「版本管理 → 实例设置」中单独指定。"
                 + "游戏目录修改后会重新扫描本地版本。</html>", 10.5f);
         form.add(note, c);
 

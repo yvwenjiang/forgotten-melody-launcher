@@ -8,6 +8,7 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 /**
@@ -26,7 +27,11 @@ public final class CurseForge {
     public static final String API = "https://api.curseforge.com/v1";
     /**
      * 无需 API Key 的公共反代（curse.tools 提供的 CurseForge v1 兼容接口）。
-     * 没有填 Key 时自动走这里，因此「CurseForge 搜索/下载」开箱可用。
+     *
+     * <p>注意：该反代自 2026 年起被 Cloudflare 拦截（返回 403），因此不再作为唯一来源。
+     * 没有 Key 时会自动退到 <b>cfwidget</b>（项目/文件元数据）+ CurseForge CDN
+     * （{@code mediafilez.forgecdn.net} / {@code edge.forgecdn.net}），
+     * 这样「按 ID/链接安装模组」和「整合包安装」仍然可用。
      */
     public static final String PROXY = "https://api.curse.tools/v1/cf";
 
@@ -113,13 +118,28 @@ public final class CurseForge {
                 ref.url = com.forgottenmelody.util.Json.str(m.get("url"), "");
                 ref.fileName = com.forgottenmelody.util.Json.str(m.get("name"), "");
                 ref.size = com.forgottenmelody.util.Json.lng(m.get("size"), 0);
-                if (!ref.url.isEmpty()) {
-                    RESOLVE_CACHE.put(e.getKey(), ref);
+                if (ref.url.isEmpty() || !looksLikeFileUrl(ref.url)) {
+                    // 旧缓存里可能存了反代失效时的 HTML/接口地址，直接丢弃
+                    continue;
                 }
+                RESOLVE_CACHE.put(e.getKey(), ref);
             }
         } catch (Exception ignored) {
             // 缓存损坏按空处理
         }
+    }
+
+    /** 下载地址看起来像不像一个真实文件。 */
+    public static boolean looksLikeFileUrl(String url) {
+        if (url == null) {
+            return false;
+        }
+        String lower = url.toLowerCase(Locale.ROOT);
+        if (lower.startsWith("http://") || lower.startsWith("https://")) {
+            return lower.contains(".jar") || lower.contains(".zip") || lower.contains(".mrpack")
+                    || lower.contains(".7z") || lower.contains(".litemod");
+        }
+        return false;
     }
 
     private static void saveCache() {
@@ -155,7 +175,7 @@ public final class CurseForge {
             return cached;
         }
         FileRef ref = resolve(apiKey, projectId, fileId);
-        if (ref != null && ref.url != null && !ref.url.isEmpty()) {
+        if (ref != null && ref.url != null && looksLikeFileUrl(ref.url)) {
             RESOLVE_CACHE.put(key, ref);
             saveCache();
         }
@@ -166,6 +186,31 @@ public final class CurseForge {
     public static List<Modrinth.Project> search(String apiKey, String query, String loader,
                                                 String mcVersion, String sort, int offset,
                                                 int limit) throws IOException {
+        boolean hasKey = apiKey != null && !apiKey.trim().isEmpty();
+        if (!hasKey) {
+            // 没有 Key：公共反代已被 Cloudflare 拦截。支持「粘 ID / 粘链接 / 粘 slug」
+            // 直接定位项目，其余搜索给出可操作的提示。
+            Modrinth.Project single = lookupProject(query);
+            if (single != null) {
+                List<Modrinth.Project> out = new ArrayList<Modrinth.Project>();
+                out.add(single);
+                return out;
+            }
+            try {
+                return searchViaProxy(apiKey, query, loader, mcVersion, sort, offset, limit);
+            } catch (Exception e) {
+                throw new IOException("CurseForge 搜索接口需要 API Key（免费申请）："
+                        + "可在设置里填 CurseForge Key，或直接粘贴模组 ID / 项目链接来安装。"
+                        + "当前反代不可用：" + briefMessage(e));
+            }
+        }
+        return searchViaProxy(apiKey, query, loader, mcVersion, sort, offset, limit);
+    }
+
+    /** 官方 API / 反代的搜索。 */
+    private static List<Modrinth.Project> searchViaProxy(String apiKey, String query, String loader,
+                                                         String mcVersion, String sort, int offset,
+                                                         int limit) throws IOException {
         StringBuilder url = new StringBuilder(base(apiKey)).append("/mods/search?gameId=")
                 .append(MINECRAFT_GAME_ID).append("&classId=").append(CLASS_MODS)
                 .append("&pageSize=").append(Math.max(1, Math.min(50, limit)))
@@ -210,18 +255,88 @@ public final class CurseForge {
         return out;
     }
 
+    /**
+     * 无 Key 时按「项目 ID / CurseForge 链接 / slug」定位单个项目。
+     *
+     * @return 定位不到时返回 null
+     */
+    public static Modrinth.Project lookupProject(String text) {
+        if (text == null) {
+            return null;
+        }
+        String query = text.trim();
+        if (query.isEmpty()) {
+            return null;
+        }
+        String id = null;
+        String slug = null;
+        if (query.matches("\\d{3,9}")) {
+            id = query;
+        } else {
+            java.util.regex.Matcher url = java.util.regex.Pattern
+                    .compile("curseforge\\.com/minecraft/(?:mc-mods|modpacks|texture-packs|worlds)/"
+                            + "([a-z0-9\\-_]+)")
+                    .matcher(query.toLowerCase(Locale.ROOT));
+            if (url.find()) {
+                slug = url.group(1);
+            } else if (query.matches("[a-z0-9][a-z0-9\\-_]{2,60}")
+                    && !query.contains(" ")) {
+                slug = query.toLowerCase(Locale.ROOT);
+            }
+        }
+        if (id == null && slug == null) {
+            return null;
+        }
+        try {
+            String url = id != null ? "https://api.cfwidget.com/" + id
+                    : "https://api.cfwidget.com/minecraft/mc-mods/" + slug;
+            String body = widgetGet(url);
+            Map<String, Object> project = Json.obj(Json.parse(body));
+            if (project == null) {
+                return null;
+            }
+            long projectId = Json.lng(project.get("id"), 0);
+            if (projectId <= 0) {
+                return null;
+            }
+            WIDGET_CACHE.put(projectId, project);
+            Modrinth.Project p = new Modrinth.Project();
+            p.source = "curseforge";
+            p.cfId = projectId;
+            p.id = String.valueOf(projectId);
+            p.slug = Json.str(project.get("slug"), p.id);
+            p.title = Json.str(project.get("title"), p.id);
+            p.description = stripHtml(Json.str(project.get("summary"), ""));
+            p.downloads = Json.lng(project.get("downloads"), 0);
+            p.projectType = "mod";
+            Map<String, Object> thumb = Json.obj(project.get("thumbnail"));
+            p.iconUrl = thumb == null ? null : Json.str(thumb.get("url"));
+            return p;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private static String briefMessage(Throwable t) {
+        String message = t == null ? "" : t.getMessage();
+        if (message == null || message.isEmpty()) {
+            return t == null ? "未知错误" : t.getClass().getSimpleName();
+        }
+        return message.length() > 120 ? message.substring(0, 120) + "…" : message;
+    }
+
     /** 某个项目适配当前环境的文件（新→旧），转成统一的 Version 结构。 */
     public static List<Modrinth.Version> files(String apiKey, long modId, String loader,
                                                String mcVersion) throws IOException {
+        if (apiKey == null || apiKey.trim().isEmpty()) {
+            try {
+                return filesFromWidget(modId, loader, mcVersion);
+            } catch (Exception e) {
+                // cfwidget 也失败时再试反代
+            }
+        }
         StringBuilder url = new StringBuilder(base(apiKey)).append("/mods/").append(modId).append("/files?")
                 .append("pageSize=50");
-        if (mcVersion != null && !mcVersion.isEmpty()) {
-            url.append("&gameVersion=").append(Modrinth.encode(mcVersion));
-        }
-        int loaderType = loaderType(loader);
-        if (loaderType > 0) {
-            url.append("&modLoaderType=").append(loaderType);
-        }
         String body = HttpUtil.getString(url.toString(), headers(apiKey));
         Map<String, Object> root = Json.obj(Json.parse(body));
         List<Object> data = root == null ? null : Json.list(root.get("data"));
@@ -229,9 +344,14 @@ public final class CurseForge {
         if (data == null) {
             return out;
         }
+        List<long[]> order = new ArrayList<long[]>();
         for (Object o : data) {
             Map<String, Object> m = Json.obj(o);
             if (m == null) {
+                continue;
+            }
+            List<Object> gameVersions = Json.list(m.get("gameVersions"));
+            if (!matchesGameVersions(gameVersions, loader, mcVersion)) {
                 continue;
             }
             Modrinth.Version v = new Modrinth.Version();
@@ -243,6 +363,7 @@ public final class CurseForge {
             v.fileName = Json.str(m.get("fileName"), v.id + ".jar");
             v.size = Json.lng(m.get("fileLength"), 0);
             v.fileUrl = Json.str(m.get("downloadUrl"), "");
+            v.gameVersions = join(gameVersions);
             List<Object> deps = Json.list(m.get("dependencies"));
             if (deps != null) {
                 for (Object d : deps) {
@@ -258,12 +379,237 @@ public final class CurseForge {
                 }
             }
             out.add(v);
+            order.add(new long[]{v.cfFileId});
         }
+        // CurseForge 不保证顺序：按文件 ID 倒序（越大越新）
+        sortNewestFirst(out);
         return out;
+    }
+
+    /** CurseForge 的 gameVersions 里同时含 MC 版本与加载器名（Forge/Fabric/NeoForge/Quilt）。 */
+    public static boolean matchesGameVersions(List<Object> gameVersions, String loader, String mcVersion) {
+        if (gameVersions == null || gameVersions.isEmpty()) {
+            return true;
+        }
+        boolean mcOk = mcVersion == null || mcVersion.isEmpty();
+        boolean loaderOk = loader == null || loader.isEmpty();
+        for (Object o : gameVersions) {
+            String value = String.valueOf(o);
+            if (!mcOk && value.equalsIgnoreCase(mcVersion)) {
+                mcOk = true;
+            }
+            if (!loaderOk && value.equalsIgnoreCase(loaderLabel(loader))) {
+                loaderOk = true;
+            }
+        }
+        return mcOk && loaderOk;
+    }
+
+    /** loader → CurseForge 的 gameVersions 标签。 */
+    public static String loaderLabel(String loader) {
+        if (loader == null) {
+            return "";
+        }
+        if ("forge".equalsIgnoreCase(loader)) {
+            return "Forge";
+        }
+        if ("fabric".equalsIgnoreCase(loader)) {
+            return "Fabric";
+        }
+        if ("quilt".equalsIgnoreCase(loader)) {
+            return "Quilt";
+        }
+        if ("neoforge".equalsIgnoreCase(loader)) {
+            return "NeoForge";
+        }
+        return loader;
+    }
+
+    private static String join(List<Object> values) {
+        StringBuilder sb = new StringBuilder();
+        for (Object value : values) {
+            if (sb.length() > 0) {
+                sb.append(' ');
+            }
+            sb.append(value);
+        }
+        return sb.toString();
+    }
+
+    private static void sortNewestFirst(List<Modrinth.Version> versions) {
+        java.util.Collections.sort(versions, new java.util.Comparator<Modrinth.Version>() {
+            @Override
+            public int compare(Modrinth.Version a, Modrinth.Version b) {
+                return Long.compare(b.cfFileId, a.cfFileId);
+            }
+        });
+    }
+
+    // ---------------------------------------------------------------- cfwidget 回退
+    //
+    // 没有 API Key 且公共反代被 Cloudflare 拦掉时，用 cfwidget 的公开 JSON：
+    //   https://api.cfwidget.com/<projectId>           项目信息 + 全部文件（含文件名/大小）
+    // 下载地址用 CurseForge CDN 的固定规则拼出来：
+    //   https://mediafilez.forgecdn.net/files/<id/1000>/<id%1000>/<fileName>
+
+    private static final Map<Long, Map<String, Object>> WIDGET_CACHE =
+            java.util.Collections.synchronizedMap(new java.util.HashMap<Long, Map<String, Object>>());
+
+    static Map<String, Object> widgetProject(long projectId) throws IOException {
+        Map<String, Object> cached = WIDGET_CACHE.get(projectId);
+        if (cached != null) {
+            return cached;
+        }
+        File cacheDir = Paths.cache();
+        File file = new File(cacheDir, "cf-project-" + projectId + ".json");
+        if (file.isFile() && file.length() > 0
+                && System.currentTimeMillis() - file.lastModified() < 24L * 3600 * 1000) {
+            try {
+                Map<String, Object> map = Json.obj(Json.parse(
+                        com.forgottenmelody.util.Text.readOrNull(file)));
+                if (map != null) {
+                    WIDGET_CACHE.put(projectId, map);
+                    return map;
+                }
+            } catch (Exception ignored) {
+                // 缓存坏了就重新拉
+            }
+        }
+        String body = widgetGet("https://api.cfwidget.com/" + projectId);
+        Map<String, Object> map = Json.obj(Json.parse(body));
+        if (map == null) {
+            throw new IOException("cfwidget 没有返回项目信息：" + projectId);
+        }
+        WIDGET_CACHE.put(projectId, map);
+        try {
+            if (!cacheDir.isDirectory()) {
+                cacheDir.mkdirs();
+            }
+            com.forgottenmelody.util.Text.write(file, body);
+        } catch (Exception ignored) {
+            // 缓存失败不影响使用
+        }
+        return map;
+    }
+
+    /**
+     * cfwidget 请求（带一次重试）。
+     *
+     * <p>大项目（JEI 这类有几千个文件）的 JSON 有 2–9 秒延迟，偶尔还会被限速；
+     * 失败时等一下重试一次，比直接报「搜索失败」友好得多。
+     */
+    static String widgetGet(String url) throws IOException {
+        IOException last = null;
+        for (int attempt = 0; attempt < 2; attempt++) {
+            try {
+                return HttpUtil.getStringWithUa(url, "ForgottenMelodyLauncher/10.0");
+            } catch (IOException e) {
+                last = e;
+                try {
+                    Thread.sleep(attempt == 0 ? 700L : 1500L);
+                } catch (InterruptedException interrupt) {
+                    Thread.currentThread().interrupt();
+                    break;
+                }
+            }
+        }
+        throw last == null ? new IOException("cfwidget 请求失败") : last;
+    }
+
+    /** 文件列表：来自 cfwidget 的 files[]。 */
+    static List<Modrinth.Version> filesFromWidget(long projectId, String loader, String mcVersion)
+            throws IOException {
+        Map<String, Object> project = widgetProject(projectId);
+        List<Object> files = Json.list(project.get("files"));
+        List<Modrinth.Version> out = new ArrayList<Modrinth.Version>();
+        if (files == null) {
+            return out;
+        }
+        for (Object o : files) {
+            Map<String, Object> m = Json.obj(o);
+            if (m == null) {
+                continue;
+            }
+            List<Object> versions = Json.list(m.get("versions"));
+            if (!matchesGameVersions(versions, loader, mcVersion)) {
+                continue;
+            }
+            Modrinth.Version v = new Modrinth.Version();
+            v.cfModId = projectId;
+            v.cfFileId = Json.lng(m.get("id"), 0);
+            v.id = String.valueOf(v.cfFileId);
+            v.name = Json.str(m.get("display"), v.id);
+            v.versionNumber = v.name;
+            v.fileName = Json.str(m.get("name"), v.id + ".jar");
+            v.size = Json.lng(m.get("filesize"), 0);
+            v.fileUrl = cdnUrl(v.cfFileId, v.fileName);
+            v.gameVersions = join(versions);
+            v.versionType = Json.str(m.get("type"), "release");
+            out.add(v);
+            if (out.size() >= 60) {
+                break;
+            }
+        }
+        sortNewestFirst(out);
+        return out;
+    }
+
+    /** CurseForge CDN 的固定规则地址。 */
+    public static String cdnUrl(long fileId, String fileName) {
+        long a = fileId / 1000;
+        long b = fileId % 1000;
+        return "https://mediafilez.forgecdn.net/files/" + a + "/" + b + "/"
+                + encodePath(Modrinth.sanitize(fileName == null ? fileId + ".jar" : fileName));
+    }
+
+    /** 备用 CDN 主机（mediafilez 不通时用）。 */
+    public static String cdnUrlEdge(long fileId, String fileName) {
+        long a = fileId / 1000;
+        long b = fileId % 1000;
+        return "https://edge.forgecdn.net/files/" + a + "/" + b + "/"
+                + encodePath(Modrinth.sanitize(fileName == null ? fileId + ".jar" : fileName));
+    }
+
+    /** 路径里的空格 / 非 ASCII 字符做百分号编码。 */
+    public static String encodePath(String name) {
+        try {
+            return java.net.URLEncoder.encode(name, "UTF-8").replace("+", "%20")
+                    .replace("%2B", "+");
+        } catch (Exception e) {
+            return name.replace(" ", "%20");
+        }
+    }
+
+    /** 用 cfwidget 把 projectId/fileId 解析成下载地址。 */
+    static FileRef resolveFromWidget(long projectId, long fileId) throws IOException {
+        Map<String, Object> project = widgetProject(projectId);
+        List<Object> files = Json.list(project.get("files"));
+        if (files != null) {
+            for (Object o : files) {
+                Map<String, Object> m = Json.obj(o);
+                if (m == null || Json.lng(m.get("id"), 0) != fileId) {
+                    continue;
+                }
+                FileRef ref = new FileRef();
+                ref.fileName = Json.str(m.get("name"), fileId + ".jar");
+                ref.size = Json.lng(m.get("filesize"), 0);
+                ref.url = cdnUrl(fileId, ref.fileName);
+                return ref;
+            }
+        }
+        throw new IOException("cfwidget 里没有这个文件：" + projectId + "/" + fileId);
     }
 
     /** 项目简介（HTML 粗清洗成纯文本）。 */
     public static String description(String apiKey, long modId) throws IOException {
+        if (apiKey == null || apiKey.trim().isEmpty()) {
+            try {
+                Map<String, Object> project = widgetProject(modId);
+                return stripHtml(Json.str(project.get("description"), ""));
+            } catch (Exception ignored) {
+                // 退到反代
+            }
+        }
         String body = HttpUtil.getString(base(apiKey) + "/mods/" + modId + "/description",
                 headers(apiKey));
         Map<String, Object> root = Json.obj(Json.parse(body));
@@ -333,7 +679,17 @@ public final class CurseForge {
      * @return 无 downloadUrl（作者禁用了第三方下载）时返回 null
      */
     public static FileRef resolve(String apiKey, long projectId, long fileId) throws IOException {
-        // 未填 Key 时自动走 api.curse.tools 公共反代（无需账号）
+        if (apiKey == null || apiKey.trim().isEmpty()) {
+            // 没有 Key：公共反代大概率被封，直接走 cfwidget + CDN
+            try {
+                FileRef ref = resolveFromWidget(projectId, fileId);
+                if (ref != null && ref.usable()) {
+                    return ref;
+                }
+            } catch (Exception ignored) {
+                // 再试一次反代
+            }
+        }
         String url = base(apiKey) + "/mods/" + projectId + "/files/" + fileId;
         String body = HttpUtil.getString(url, headers(apiKey));
         Map<String, Object> root = Json.obj(Json.parse(body));
@@ -345,7 +701,15 @@ public final class CurseForge {
         ref.url = Json.str(data.get("downloadUrl"));
         ref.fileName = Json.str(data.get("fileName"), String.valueOf(fileId));
         ref.size = Json.lng(data.get("fileLength"), 0);
-        return ref.usable() ? ref : null;
+        if (ref.usable()) {
+            return ref;
+        }
+        // 官方 API 也会把 downloadUrl 置空（作者关闭第三方下载）→ CDN 兜底
+        if (ref.fileName != null && !ref.fileName.isEmpty()) {
+            ref.url = cdnUrl(fileId, ref.fileName);
+            return ref;
+        }
+        return null;
     }
 
     /** 下载一个文件（依赖由调用方处理）。 */
@@ -360,7 +724,31 @@ public final class CurseForge {
             throw new IOException("无法创建目录：" + destDir);
         }
         File dest = new File(destDir, Modrinth.sanitize(fileName == null ? fileId + ".jar" : fileName));
-        HttpUtil.downloadToFile(url, dest, progress, cancel);
+        java.util.List<String> candidates = new java.util.ArrayList<String>();
+        candidates.add(url);
+        String cdn = cdnUrl(fileId, dest.getName());
+        String edge = cdnUrlEdge(fileId, dest.getName());
+        if (!candidates.contains(cdn)) {
+            candidates.add(cdn);
+        }
+        if (!candidates.contains(edge)) {
+            candidates.add(edge);
+        }
+        IOException lastError = null;
+        boolean ok = false;
+        for (String candidate : candidates) {
+            try {
+                HttpUtil.downloadToFile(candidate, dest, progress, cancel);
+                ok = true;
+                break;
+            } catch (IOException e) {
+                lastError = e;
+                dest.delete();
+            }
+        }
+        if (!ok) {
+            throw lastError == null ? new IOException("下载失败") : lastError;
+        }
         if (size > 0 && dest.length() != size) {
             dest.delete();
             throw new IOException("文件大小不符：" + dest.getName());

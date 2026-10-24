@@ -335,6 +335,47 @@ Java（含启动器下载的），可一键设默认或打开安装目录。2014
   微软雅黑等中文字体没有这个字形；改为 `RetroFrame` 里用 Java2D 画两条圆头线。
   同类风险符号一并替换：`✖/⚠/✔/✘` → `[X]/[!]/[OK]`、列表里的 `⚠` → 「（未完成）」前缀。
 
+**v10.0.0.0-beta.2：修好 CurseForge 下载 + 「切换版本」改名「版本管理」**
+
+### CurseForge 为什么装不上 / 装了模组加载失败
+
+查下来是**两个独立 bug** 叠加：
+
+1. **公共反代已经死了**：没有填 API Key 时启动器走 `api.curse.tools` 反代，
+   该域名现在被 Cloudflare 拦（**HTTP 403**）→ CF 搜索、文件列表、下载地址解析**全线失败**。
+   现在改用 **cfwidget**（`api.cfwidget.com`，公开 JSON：项目信息 + 全部文件 + 文件名/大小）
+   拼 CurseForge CDN 的固定规则地址
+   `https://mediafilez.forgecdn.net/files/<id/1000>/<id%1000>/<文件名>`
+   （`edge.forgecdn.net` 作为备用），**无需 Key** 就能搜索（粘 ID / 链接 / slug）、
+   列文件、下载；官方 API Key 路径保持不变。项目 JSON 会缓存 24 小时，避免重复拉 2–9 MB。
+2. **文件列表根本没按版本过滤**（这才是「下载了但进游戏加载失败」的元凶）：
+   CurseForge 的 `/mods/{id}/files` 端点**不支持** `gameVersion` / `modLoaderType` 参数，
+   我们却把参数拼上去了 → 返回的是该项目**所有版本**的文件，`newest()` 取第一个，
+   于是一个 1.20.1 Forge 整合包可能被塞进 **1.12.2** 或 **Fabric** 的 jar。
+   现在统一用文件自带的 `gameVersions`（`["1.20.1","Forge"]`）做客户端过滤 + 按文件 ID 倒序；
+   实测 JEI：`1.20.1/forge → 60 个全是 1.20.1 Forge`、`1.12.2 → 29 个全是 1.12.2`、
+   `neoforge 1.20.1 → 0 个`（不会乱塞）。
+
+顺手加固：
+- 下载地址会先后尝试 `mediafilez` 与 `edge` 两个 CDN，失败自动换；
+- `cf-files.json` 缓存只接受看起来是文件（`.jar/.zip/.mrpack/…`）的地址，坏链接直接丢弃；
+- CF 搜索失败且没填 Key 时，界面**自动切到 Modrinth 搜索**并提示原因，不再卡住；
+- **当前版本信息缺失**时（老版本留下的整合包只剩实例目录），
+  `Mods.mcVersionOf/loaderOf` 会依次退回「安装记录 → 版本元数据 → 从实例 mods 里的 jar 投票推断」，
+  以前这里返回 null 会导致过滤器失效，又绕回「装错版本」的老问题。
+
+### 界面文案
+
+现代界面的「切换版本」按钮改名为 **「版本管理」**，相关提示（校验/修复、实例设置、下载版本）
+也全部同步；2014 界面同样改口。
+
+### 验证
+
+- `LauncherTest` **156 项**（新增 8 项 CF 版本过滤 / CDN 地址 / 坏链接识别）+ selftest 全绿；
+- `SafetyTest` 沙盘 98 项、真实整合包 105 项全绿；
+- 新增 `tools/CurseForgeLiveTest.java`（`CF_LIVE=1` 才联网）：实测 JEI
+  `搜索 1 个 / 60 个文件全适配 1.20.1 forge / 下载 6.89 MB / 合法 jar，loader=Forge，provides=[jei]`。
+
 **v10.0.0.0 测试版：全量 bug 排查（一次修 10 类问题）**
 
 > 版本号跳到 **v10.0.0.0**，这是正式版之前的**测试版**：
@@ -1347,8 +1388,8 @@ WINDOWS_JRE=/path/to/win-jre ./scripts/wine-smoke.sh 1.5   # 150% 缩放（1366�
 
 | 发行形态 | 实测体积 |
 | --- | --- |
-| 单文件 EXE（内嵌 JAR + DLL） | **751,628 B（734 KB）**** |
-| Linux（jar + `.so.deflate` + run.sh） | **684,737 B（669 KB）**** |
+| 单文件 EXE（内嵌 JAR + DLL） | **756,356 B（739 KB）**** |
+| Linux（jar + `.so.deflate` + run.sh） | **689,465 B（673 KB）**** |
 两种都在 1 MB 预算内（白皮书硬性目标）。
 
 > 说明：v4.6–v4.7 曾提供「自带 JRE」与「GraalVM 原生」两种发行版，实测体积/构建成本都不划算

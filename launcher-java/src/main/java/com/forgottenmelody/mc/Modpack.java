@@ -805,6 +805,12 @@ public final class Modpack {
                 BulkDownload.Item item = new BulkDownload.Item(ref.url, dest, ref.size, null);
                 item.label = ref.fileName;
                 item.checkJar = true;
+                // mediafilez 不通时换 edge CDN 再试
+                long ids0 = wanted.get(i)[1];
+                String edge = CurseForge.cdnUrlEdge(ids0, ref.fileName);
+                if (edge != null && !edge.equals(ref.url)) {
+                    item.candidates.add(edge);
+                }
                 items.add(item);
             }
             reuseFromSiblingInstances(items, result.instanceDir, baseIdOf(result.packId), l);

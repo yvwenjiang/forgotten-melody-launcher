@@ -82,7 +82,7 @@ public final class MainFrame extends JFrame {
     private final SurfaceButton launchButton =
             new SurfaceButton("启动游戏", "请先选择已安装版本", Glyphs.PLAY, false);
     private final SurfaceButton versionsButton =
-            new SurfaceButton("切换版本", "正在读取版本…", Glyphs.VERSIONS, false, true);
+            new SurfaceButton("版本管理", "正在读取版本…", Glyphs.VERSIONS, false, true);
     private final SurfaceButton settingsButton =
             new SurfaceButton("启动设置", "Java、内存与下载", Glyphs.SETTINGS, false, true);
 
@@ -691,17 +691,17 @@ public final class MainFrame extends JFrame {
                         }
                         if (!broken.isEmpty()) {
                             log("发现 " + broken.size() + " 个未完成安装的版本：" + broken
-                                    + "（可在「切换版本 → 校验/修复」补齐）");
+                                    + "（可在「版本管理 → 校验/修复」补齐）");
                         }
                         versionsButton.setHint(local.isEmpty()
                                 ? "尚未安装任何版本" : local.size() + " 个版本已安装"
                                         + (broken.isEmpty() ? "" : " · " + broken.size() + " 个待修复"));
                         updateLaunchHint();
                         if (local.isEmpty() && !broken.isEmpty()) {
-                            setStatus("有 " + broken.size() + " 个版本未完成安装，请打开「切换版本」校验修复",
+                            setStatus("有 " + broken.size() + " 个版本未完成安装，请打开「版本管理」校验修复",
                                     Theme.STATUS_BUSY);
                         } else if (local.isEmpty()) {
-                            setStatus("未找到已安装版本，请打开「切换版本」下载",
+                            setStatus("未找到已安装版本，请打开「版本管理」下载",
                                     Theme.STATUS_BUSY);
                         } else {
                             setStatus("已安装 " + local.size() + " 个版本 · " + dir.getName(),
@@ -848,7 +848,7 @@ public final class MainFrame extends JFrame {
             log("使用 Java " + prep.java.major + "（" + prep.java.vendor + "）：" + prep.java.path);
         }
         if (report.hasError()) {
-            String hint = "\n\n可在「切换版本 → 实例设置」中为该版本单独指定 Java。";
+            String hint = "\n\n可在「版本管理 → 实例设置」中为该版本单独指定 Java。";
             if (report.overrideable()) {
                 endBusy();
                 boolean go = ConfirmDialog.ask(this, "兼容性检查未通过",
