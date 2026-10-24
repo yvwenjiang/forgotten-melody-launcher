@@ -796,6 +796,31 @@ public class LauncherTest {
                 "中文简介不会被再翻译");
         check(com.forgottenmelody.mc.Translator.toChinese("   ") == null, "空文本不翻译");
 
+        // ---- 翻页状态机（修「翻页只更新一半 / 页 2 又回到页 1」） ----
+        com.forgottenmelody.mc.Pager pager = new com.forgottenmelody.mc.Pager(20);
+        pager.reset(true);
+        check(pager.page() == 0 && pager.offset() == 0 && !pager.canPrev(),
+                "翻页初始状态：第 1 页、没有上一页");
+        pager.onResult(20);
+        check(pager.canNext(), "返回满一页时「下一页」可用");
+        int pageAfter = pager.turn(1);
+        check(pageAfter == 1 && pager.offset() == 20, "翻到第 2 页，偏移量 20");
+        check(pager.isRecommend(), "翻页保持「推荐」模式（不会变成关键词搜索）");
+        pager.onResult(5);
+        check(!pager.canNext(), "第 2 页不足一页时没有下一页");
+        int stayed = pager.turn(1);
+        check(stayed == 1, "没有下一页时点「下一页」页码不变");
+        pager.reset(false);
+        check(pager.page() == 0 && pager.offset() == 0 && !pager.isRecommend(),
+                "重新搜索回到第 1 页并切到关键词模式");
+        pager.onResult(20);
+        pager.turn(1);
+        pager.onResult(0);
+        check(pager.recoverFromEmpty() && pager.page() == 0,
+                "翻到空页会自动退回上一页");
+        check(!pager.recoverFromEmpty(), "已经在第 1 页时不会继续退回");
+        check(pager.label().equals("第 1 页"), "页码文案正确");
+
         System.out.println("\n全部通过：" + passed + " 项");
     }
 }

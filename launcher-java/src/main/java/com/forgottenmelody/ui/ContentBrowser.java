@@ -58,10 +58,11 @@ final class ContentBrowser extends JPanel {
 
     private volatile boolean busy;
     private int detailToken;
-    /** 当前页码（0 开始）与每页条数。 */
-    private int page;
-    private static final int PAGE_SIZE = 25;
-    private boolean hasNextPage;
+    /** 正在翻页（避免 search() 把页码重置回 0）。 */
+    private boolean pagingInProgress;
+    /** 翻页状态。 */
+    private final com.forgottenmelody.mc.Pager pager =
+            new com.forgottenmelody.mc.Pager(25);
 
     ContentBrowser(File instanceDir, String mcVersion, ConfigStore config,
                    String projectType, String targetDirName, String label) {
@@ -226,20 +227,25 @@ final class ContentBrowser extends JPanel {
         if (busy) {
             return;
         }
-        int target = page + delta;
-        if (target < 0 || (delta > 0 && !hasNextPage)) {
+        int before = pager.page();
+        if (pager.turn(delta) == before) {
             return;
         }
-        page = target;
-        search(false);
+        pagingInProgress = true;
+        try {
+            search(pager.isRecommend());
+        } finally {
+            pagingInProgress = false;
+        }
     }
 
     private void search(boolean recommend) {
         if (busy) {
             return;
         }
-        if (!recommend) {
-            page = 0;
+        // 只有新搜索（关键词/版本变化）才回到第 1 页；翻页时保留当前页
+        if (!pagingInProgress) {
+            pager.reset(recommend);
         }
         final boolean wantsCurated = recommend;
         final String text = recommend ? "" : query.getText().trim();
@@ -252,20 +258,23 @@ final class ContentBrowser extends JPanel {
             public void run() {
                 List<Modrinth.Project> found;
                 String error = null;
+                int liveCount = 0;
                 try {
                     found = Modrinth.searchType(projectType, text, null, mc,
-                            Modrinth.Sort.DOWNLOADS, PAGE_SIZE, page * PAGE_SIZE);
-                    if (wantsCurated) {
+                            Modrinth.Sort.DOWNLOADS, pager.pageSize(), pager.offset());
+                    liveCount = found.size();
+                    if (wantsCurated && pager.page() == 0) {
                         // 推荐页：精选（Faithful / 光影 / Fresh Animations…）+ 下载量排行
                         found = com.forgottenmelody.mc.Recommendations.merge(
                                 com.forgottenmelody.mc.Recommendations.curated(projectType, 20),
-                                found, PAGE_SIZE + 20);
+                                found, pager.pageSize() + 20);
                     }
                 } catch (Exception e) {
                     found = new ArrayList<Modrinth.Project>();
                     error = e.getMessage();
                 }
                 final List<Modrinth.Project> result = found;
+                final int live = liveCount;
                 final String fail = error;
                 SwingUtilities.invokeLater(new Runnable() {
                     @Override
@@ -281,10 +290,25 @@ final class ContentBrowser extends JPanel {
                             }
                         }
                         IconCache.prefetch(icons, 44);
-                        hasNextPage = result.size() >= PAGE_SIZE;
-                        pageLabel.setText("第 " + (page + 1) + " 页");
-                        prevPageButton.setEnabled(page > 0);
-                        nextPageButton.setEnabled(hasNextPage);
+                        if (result.isEmpty() && pager.page() > 0) {
+                            pager.recoverFromEmpty();
+                            SwingUtilities.invokeLater(new Runnable() {
+                                @Override
+                                public void run() {
+                                    pagingInProgress = true;
+                                    try {
+                                        search(recommend);
+                                    } finally {
+                                        pagingInProgress = false;
+                                    }
+                                }
+                            });
+                            return;
+                        }
+                        pager.onResult(live);
+                        pageLabel.setText(pager.label());
+                        prevPageButton.setEnabled(pager.canPrev());
+                        nextPageButton.setEnabled(pager.canNext());
                         status.setText(result.isEmpty()
                                 ? (fail == null ? "没有找到" + label : "搜索失败：" + fail)
                                 : (recommend ? "热门推荐 · " : "")

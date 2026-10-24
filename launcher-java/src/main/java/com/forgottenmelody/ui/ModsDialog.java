@@ -94,10 +94,14 @@ public final class ModsDialog extends JDialog {
     private javax.swing.JSplitPane searchSplit;
     private final java.util.List<Modrinth.Project> resultIndex = new ArrayList<Modrinth.Project>();
     private volatile int searchOffset;
-    /** 当前页码（从 0 开始）。 */
-    private volatile int searchPage;
     /** 每页条数。 */
     private static final int PAGE_SIZE = 20;
+    /** 正在翻页：翻页时 performSearch 不能把页码重置回 1。 */
+    private boolean searchPaging;
+
+    /** 翻页状态（推荐 / 关键词搜索共用，模式随页面保持）。 */
+    private final com.forgottenmelody.mc.Pager pager =
+            new com.forgottenmelody.mc.Pager(PAGE_SIZE);
     private volatile int searchToken;
     private volatile int versionToken;
     private volatile boolean canLoadMore;
@@ -111,8 +115,8 @@ public final class ModsDialog extends JDialog {
     private final JButton packPrevButton = Skin.button("‹", false);
     private final JButton packNextButton = Skin.button("›", false);
     private final JLabel packPageLabel = Skin.muted("1/1", 10.5f);
-    private int packPage;
-    private boolean packHasNext;
+    private final com.forgottenmelody.mc.Pager packPager =
+            new com.forgottenmelody.mc.Pager(PAGE_SIZE);
     private final JButton packOnlineButton = Skin.button("下载并安装", false);
     private final DefaultListModel<Modrinth.Project> packModel =
             new DefaultListModel<Modrinth.Project>();
@@ -1013,23 +1017,28 @@ public final class ModsDialog extends JDialog {
         if (busy) {
             return;
         }
-        searchPage = 0;
+        pager.reset(false);
         searchOffset = 0;
         performSearch(false, false);
     }
 
-    /** 翻页：-1 上一页，+1 下一页。 */
+    /** 翻页：-1 上一页，+1 下一页（保持当前是「推荐」还是「关键词搜索」）。 */
     private void goPage(int delta) {
         if (busy) {
             return;
         }
-        int target = searchPage + delta;
-        if (target < 0 || (delta > 0 && !canLoadMore)) {
+        int before = pager.page();
+        int after = pager.turn(delta);
+        if (after == before) {
             return;
         }
-        searchPage = target;
-        searchOffset = target * PAGE_SIZE;
-        performSearch(false, false);
+        searchOffset = pager.offset();
+        searchPaging = true;
+        try {
+            performSearch(false, pager.isRecommend());
+        } finally {
+            searchPaging = false;
+        }
     }
 
     /** 打开页签时展示热门推荐（按下载量排序），已有结果时不打扰。 */
@@ -1037,6 +1046,7 @@ public final class ModsDialog extends JDialog {
         if (busy || !resultModel.isEmpty()) {
             return;
         }
+        pager.reset(true);
         performSearch(false, true);
     }
 
@@ -1120,18 +1130,22 @@ public final class ModsDialog extends JDialog {
      */
     private void performSearch(final boolean append, final boolean recommend) {
         final String text = recommend ? "" : query.getText().trim();
-        if (!recommend && text.isEmpty()) {
+        if (!recommend && text.isEmpty() && pager.page() == 0) {
             loadRecommendations();
             return;
+        }
+        if (!append && !searchPaging) {
+            pager.reset(recommend);
         }
         final boolean filter = filterToggle.isSelected();
         final String loader = filter ? Mods.loaderOf(gameDir, versionId) : null;
         final String mc = targetMcVersion();
         final Modrinth.Sort sort = recommend ? Modrinth.Sort.DOWNLOADS
                 : (Modrinth.Sort) sortCombo.getSelectedItem();
-        final int offset = append ? searchOffset : searchPage * PAGE_SIZE;
+        final int offset = append ? searchOffset : pager.offset();
         final boolean cf = curseforge();
-        final boolean curated = recommend;
+        // 精选清单只在第 1 页合并，避免第 2 页又重复一遍（这就是「只更新一半」的原因）
+        final boolean curated = recommend && pager.page() == 0;
         final int token = ++searchToken;
         setBusy(true, recommend ? "正在加载热门推荐…"
                 : (append ? "正在加载更多…" : "正在搜索 " + text + " …"));
@@ -1175,6 +1189,7 @@ public final class ModsDialog extends JDialog {
                     }
                 }
                 final List<Modrinth.Project> result = found;
+                final int liveCount = found.size();
                 final String fail = error;
                 final boolean isRecommend = recommend;
                 final boolean fallback = fellBack;
@@ -1206,11 +1221,29 @@ public final class ModsDialog extends JDialog {
                             }
                         }
                         IconCache.prefetch(icons, 44);
-                        searchOffset = resultIndex.size();
-                        canLoadMore = result.size() >= PAGE_SIZE;
-                        pageLabel.setText("第 " + (searchPage + 1) + " 页");
-                        prevPageButton.setEnabled(searchPage > 0);
-                        nextPageButton.setEnabled(canLoadMore);
+                        if (result.isEmpty() && pager.page() > 0) {
+                            // 翻过头了：自动退回上一页，别让玩家看到空白列表
+                            pager.recoverFromEmpty();
+                            searchOffset = pager.offset();
+                            SwingUtilities.invokeLater(new Runnable() {
+                                @Override
+                                public void run() {
+                                    searchPaging = true;
+                                    try {
+                                        performSearch(false, isRecommend);
+                                    } finally {
+                                        searchPaging = false;
+                                    }
+                                }
+                            });
+                            return;
+                        }
+                        pager.onResult(liveCount);
+                        searchOffset = pager.offset() + PAGE_SIZE;
+                        canLoadMore = pager.canNext();
+                        pageLabel.setText(pager.label());
+                        prevPageButton.setEnabled(pager.canPrev());
+                        nextPageButton.setEnabled(pager.canNext());
                         if (fallback) {
                             sourceCombo.setSelectedIndex(0);
                             appendPack("CurseForge 搜索需要 API Key（设置里可填），已自动改用 Modrinth 搜索");
@@ -1806,13 +1839,20 @@ public final class ModsDialog extends JDialog {
         if (packBusy) {
             return;
         }
-        int target = packPage + delta;
-        if (target < 0 || (delta > 0 && !packHasNext)) {
+        int before = packPager.page();
+        if (packPager.turn(delta) == before) {
             return;
         }
-        packPage = target;
-        searchPacks(packQuery.getText().trim());
+        packPaging = true;
+        try {
+            searchPacks(packQuery.getText().trim());
+        } finally {
+            packPaging = false;
+        }
     }
+
+    /** 正在翻页（searchPacks 不重置页码）。 */
+    private boolean packPaging;
 
     private void searchPacks(String query) {
         if (packBusy) {
@@ -1821,8 +1861,8 @@ public final class ModsDialog extends JDialog {
         packBusy = true;
         final String text = query == null ? "" : query;
         final boolean recommend = text.isEmpty();
-        if (recommend) {
-            packPage = 0;
+        if (!packPaging) {
+            packPager.reset(recommend);
         }
         packSearchButton.setEnabled(false);
         packOnlineHint.setText(recommend ? "正在加载热门整合包推荐…" : "正在搜索整合包…");
@@ -1831,30 +1871,44 @@ public final class ModsDialog extends JDialog {
             public void run() {
                 java.util.List<Modrinth.Project> found;
                 String error = null;
+                int liveCount = 0;
                 try {
                     found = Modrinth.searchType("modpack", text, null, null,
-                            Modrinth.Sort.DOWNLOADS, PAGE_SIZE, packPage * PAGE_SIZE);
-                    if (recommend) {
+                            Modrinth.Sort.DOWNLOADS, packPager.pageSize(), packPager.offset());
+                    liveCount = found.size();
+                    if (recommend && packPager.page() == 0) {
                         // 推荐整合包：精选（Fabulously Optimized / ATM9 / RLCraft…）+ 下载量排行
                         found = com.forgottenmelody.mc.Recommendations.merge(
                                 com.forgottenmelody.mc.Recommendations.curated("modpack", 12),
-                                found, PAGE_SIZE + 12);
+                                found, packPager.pageSize() + 12);
                     }
                 } catch (Exception e) {
                     found = new ArrayList<Modrinth.Project>();
                     error = brief(e.getMessage());
                 }
                 final java.util.List<Modrinth.Project> result = found;
+                final int live = liveCount;
+                final boolean packRecommend = recommend;
                 final String fail = error;
                 SwingUtilities.invokeLater(new Runnable() {
                     @Override
                     public void run() {
                         packBusy = false;
                         packSearchButton.setEnabled(true);
-                        packHasNext = result.size() >= PAGE_SIZE;
-                        packPageLabel.setText((packPage + 1) + (packHasNext ? "/…" : "/" + (packPage + 1)));
-                        packPrevButton.setEnabled(packPage > 0);
-                        packNextButton.setEnabled(packHasNext);
+                        if (result.isEmpty() && packPager.page() > 0) {
+                            packPager.recoverFromEmpty();
+                            SwingUtilities.invokeLater(new Runnable() {
+                                @Override
+                                public void run() {
+                                    searchPacks(packQuery.getText().trim());
+                                }
+                            });
+                            return;
+                        }
+                        packPager.onResult(live);
+                        packPageLabel.setText("第 " + (packPager.page() + 1) + " 页");
+                        packPrevButton.setEnabled(packPager.canPrev());
+                        packNextButton.setEnabled(packPager.canNext());
                         packModel.clear();
                         for (Modrinth.Project p : result) {
                             packModel.addElement(p);
@@ -2063,8 +2117,8 @@ public final class ModsDialog extends JDialog {
                 refreshButton.setEnabled(!value);
                 updateButton.setEnabled(!value);
                 depsButton.setEnabled(!value);
-                prevPageButton.setEnabled(!value && searchPage > 0);
-                nextPageButton.setEnabled(!value && canLoadMore);
+                prevPageButton.setEnabled(!value && pager.canPrev());
+                nextPageButton.setEnabled(!value && pager.canNext());
                 sortCombo.setEnabled(!value);
                 sourceCombo.setEnabled(!value);
                 filterToggle.setEnabled(!value);
