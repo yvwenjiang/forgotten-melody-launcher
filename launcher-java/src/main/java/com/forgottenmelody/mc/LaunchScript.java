@@ -337,6 +337,6 @@ public final class LaunchScript {
     }
 
     private static String version() {
-        return "5.19.0";
+        return "10.0.0.0";
     }
 }

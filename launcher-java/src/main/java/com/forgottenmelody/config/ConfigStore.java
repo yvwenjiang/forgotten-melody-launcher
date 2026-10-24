@@ -76,33 +76,23 @@ public final class ConfigStore {
         if (dir != null && !dir.isDirectory() && !dir.mkdirs()) {
             return;
         }
-        BufferedWriter writer = null;
-        try {
-            writer = new BufferedWriter(new OutputStreamWriter(new FileOutputStream(file), StandardCharsets.UTF_8));
-            for (Map.Entry<String, Map<String, String>> section : sections.entrySet()) {
-                writer.write("[" + section.getKey() + "]");
-                writer.newLine();
-                for (Map.Entry<String, String> kv : section.getValue().entrySet()) {
-                    writer.write(kv.getKey() + "=" + kv.getValue());
-                    writer.newLine();
-                }
-                writer.newLine();
+        StringBuilder sb = new StringBuilder();
+        for (Map.Entry<String, Map<String, String>> section : sections.entrySet()) {
+            sb.append('[').append(section.getKey()).append("]\n");
+            for (Map.Entry<String, String> kv : section.getValue().entrySet()) {
+                sb.append(kv.getKey()).append('=').append(kv.getValue()).append('\n');
             }
-            writer.flush();
+            sb.append('\n');
+        }
+        try {
+            // 原子写：写一半断电也不会把配置文件写坏
+            com.forgottenmelody.util.Text.write(file, sb.toString());
         } catch (IOException ignored) {
             // 写配置失败不影响主流程。
-        } finally {
-            if (writer != null) {
-                try {
-                    writer.close();
-                } catch (IOException ignored) {
-                    // 忽略关闭异常。
-                }
-            }
         }
     }
 
-    private String get(String section, String key, String def) {
+    private synchronized String get(String section, String key, String def) {
         Map<String, String> m = sections.get(section);
         if (m == null) {
             return def;
@@ -111,7 +101,7 @@ public final class ConfigStore {
         return v == null ? def : v;
     }
 
-    private void put(String section, String key, String value) {
+    private synchronized void put(String section, String key, String value) {
         Map<String, String> m = sections.get(section);
         if (m == null) {
             m = new LinkedHashMap<String, String>();

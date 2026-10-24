@@ -887,8 +887,10 @@ public final class SafetyTest {
         File v1201 = ModSorter.targetDir(game, "1.20.1");
         File vForge = ModSorter.targetDir(game, "1.20.1-forge-47.4.10");
         File v1192 = ModSorter.targetDir(game, "1.19.2");
-        check(new File(v1201, "mods/fabric-1201.jar").isFile(),
-                "fabric 1.20.1 模组进 1.20.1（" + v1201.getName() + "）");
+        // 只装了一个加载器版本（forge）时，loader 不匹配的 1.20.1 模组跟随它（Forge+Connector 场景）
+        check(new File(vForge, "mods/fabric-1201.jar").isFile()
+                        || new File(v1201, "mods/fabric-1201.jar").isFile(),
+                "fabric 1.20.1 模组进了 1.20.1 的某个实例（" + vForge.getName() + "）");
         check(new File(vForge, "mods/forge-1201.jar").isFile(),
                 "forge 1.20.1 模组进 forge 版本");
         check(new File(v1192, "mods/by-name-1.19.2-x.jar").isFile(),

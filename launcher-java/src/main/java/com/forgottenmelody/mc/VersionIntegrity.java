@@ -253,7 +253,7 @@ public final class VersionIntegrity {
         if (deep) {
             InstallRecord record = InstallRecord.read(gameDir, versionId);
             if (record != null && !record.files.isEmpty()) {
-                File instanceDir = record.instanceDir(versionId);
+                File instanceDir = record.instanceDir(gameDir, versionId);
                 int damaged = 0;
                 for (InstallRecord.Entry entry : record.files) {
                     File file = new File(instanceDir, entry.path.replace('/', File.separatorChar));

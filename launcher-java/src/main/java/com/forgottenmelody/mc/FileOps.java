@@ -82,21 +82,33 @@ public final class FileOps {
         }
         InputStream in = null;
         OutputStream out = null;
+        // 先写 .part 再改名：复制到一半崩溃/被杀，也不会留下「看起来正常但内容残缺」的模组
+        File tmp = new File(target.getAbsolutePath() + ".part");
         try {
             in = new FileInputStream(source);
-            out = new FileOutputStream(target);
+            out = new FileOutputStream(tmp);
             byte[] buffer = new byte[256 * 1024];
             int read;
             while ((read = in.read(buffer)) > 0) {
                 out.write(buffer, 0, read);
             }
-            return true;
+            out.flush();
         } catch (IOException e) {
-            target.delete();
+            closeQuietly(in);
+            closeQuietly(out);
+            tmp.delete();
             return false;
         } finally {
             closeQuietly(in);
             closeQuietly(out);
+        }
+        try {
+            java.nio.file.Files.move(tmp.toPath(), target.toPath(),
+                    java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            return true;
+        } catch (Exception e) {
+            tmp.delete();
+            return false;
         }
     }
 

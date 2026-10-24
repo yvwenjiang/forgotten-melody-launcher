@@ -65,7 +65,9 @@ import java.util.concurrent.ThreadFactory;
  */
 public final class MainFrame extends JFrame {
 
-    private static final String TITLE = "忘却的旋律启动器 · 大肥鱼";
+    private static final String TITLE = "忘却的旋律启动器 v"
+            + MinecraftLauncher.LAUNCHER_UI_VERSION + " " + MinecraftLauncher.LAUNCHER_CHANNEL
+            + " · 大肥鱼";
     private static final int WINDOW_W = 945;
     private static final int WINDOW_H = 582;
 
@@ -124,6 +126,7 @@ public final class MainFrame extends JFrame {
         // 启动即后台扫描本机 Java：真正点「启动游戏」时不必再等探测（避免界面卡顿）。
         JavaRuntime.warmUp();
         log("忘却的旋律启动器 v" + MinecraftLauncher.LAUNCHER_UI_VERSION
+                + "（" + MinecraftLauncher.LAUNCHER_CHANNEL + "，v10.0.0.0 正式版之前）"
                 + " · by 大肥鱼 · 下载/安装最快 · 每一步严格校验");
         loadConfig();
         refreshAccounts();
@@ -373,8 +376,8 @@ public final class MainFrame extends JFrame {
         JLabel brand = Theme.label("忘却的旋律",
                 Theme.font(Font.BOLD, 12.5f), new Color(240, 235, 228));
         left.add(brand);
-        JLabel ver = Theme.label("Launcher " + MinecraftLauncher.LAUNCHER_VERSION, 10.5f,
-                new Color(200, 194, 186));
+        JLabel ver = Theme.label("v" + MinecraftLauncher.LAUNCHER_UI_VERSION + " "
+                + MinecraftLauncher.LAUNCHER_CHANNEL, 10.5f, new Color(200, 194, 186));
         left.add(ver);
         FlatButton refresh = new FlatButton("", Glyphs.REFRESH, false);
         refresh.setToolTipText("刷新版本列表");

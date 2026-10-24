@@ -252,6 +252,32 @@ public final class InstallRecord {
         return new File(Paths.instances(), id);
     }
 
+    /**
+     * 实例目录（考虑用户在启动器里重命名过的实例文件夹 / 自定义实例路径）。
+     *
+     * <p>不查 {@code [instance]} 映射的话，重命名过实例再点「修复」会把文件补到
+     * 旧路径，等于白修、还会多出一个空目录。
+     */
+    public File instanceDir(File gameDir, String versionId) {
+        String id = versionId == null || versionId.isEmpty() ? this.versionId : versionId;
+        String mapped = null;
+        try {
+            mapped = new com.forgottenmelody.config.ConfigStore().getInstanceDir(id);
+        } catch (Throwable ignored) {
+            // 读配置失败就退回默认路径
+        }
+        if (mapped != null && !mapped.trim().isEmpty()) {
+            File dir = new File(mapped.trim());
+            if (dir.isAbsolute()) {
+                return dir;
+            }
+            if (gameDir != null) {
+                return new File(gameDir, mapped.trim());
+            }
+        }
+        return new File(Paths.instances(), id);
+    }
+
     /** 记录的原始整合包在缓存里的副本（可能已被清理）。 */
     public File cachedPack() {
         if (packCache == null || packCache.isEmpty()) {

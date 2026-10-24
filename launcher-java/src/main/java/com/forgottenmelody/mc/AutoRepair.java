@@ -438,7 +438,7 @@ public final class AutoRepair {
      */
     private static void restorePackFiles(File gameDir, String versionId, InstallRecord record,
                                          Listener l, Report report) {
-        File instanceDir = record.instanceDir(versionId);
+        File instanceDir = record.instanceDir(gameDir, versionId);
         if (instanceDir == null || !instanceDir.isDirectory()) {
             report.steps.add(new Step("整合包环境", false, "实例目录不存在：" + instanceDir));
             return;

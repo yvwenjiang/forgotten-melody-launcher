@@ -151,21 +151,11 @@ public final class AccountStore {
         if (dir != null && !dir.isDirectory() && !dir.mkdirs()) {
             return;
         }
-        BufferedWriter writer = null;
         try {
-            writer = new BufferedWriter(new OutputStreamWriter(new FileOutputStream(file), StandardCharsets.UTF_8));
-            writer.write(toJson());
-            writer.flush();
+            // 原子写：账号/令牌写一半崩溃也不会把账号文件弄坏
+            com.forgottenmelody.util.Text.write(file, toJson());
         } catch (IOException ignored) {
             // 写账号文件失败不影响主流程。
-        } finally {
-            if (writer != null) {
-                try {
-                    writer.close();
-                } catch (IOException ignored) {
-                    // 忽略关闭异常。
-                }
-            }
         }
     }
 

@@ -230,8 +230,37 @@ public final class InstanceLayoutDialog extends JDialog {
                             + "无法判断的留在原地。", true).setVisible(true);
             return;
         }
-        final java.util.List<com.forgottenmelody.mc.ModSorter.Plan> plans =
-                com.forgottenmelody.mc.ModSorter.plan(gameDir, new File(gameDir, "mods"));
+        sortButton.setEnabled(false);
+        status.setText("正在读取模组声明的版本信息…");
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                final java.util.List<com.forgottenmelody.mc.ModSorter.Plan> plans;
+                try {
+                    plans = com.forgottenmelody.mc.ModSorter.plan(gameDir, new File(gameDir, "mods"));
+                } catch (Throwable t) {
+                    javax.swing.SwingUtilities.invokeLater(new Runnable() {
+                        @Override
+                        public void run() {
+                            sortButton.setEnabled(true);
+                            status.setText("读取失败：" + t);
+                        }
+                    });
+                    return;
+                }
+                javax.swing.SwingUtilities.invokeLater(new Runnable() {
+                    @Override
+                    public void run() {
+                        previewSort(plans);
+                    }
+                });
+            }
+        }, "mod-sort-plan").start();
+    }
+
+    /** 在 EDT 上展示分流预览并执行。 */
+    private void previewSort(final java.util.List<com.forgottenmelody.mc.ModSorter.Plan> plans) {
+        sortButton.setEnabled(true);
         if (plans.isEmpty()) {
             status.setText("共享 mods 目录里没有可分流的模组");
             return;
@@ -250,21 +279,44 @@ public final class InstanceLayoutDialog extends JDialog {
             return;
         }
         sortButton.setEnabled(false);
-        final int moved = com.forgottenmelody.mc.ModSorter.apply(gameDir, plans,
-                new com.forgottenmelody.mc.ModSorter.Listener() {
+        status.setText("正在分流…");
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                final int moved;
+                try {
+                    moved = com.forgottenmelody.mc.ModSorter.apply(gameDir, plans,
+                            new com.forgottenmelody.mc.ModSorter.Listener() {
+                                @Override
+                                public void log(final String message) {
+                                    SwingUtilities.invokeLater(new Runnable() {
+                                        @Override
+                                        public void run() {
+                                            status.setText(message);
+                                        }
+                                    });
+                                }
+                            });
+                } catch (Throwable t) {
+                    SwingUtilities.invokeLater(new Runnable() {
+                        @Override
+                        public void run() {
+                            sortButton.setEnabled(true);
+                            status.setText("分流失败：" + t);
+                        }
+                    });
+                    return;
+                }
+                SwingUtilities.invokeLater(new Runnable() {
                     @Override
-                    public void log(final String message) {
-                        SwingUtilities.invokeLater(new Runnable() {
-                            @Override
-                            public void run() {
-                                status.setText(message);
-                            }
-                        });
+                    public void run() {
+                        status.setText("分流完成：移动 " + moved + " 个模组（无法判断的仍留在原地）");
+                        sortButton.setEnabled(true);
+                        refresh();
                     }
                 });
-        status.setText("分流完成：移动 " + moved + " 个模组（无法判断的仍留在原地）");
-        sortButton.setEnabled(true);
-        refresh();
+            }
+        }, "mod-sort-apply").start();
     }
 
     private void renameInstance() {
@@ -276,20 +328,34 @@ public final class InstanceLayoutDialog extends JDialog {
             return;
         }
         final String name = input.trim();
-        final File result = InstanceLayout.rename(gameDir, versionId, name, config,
-                new InstanceLayout.Listener() {
-                    @Override
-                    public void log(final String message) {
-                        SwingUtilities.invokeLater(new Runnable() {
+        status.setText("正在重命名实例文件夹…");
+        renameButton.setEnabled(false);
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                final File result = InstanceLayout.rename(gameDir, versionId, name, config,
+                        new InstanceLayout.Listener() {
                             @Override
-                            public void run() {
-                                status.setText(message);
+                            public void log(final String message) {
+                                SwingUtilities.invokeLater(new Runnable() {
+                                    @Override
+                                    public void run() {
+                                        status.setText(message);
+                                    }
+                                });
                             }
                         });
+                SwingUtilities.invokeLater(new Runnable() {
+                    @Override
+                    public void run() {
+                        renameButton.setEnabled(true);
+                        status.setText(result == null ? "重命名失败：" + name
+                                : "已重命名为 " + result.getName() + "（"
+                                + InstanceLayout.relative(gameDir, result) + "）");
                     }
                 });
-        status.setText(result == null ? "重命名失败：" + name
-                : "已重命名为 " + result.getName() + "（" + InstanceLayout.relative(gameDir, result) + "）");
+            }
+        }, "instance-rename").start();
     }
 
     /** 返回实例根目录（供外部提示用）。 */

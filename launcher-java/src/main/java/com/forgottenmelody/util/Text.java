@@ -60,11 +60,26 @@ public final class Text {
         if (dir != null && !dir.isDirectory() && !dir.mkdirs()) {
             throw new IOException("无法创建目录：" + dir);
         }
-        OutputStream out = new FileOutputStream(file);
+        // 先写临时文件再改名：写配置/账号/安装记录时断电或崩溃，
+        // 也不会留下半截 JSON 把下一次启动弄坏。
+        File tmp = new File(file.getAbsolutePath() + ".tmp");
+        OutputStream out = new FileOutputStream(tmp);
         try {
             out.write((text == null ? "" : text).getBytes(StandardCharsets.UTF_8));
+            out.flush();
         } finally {
             out.close();
+        }
+        try {
+            java.nio.file.Files.move(tmp.toPath(), file.toPath(),
+                    java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                    java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+        } catch (Exception atomicFailed) {
+            if (!tmp.renameTo(file)) {
+                java.nio.file.Files.copy(tmp.toPath(), file.toPath(),
+                        java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                tmp.delete();
+            }
         }
     }
 

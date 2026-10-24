@@ -631,10 +631,78 @@ public class LauncherTest {
                         java.util.Arrays.asList("1.20.1", "1.20.1-forge-47.4.10"), "1.20.1", "forge",
                         "x.jar")),
                 "forge 模组优先进入 forge 版本");
-        check("1.20.1".equals(com.forgottenmelody.mc.ModSorter.matchVersion(
+        check("1.20.1-forge-47.4.10".equals(com.forgottenmelody.mc.ModSorter.matchVersion(
                         java.util.Arrays.asList("1.20.1", "1.20.1-forge-47.4.10"), "1.20.1", "fabric",
                         "x.jar")),
-                "没有 fabric 版本时进入原版 1.20.1");
+                "没有 fabric 版本、只有一个加载器版本时跟随它（Connector 场景）");
+        check("1.20.1".equals(com.forgottenmelody.mc.ModSorter.matchVersion(
+                        java.util.Arrays.asList("1.20.1", "1.20.1-forge-47.4.10"), "1.20.1", "",
+                        "x.jar")),
+                "加载器未知时进入原版 1.20.1");
+        // 版本范围解析：不能把补丁级开放下界 / 区间 猜成某个具体版本
+        check("1.20.1".equals(com.forgottenmelody.mc.ModSorter.specFromRange("[1.20.1]").version),
+                "精确区间 [1.20.1] 解析为 1.20.1");
+        check(com.forgottenmelody.mc.ModSorter.specFromRange(">=1.19.3").version.isEmpty(),
+                ">=1.19.3（开放上界）不硬猜版本");
+        check(com.forgottenmelody.mc.ModSorter.specFromRange(">=1.20").prefix,
+                ">=1.20 按 1.20.x 前缀匹配");
+        // 文件名：+ 后面的才是 MC 版本；区间/多候选不猜
+        check("1.20.1".equals(com.forgottenmelody.mc.ModSorter.guessFromPath(
+                        "fabric-api-0.92.12+1.20.1.jar", "fabric-api-0.92.12+1.20.1.jar")),
+                "文件名 + 后面的版本是 MC 版本");
+        check(com.forgottenmelody.mc.ModSorter.guessFromPath(
+                        "IMBlocker-5.4.6-forge+1.17-1.20.4.jar",
+                        "IMBlocker-5.4.6-forge+1.17-1.20.4.jar").isEmpty(),
+                "文件名里是版本区间时不猜");
+        check("1.20.1".equals(com.forgottenmelody.mc.ModSorter.guessFromPath(
+                        "TerraBlender-forge-1.20.1-3.0.1.11.jar",
+                        "TerraBlender-forge-1.20.1-3.0.1.11.jar")),
+                "不会把 3.0.1.11 里的 1.11 当 MC 版本");
+
+        // ---- 本轮 bug 排查的回归检查 ----
+        java.io.File cfgDir = new java.io.File(System.getProperty("java.io.tmpdir"),
+                "atomic-probe-" + System.nanoTime());
+        cfgDir.mkdirs();
+        java.io.File cfgFile = new java.io.File(cfgDir, "mclauncher.cfg");
+        com.forgottenmelody.util.Text.write(cfgFile, "[a]\nx=1\n");
+        com.forgottenmelody.util.Text.write(cfgFile, "[a]\nx=2\n");
+        check("[a]\nx=2\n".equals(new String(java.nio.file.Files.readAllBytes(cfgFile.toPath()),
+                        "UTF-8")), "配置文件是原子写（覆盖后内容完整）");
+        check(!new java.io.File(cfgDir, "mclauncher.cfg.tmp").exists(), "原子写不残留 .tmp");
+        // 复制中途失败不会留下 .part / 残缺文件
+        java.io.File src = new java.io.File(cfgDir, "src.bin");
+        java.nio.file.Files.write(src.toPath(), new byte[]{1, 2, 3, 4});
+        java.io.File dst = new java.io.File(cfgDir, "dst.bin");
+        com.forgottenmelody.mc.FileOps.copyFile(src, dst);
+        check(dst.length() == 4 && !new java.io.File(cfgDir, "dst.bin.part").exists(),
+                "复制文件不留 .part 残留");
+        deleteTree(cfgDir);
+        // 版本列表顺序确定（TreeSet）
+        java.io.File vg = new java.io.File(System.getProperty("java.io.tmpdir"),
+                "vers-probe-" + System.nanoTime());
+        for (String v : new String[]{"1.20.1", "1.12.2", "1.19.2"}) {
+            new java.io.File(vg, "versions/" + v).mkdirs();
+        }
+        java.util.List<String> ids = new java.util.ArrayList<String>(
+                com.forgottenmelody.mc.Paths.versionIds(vg));
+        check(ids.get(0).equals("1.12.2") && ids.get(2).equals("1.20.1"),
+                "版本列表按名字排序（结果稳定）");
+        deleteTree(vg);
+        // 关闭隔离时不能「重命名实例」把整个游戏目录搬走
+        java.io.File offGame = new java.io.File(System.getProperty("java.io.tmpdir"),
+                "rename-guard-" + System.nanoTime());
+        new java.io.File(offGame, "mods").mkdirs();
+        new java.io.File(offGame, "saves").mkdirs();
+        java.nio.file.Files.write(new java.io.File(offGame, "options.txt").toPath(),
+                "lang:zh_CN".getBytes("UTF-8"));
+        com.forgottenmelody.config.ConfigStore offCfg = new com.forgottenmelody.config.ConfigStore();
+        offCfg.setIsolation("off");
+        java.io.File renameResult = com.forgottenmelody.mc.InstanceLayout.rename(offGame, "1.20.1",
+                "危险改名", offCfg, null);
+        check(renameResult == null && new java.io.File(offGame, "mods").isDirectory()
+                        && new java.io.File(offGame, "saves").isDirectory(),
+                "关闭隔离时拒绝重命名实例（不会搬走整个游戏目录）");
+        deleteTree(offGame);
 
         System.out.println("\n全部通过：" + passed + " 项");
     }

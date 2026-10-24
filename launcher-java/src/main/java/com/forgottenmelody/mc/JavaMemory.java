@@ -109,12 +109,7 @@ public final class JavaMemory {
             parent.mkdirs();
         }
         try {
-            FileOutputStream out = new FileOutputStream(f);
-            try {
-                out.write(Json.stringify(root).getBytes(StandardCharsets.UTF_8));
-            } finally {
-                out.close();
-            }
+            com.forgottenmelody.util.Text.write(f, Json.stringify(root));
         } catch (Exception ignored) {
             // 保存失败不影响启动
         }

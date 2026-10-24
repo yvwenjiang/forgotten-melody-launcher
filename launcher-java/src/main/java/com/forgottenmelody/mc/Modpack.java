@@ -880,8 +880,22 @@ public final class Modpack {
 
     // ---------------------------------------------------------------- 公共步骤
 
-    /** 本次安装是否是「继续上次没装完的实例」（决定加载器复用还是复制一份新的）。 */
-    private static volatile boolean resumedInstall;
+    /**
+     * 本次安装是否是「继续上次没装完的实例」（决定加载器复用还是复制一份新的）。
+     *
+     * <p>用 ThreadLocal：同时装两个整合包时互不影响。
+     */
+    private static final ThreadLocal<Boolean> RESUMED = new ThreadLocal<Boolean>() {
+        @Override
+        protected Boolean initialValue() {
+            return Boolean.FALSE;
+        }
+    };
+
+    private static boolean isResumed() {
+        Boolean value = RESUMED.get();
+        return value != null && value.booleanValue();
+    }
 
     private static void prepareInstance(File gameDir, Result result, String nameOverride, Listener l) {
         String chosenName = nameOverride;
@@ -895,7 +909,7 @@ public final class Modpack {
         // 上次安装中断（没有安装记录 / 记录里的文件有缺失）时沿用同一个实例继续装，
         // 而不是每次重试都新建 100-days-2 / -3 / -4 … 一堆半成品。
         String resume = resumableInstance(gameDir, versionsDir, instancesRoot, baseId);
-        resumedInstall = resume != null;
+        RESUMED.set(Boolean.valueOf(resume != null));
         String unique;
         if (resume != null) {
             unique = resume;
@@ -961,7 +975,7 @@ public final class Modpack {
         }
         status(l, "正在安装 " + type.displayName + " " + loaderVersion + " …");
         // 重试整合包时不要每次都克隆加载器版本（否则版本列表会被 -2/-3 塞满）
-        ModLoaders.setReuseInstalled(resumedInstall);
+        ModLoaders.setReuseInstalled(isResumed());
         try {
             return installLoaderOnce(type, loaderVersion, gameDir, javaPath, segments, source,
                     result, l, cancel);

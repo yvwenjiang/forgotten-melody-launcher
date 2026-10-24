@@ -212,12 +212,7 @@ public final class Favorites {
             parent.mkdirs();
         }
         try {
-            FileOutputStream out = new FileOutputStream(f);
-            try {
-                out.write(Json.stringify(list).getBytes("UTF-8"));
-            } finally {
-                out.close();
-            }
+            com.forgottenmelody.util.Text.write(f, Json.stringify(list));
         } catch (Exception ignored) {
             // 收藏保存失败不影响使用
         }

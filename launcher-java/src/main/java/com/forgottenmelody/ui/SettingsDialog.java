@@ -553,21 +553,43 @@ public final class SettingsDialog extends JDialog {
     /**
      * 隔离模式变了：自动把 mods/config/存档等搬到新位置，避免"切了隔离但模组看不到"。
      */
-    private void organizeAfterIsolationChange(File dir, String mode) {
+    private void organizeAfterIsolationChange(final File dir, final String mode) {
         final String version = config.getVersion();
-        final java.util.List<String> notes = new java.util.ArrayList<String>();
-        int moved = com.forgottenmelody.mc.InstanceLayout.organize(dir, version, mode,
-                config.getInstanceDir(version), new com.forgottenmelody.mc.InstanceLayout.Listener() {
+        final java.util.List<String> notes = java.util.Collections
+                .synchronizedList(new java.util.ArrayList<String>());
+        final java.util.concurrent.atomic.AtomicInteger moved =
+                new java.util.concurrent.atomic.AtomicInteger();
+        // 大整合包可能有几百个模组，放到后台线程做，别把界面卡死
+        Thread thread = new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    moved.set(com.forgottenmelody.mc.InstanceLayout.organize(dir, version, mode,
+                            config.getInstanceDir(version),
+                            new com.forgottenmelody.mc.InstanceLayout.Listener() {
+                                @Override
+                                public void log(String message) {
+                                    notes.add(message);
+                                }
+                            }));
+                } catch (Throwable t) {
+                    notes.add("整理失败：" + t);
+                }
+                config.save();
+                javax.swing.SwingUtilities.invokeLater(new Runnable() {
                     @Override
-                    public void log(String message) {
-                        notes.add(message);
+                    public void run() {
+                        if (!notes.isEmpty()) {
+                            new MessageDialog(SettingsDialog.this,
+                                    moved.get() > 0 ? "已自动整理实例文件夹" : "实例文件夹无需整理",
+                                    join(notes), false).setVisible(true);
+                        }
                     }
                 });
-        config.save();
-        if (!notes.isEmpty()) {
-            new MessageDialog(this, moved > 0 ? "已自动整理实例文件夹" : "实例文件夹无需整理",
-                    join(notes), false).setVisible(true);
-        }
+            }
+        }, "isolation-organize");
+        thread.setDaemon(true);
+        thread.start();
     }
 
     private static String join(java.util.List<String> lines) {

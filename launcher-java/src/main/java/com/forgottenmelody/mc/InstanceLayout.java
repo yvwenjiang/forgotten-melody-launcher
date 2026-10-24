@@ -226,6 +226,11 @@ public final class InstanceLayout {
         }
         File current = activeDir(gameDir, versionId, config.getIsolation(),
                 config.getInstanceDir(versionId));
+        if (path(current).equals(path(gameDir))) {
+            // 关闭隔离时「当前实例」就是游戏根目录，重命名等于把 .minecraft 整个搬走
+            log(log, "当前版本没有独立实例文件夹（隔离已关闭 / 未设置），不能重命名");
+            return null;
+        }
         if (!current.isDirectory()) {
             current.mkdirs();
         }
@@ -270,8 +275,12 @@ public final class InstanceLayout {
                 && "versions".equalsIgnoreCase(from.getParentFile().getName());
         for (File child : children) {
             String name = child.getName();
-            if (fromIsVersionDir && (name.equals(versionId + ".json") || name.equals(versionId + ".jar"))) {
-                continue;
+            if (fromIsVersionDir) {
+                if (name.equals(versionId + ".json") || name.equals(versionId + ".jar")
+                        || name.startsWith(".mclauncher")) {
+                    // 版本 JSON / client jar / 安装记录 / 克隆标记都由启动器维护，留在 versions/ 下
+                    continue;
+                }
             }
             if (FileOps.move(child, new File(to, name))) {
                 moved = true;

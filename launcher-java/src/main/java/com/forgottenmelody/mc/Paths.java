@@ -123,7 +123,7 @@ public final class Paths {
 
     /** 版本目录列表快照，用于判断某次安装新增了哪些版本。 */
     public static java.util.Set<String> versionIds(File gameDir) {
-        java.util.Set<String> ids = new java.util.HashSet<String>();
+        java.util.Set<String> ids = new java.util.TreeSet<String>();
         File[] dirs = new File(gameDir, "versions").listFiles();
         if (dirs != null) {
             for (File d : dirs) {
