@@ -128,9 +128,13 @@ def main():
         f"Main-Class: {MAIN_CLASS}\r\n"
         "Implementation-Title: Forgotten Melody Launcher (DaFeiYu Remake) "
         "\u5fd8\u5374\u7684\u65cb\u5f8b\u542f\u52a8\u5668\uff08\u5927\u80a5\u9c7c\u91cd\u5236\u7248\uff09\r\n"
-        "Implementation-Version: 5.13.0\r\n"
+        "Implementation-Version: 5.13.1\r\n"
         "Implementation-Vendor: DaFeiYu (\u5927\u80a5\u9c7c)\r\n"
         "Implementation-Vendor-Id: cn.dafeiyu.forgottenmelody\r\n"
+        # JDK 24+（JEP 472）对 System.loadLibrary 会打印「restricted method」警告；
+        # 在清单里声明本 jar 允许原生访问（Java 8–23 会忽略这个属性），
+        # 让 java -jar launcher.jar 与单 EXE 都不再刷这行警告。
+        "Enable-Native-Access: ALL-UNNAMED\r\n"
         "Created-By: packjar.py\r\n\r\n"
     ).encode("utf-8")
 

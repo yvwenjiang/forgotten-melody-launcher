@@ -335,6 +335,19 @@ Java（含启动器下载的），可一键设默认或打开安装目录。2014
   微软雅黑等中文字体没有这个字形；改为 `RetroFrame` 里用 Java2D 画两条圆头线。
   同类风险符号一并替换：`✖/⚠/✔/✘` → `[X]/[!]/[OK]`、列表里的 `⚠` → 「（未完成）」前缀。
 
+**去掉 JDK 24+ 的「restricted method」警告（v5.13.1）**
+- 现象：在 Java 24/25/26/27 上运行 `sh run.sh` 或 EXE 时，控制台会刷
+  `WARNING: A restricted method in java.lang.System has been called … System::loadLibrary …`
+  （JEP 472 对原生库调用的提示），看起来像启动器出错。
+- 修复：在 JAR 清单里声明
+  `Enable-Native-Access: ALL-UNNAMED`（Java 24+ 原生支持的清单属性，
+  Java 8–23 会忽略它，不影响兼容性）。`java -jar`、`run.sh`、单 EXE
+  以及多进程下载的子进程都走同一份清单，所以全部不再刷这行警告。
+  没有选择在 `run.sh` 里硬加 `--enable-native-access`，因为 Java 8 会直接
+  报 `Unrecognized option` 启动失败。
+- 实测（JDK 27）：`sh run.sh` → **0 行 stderr**（此前 4 行 WARNING），窗口正常渲染；
+  Wine 下运行 EXE 同样 0 行警告。
+
 **下载进度显示修复（v5.13.0）**
 - 现象：开启多进程下载后，进度条会**来回跳**、偶尔卡在某个值不动，最后又不到 100%。
 - 根因（三处）：
@@ -1117,8 +1130,8 @@ WINDOWS_JRE=/path/to/win-jre ./scripts/wine-smoke.sh 1.5   # 150% 缩放（1366�
 
 | 发行形态 | 实测体积 |
 | --- | --- |
-| 单文件 EXE（内嵌 JAR + DLL） | **703,413 B（687 KB）** |
-| Linux（jar + `.so.deflate` + run.sh） | **636,407 B（621 KB）** |
+| 单文件 EXE（内嵌 JAR + DLL） | **703,451 B（687 KB）** |
+| Linux（jar + `.so.deflate` + run.sh） | **636,440 B（621 KB）** |
 两种都在 1 MB 预算内（白皮书硬性目标）。
 
 > 说明：v4.6–v4.7 曾提供「自带 JRE」与「GraalVM 原生」两种发行版，实测体积/构建成本都不划算

@@ -39,7 +39,7 @@ public final class MinecraftLauncher {
     public static final String LAUNCHER_NAME = "MClauncher";
     public static final String LAUNCHER_VERSION = "5.31";
     /** 界面/日志里展示的启动器版本（与发行标签一致）。 */
-    public static final String LAUNCHER_UI_VERSION = "5.13.0";
+    public static final String LAUNCHER_UI_VERSION = "5.13.1";
     public static final String LIBRARIES_BASE = "https://libraries.minecraft.net/";
     public static final String RESOURCES_BASE = "https://resources.download.minecraft.net/";
 
