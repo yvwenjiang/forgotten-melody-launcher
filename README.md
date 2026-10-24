@@ -335,6 +335,38 @@ Java（含启动器下载的），可一键设默认或打开安装目录。2014
   微软雅黑等中文字体没有这个字形；改为 `RetroFrame` 里用 Java2D 画两条圆头线。
   同类风险符号一并替换：`✖/⚠/✔/✘` → `[X]/[!]/[OK]`、列表里的 `⚠` → 「（未完成）」前缀。
 
+**v10.0.0.0-beta.3：CF 公共通道 + 简介格式修复 + 更多推荐 + 翻页**
+
+1. **CurseForge 默认走公共通道，Key 可在设置里替换**
+   - 不填任何东西也能搜索（粘 ID / 链接 / slug）、列文件、下载、装整合包：
+     公共通道 = `cfwidget`（项目与文件元数据）+ CurseForge CDN（`mediafilez` / `edge`）。
+   - 设置 →「CurseForge」里保留两个输入框：
+     **Key**（免费申请，填了就走官方接口）与 **CurseForge 加速地址**
+     （完整 API 前缀，如 `https://cf-api.example/v1`，国内镜像可直接替换）；
+   - `CurseForge.PUBLIC_KEY` 常量保留：发版时把可用的公共 Key 填进去即可全量走官方接口；
+     Key 失效 / 被限流（401/403）会自动退回公共通道，不会让玩家卡住。
+2. **简介格式错误修好了**（新增 `mc/TextFormat`）
+   - HTML：`&amp;` / `&#39;` / `&#x4e2d;` 等实体还原、`<li>` 变「· 」、`<h1-6>` 空行分段、
+     `<script>/<style>` 整段丢弃、`<img>` 用 alt 代替、表格单元格分隔；
+   - Markdown：`## 标题`、`**粗体**`、`` `代码` ``、`|表格|`、`---` 分隔线、
+     ```` ```代码块``` ````、`> 引用`、任务列表都清洗成可读文本；
+   - 模组 / 整合包 / 材质包 / 光影包的简介与收藏列表都走同一套清洗。
+3. **更多推荐资源**（新增 `mc/Recommendations`）
+   - 每个分类一份精选清单（全部实测存在并校验过类型）：
+     模组 **38** 个（Sodium / Lithium / Iris / JEI / REI / EMI / Create / AE2 / Cobblemon…）、
+     整合包 **9** 个（Fabulously Optimized / Adrenaline / BMC4 / RL Craft 2 / Cobblemon…）、
+     材质包 **10** 个（Faithful 32x/64x / Fresh Animations / Mizuno / Crystal Vanilla Tweaks…）、
+     光影 **10** 个（Complementary Reimagined/Unbound / BSL / Photon / Rethinking Voxels…）；
+   - 推荐页 = 精选清单（一次批量接口拉回）+ 下载量排行，按 slug 去重，精选在前。
+4. **翻页**
+   - 模组 / 整合包 / 材质包 / 光影包四个列表都有 `‹ 上一页　第 N 页　下一页 ›`；
+     每页 20（材质/光影 25）条，翻页会重新请求对应 offset，不再只能「加载更多」。
+
+实测（真机 UI 截图与网络请求）：
+`热门推荐（已过滤）` + `第 1 页` + `下一页 ›`；
+材质包推荐 **32 个**、光影 **26 个**、模组 **36 个**（精选 + 排行合并后）；
+`LauncherTest` **162 项**全绿（新增 6 项简介清洗 / 实体还原 / 推荐合并去重 / 清单校验）。
+
 **v10.0.0.0-beta.2：修好 CurseForge 下载 + 「切换版本」改名「版本管理」**
 
 ### CurseForge 为什么装不上 / 装了模组加载失败
@@ -1388,8 +1420,8 @@ WINDOWS_JRE=/path/to/win-jre ./scripts/wine-smoke.sh 1.5   # 150% 缩放（1366�
 
 | 发行形态 | 实测体积 |
 | --- | --- |
-| 单文件 EXE（内嵌 JAR + DLL） | **756,356 B（739 KB）**** |
-| Linux（jar + `.so.deflate` + run.sh） | **689,465 B（673 KB）**** |
+| 单文件 EXE（内嵌 JAR + DLL） | **762,693 B（745 KB）**** |
+| Linux（jar + `.so.deflate` + run.sh） | **695,802 B（680 KB）**** |
 两种都在 1 MB 预算内（白皮书硬性目标）。
 
 > 说明：v4.6–v4.7 曾提供「自带 JRE」与「GraalVM 原生」两种发行版，实测体积/构建成本都不划算

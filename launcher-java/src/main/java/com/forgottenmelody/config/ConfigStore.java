@@ -348,6 +348,15 @@ public final class ConfigStore {
         return get(SEC_LAUNCHER, "curseforge_api_key", "");
     }
 
+    /** CurseForge 加速地址（可选）：如 {@code https://cf-api.example/v1}，留空用官方。 */
+    public String getCurseForgeBase() {
+        return get(SEC_LAUNCHER, "curseforge_base", "");
+    }
+
+    public void setCurseForgeBase(String base) {
+        put(SEC_LAUNCHER, "curseforge_base", base == null ? "" : base.trim());
+    }
+
     public void setCurseForgeKey(String key) {
         put(SEC_LAUNCHER, "curseforge_api_key", key == null ? "" : key.trim());
     }

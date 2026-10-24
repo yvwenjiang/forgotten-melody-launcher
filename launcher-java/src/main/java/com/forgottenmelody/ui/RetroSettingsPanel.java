@@ -59,6 +59,7 @@ final class RetroSettingsPanel extends JPanel {
     private final JComboBox<String> scaleCombo = new JComboBox<String>(
             new String[]{"自动", "100%", "125%", "150%", "175%", "200%"});
     private final JTextField cfKeyField;
+    private JTextField cfBaseField;
     private final DefaultListModel<Account> accountModel = new DefaultListModel<Account>();
     private final JList<Account> accountList = new JList<Account>(accountModel);
 
@@ -85,6 +86,7 @@ final class RetroSettingsPanel extends JPanel {
         memorySpinner = new JSpinner(new SpinnerNumberModel(config.getMemoryMb(), 512, 32768, 512));
         segmentSpinner = new JSpinner(new SpinnerNumberModel(config.getSegmentCount(), 1, 32, 1));
         cfKeyField = Skin.field(config.getCurseForgeKey());
+        cfBaseField = Skin.field(config.getCurseForgeBase());
         for (DownloadSource s : DownloadSources.all()) {
             sourceCombo.addItem(s);
             if (s.id.equals(config.getDownloadSource())) {
@@ -126,6 +128,7 @@ final class RetroSettingsPanel extends JPanel {
         row = addRow(form, row, "版本隔离", isolationCombo, null);
         row = addRow(form, row, "界面缩放", scaleCombo, null);
         row = addRow(form, row, "CurseForge Key", cfKeyField, null);
+        row = addRow(form, row, "CF 加速地址", cfBaseField, null);
 
         JPanel accounts = buildAccounts();
         JPanel center = new JPanel(new BorderLayout(0, 10));
@@ -319,6 +322,10 @@ final class RetroSettingsPanel extends JPanel {
                 : isolation.startsWith("模组隔离") ? Isolation.VERSION : Isolation.FULL);
         config.setUiScale(scaleValue(String.valueOf(scaleCombo.getSelectedItem())));
         config.setCurseForgeKey(cfKeyField.getText().trim());
+        if (cfBaseField != null) {
+            config.setCurseForgeBase(cfBaseField.getText().trim());
+            com.forgottenmelody.mc.CurseForge.setApiBase(cfBaseField.getText().trim());
+        }
         config.save();
         modern.reloadFromConfig();
         frame.refreshVersions();

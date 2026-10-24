@@ -35,9 +35,54 @@ public final class CurseForge {
      */
     public static final String PROXY = "https://api.curse.tools/v1/cf";
 
-    /** 有 Key 用官方 API，没有则用公共反代。 */
+    /**
+     * 内置公共 API Key（发版时把可用的公共 Key 填进来即可全量走官方接口）。
+     *
+     * <p>没有可用公共 Key 时留空：此时无 Key 走 cfwidget + CDN（功能完整），
+     * 玩家也可以在设置里填自己的 Key 或加速地址。
+     */
+    public static final String PUBLIC_KEY = "";
+
+    /** 玩家/内置的 Key 解析：自己的优先，其次内置公共 Key。 */
+    public static String effectiveKey(String apiKey) {
+        if (apiKey != null && !apiKey.trim().isEmpty()) {
+            return apiKey.trim();
+        }
+        return PUBLIC_KEY == null ? "" : PUBLIC_KEY.trim();
+    }
+
+    /** 加速地址（设置里可改，例如国内镜像的 /v1 前缀）。 */
+    private static volatile String apiBaseOverride = "";
+
+    public static void setApiBase(String base) {
+        String value = base == null ? "" : base.trim();
+        while (value.endsWith("/")) {
+            value = value.substring(0, value.length() - 1);
+        }
+        apiBaseOverride = value;
+    }
+
+    public static String getApiBase() {
+        return apiBaseOverride;
+    }
+
+    /** 有 Key 用官方 API（可被加速地址覆盖），没有则用 cfwidget / 反代。 */
     static String base(String apiKey) {
-        return apiKey == null || apiKey.trim().isEmpty() ? PROXY : API;
+        if (apiBaseOverride != null && !apiBaseOverride.isEmpty()) {
+            String value = apiBaseOverride;
+            if (!value.toLowerCase(Locale.ROOT).contains("/v1")) {
+                value = value + "/v1";
+            }
+            return value;
+        }
+        return effectiveKey(apiKey).isEmpty() ? PROXY : API;
+    }
+
+    /** 401/403：Key 无效或反代被拦。 */
+    static boolean isAuthError(Throwable t) {
+        String message = t == null ? "" : String.valueOf(t.getMessage()).toLowerCase(Locale.ROOT);
+        return message.contains("http 401") || message.contains("http 403")
+                || message.contains("unauthorized") || message.contains("forbidden");
     }
     /** CurseForge 的 Minecraft 游戏 ID。 */
     public static final int MINECRAFT_GAME_ID = 432;
@@ -186,7 +231,7 @@ public final class CurseForge {
     public static List<Modrinth.Project> search(String apiKey, String query, String loader,
                                                 String mcVersion, String sort, int offset,
                                                 int limit) throws IOException {
-        boolean hasKey = apiKey != null && !apiKey.trim().isEmpty();
+        boolean hasKey = !effectiveKey(apiKey).isEmpty();
         if (!hasKey) {
             // 没有 Key：公共反代已被 Cloudflare 拦截。支持「粘 ID / 粘链接 / 粘 slug」
             // 直接定位项目，其余搜索给出可操作的提示。
@@ -197,14 +242,26 @@ public final class CurseForge {
                 return out;
             }
             try {
-                return searchViaProxy(apiKey, query, loader, mcVersion, sort, offset, limit);
+                return searchViaProxy(effectiveKey(apiKey), query, loader, mcVersion, sort, offset, limit);
             } catch (Exception e) {
                 throw new IOException("CurseForge 搜索接口需要 API Key（免费申请）："
                         + "可在设置里填 CurseForge Key，或直接粘贴模组 ID / 项目链接来安装。"
                         + "当前反代不可用：" + briefMessage(e));
             }
         }
-        return searchViaProxy(apiKey, query, loader, mcVersion, sort, offset, limit);
+        try {
+            return searchViaProxy(effectiveKey(apiKey), query, loader, mcVersion, sort, offset, limit);
+        } catch (IOException e) {
+            if (isAuthError(e)) {
+                Modrinth.Project single = lookupProject(query);
+                if (single != null) {
+                    List<Modrinth.Project> out = new ArrayList<Modrinth.Project>();
+                    out.add(single);
+                    return out;
+                }
+            }
+            throw e;
+        }
     }
 
     /** 官方 API / 反代的搜索。 */
@@ -328,7 +385,7 @@ public final class CurseForge {
     /** 某个项目适配当前环境的文件（新→旧），转成统一的 Version 结构。 */
     public static List<Modrinth.Version> files(String apiKey, long modId, String loader,
                                                String mcVersion) throws IOException {
-        if (apiKey == null || apiKey.trim().isEmpty()) {
+        if (effectiveKey(apiKey).isEmpty()) {
             try {
                 return filesFromWidget(modId, loader, mcVersion);
             } catch (Exception e) {
@@ -337,14 +394,22 @@ public final class CurseForge {
         }
         StringBuilder url = new StringBuilder(base(apiKey)).append("/mods/").append(modId).append("/files?")
                 .append("pageSize=50");
-        String body = HttpUtil.getString(url.toString(), headers(apiKey));
+        String body;
+        try {
+            body = HttpUtil.getString(url.toString(), headers(effectiveKey(apiKey)));
+        } catch (IOException e) {
+            if (isAuthError(e)) {
+                // Key 失效 / 被限流：退回 cfwidget，别让玩家装不了
+                return filesFromWidget(modId, loader, mcVersion);
+            }
+            throw e;
+        }
         Map<String, Object> root = Json.obj(Json.parse(body));
         List<Object> data = root == null ? null : Json.list(root.get("data"));
         List<Modrinth.Version> out = new ArrayList<Modrinth.Version>();
         if (data == null) {
             return out;
         }
-        List<long[]> order = new ArrayList<long[]>();
         for (Object o : data) {
             Map<String, Object> m = Json.obj(o);
             if (m == null) {
@@ -379,7 +444,6 @@ public final class CurseForge {
                 }
             }
             out.add(v);
-            order.add(new long[]{v.cfFileId});
         }
         // CurseForge 不保证顺序：按文件 ID 倒序（越大越新）
         sortNewestFirst(out);
@@ -602,7 +666,7 @@ public final class CurseForge {
 
     /** 项目简介（HTML 粗清洗成纯文本）。 */
     public static String description(String apiKey, long modId) throws IOException {
-        if (apiKey == null || apiKey.trim().isEmpty()) {
+        if (effectiveKey(apiKey).isEmpty()) {
             try {
                 Map<String, Object> project = widgetProject(modId);
                 return stripHtml(Json.str(project.get("description"), ""));
@@ -645,24 +709,14 @@ public final class CurseForge {
         return 2;
     }
 
-    /** 去标签的极简 HTML 转文本。 */
+    /** HTML → 纯文本（实体、列表、标题、代码块都处理干净）。 */
     public static String stripHtml(String html) {
-        if (html == null) {
-            return "";
-        }
-        String text = html.replaceAll("(?i)<br\\s*/?>", "\n")
-                .replaceAll("(?i)</p>", "\n")
-                .replaceAll("(?i)<li>", "· ")
-                .replaceAll("<[^>]+>", "")
-                .replace("&nbsp;", " ").replace("&amp;", "&").replace("&lt;", "<")
-                .replace("&gt;", ">").replace("&quot;", "\"").replace("&#39;", "'");
-        return text.replaceAll("\\n{3,}", "\n\n").trim();
+        return TextFormat.html(html);
     }
-
 
     /** 校验 Key 是否可用（失败抛异常，消息可直接展示）。 */
     public static void verifyKey(String apiKey) throws IOException {
-        if (apiKey == null || apiKey.trim().isEmpty()) {
+        if (effectiveKey(apiKey).isEmpty()) {
             throw new IOException("未填写 CurseForge API Key");
         }
         String body = HttpUtil.getString(base(apiKey) + "/games/" + MINECRAFT_GAME_ID,
@@ -679,7 +733,7 @@ public final class CurseForge {
      * @return 无 downloadUrl（作者禁用了第三方下载）时返回 null
      */
     public static FileRef resolve(String apiKey, long projectId, long fileId) throws IOException {
-        if (apiKey == null || apiKey.trim().isEmpty()) {
+        if (effectiveKey(apiKey).isEmpty()) {
             // 没有 Key：公共反代大概率被封，直接走 cfwidget + CDN
             try {
                 FileRef ref = resolveFromWidget(projectId, fileId);
@@ -691,7 +745,18 @@ public final class CurseForge {
             }
         }
         String url = base(apiKey) + "/mods/" + projectId + "/files/" + fileId;
-        String body = HttpUtil.getString(url, headers(apiKey));
+        String body;
+        try {
+            body = HttpUtil.getString(url, headers(effectiveKey(apiKey)));
+        } catch (IOException e) {
+            if (isAuthError(e)) {
+                FileRef fallback = resolveFromWidget(projectId, fileId);
+                if (fallback != null && fallback.usable()) {
+                    return fallback;
+                }
+            }
+            throw e;
+        }
         Map<String, Object> root = Json.obj(Json.parse(body));
         Map<String, Object> data = root == null ? null : Json.obj(root.get("data"));
         if (data == null) {
@@ -716,7 +781,7 @@ public final class CurseForge {
     public static File download(String apiKey, long modId, long fileId, String fileName, long size,
                                 File destDir, HttpUtil.ProgressCallback progress,
                                 HttpUtil.CancelCheck cancel) throws IOException {
-        String url = downloadUrl(apiKey, modId, fileId);
+        String url = downloadUrl(effectiveKey(apiKey), modId, fileId);
         if (url == null || url.isEmpty()) {
             throw new IOException("CurseForge 没有返回下载地址（作者可能关闭了第三方下载）");
         }

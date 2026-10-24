@@ -50,11 +50,18 @@ final class ContentBrowser extends JPanel {
     private final JComboBox<Modrinth.Version> fileCombo = new JComboBox<Modrinth.Version>();
     private final JButton installButton = Skin.button("安装所选", true);
     private final JButton favoriteButton = Skin.button("收藏", false);
+    private final JButton prevPageButton = Skin.button("‹ 上一页", false);
+    private final JButton nextPageButton = Skin.button("下一页 ›", false);
+    private final JLabel pageLabel = Skin.muted("第 1 页", 10.5f);
     private final JLabel status = Skin.muted("正在加载推荐…", 10.5f);
     private final JTextArea detail = Skin.textArea("", false);
 
     private volatile boolean busy;
     private int detailToken;
+    /** 当前页码（0 开始）与每页条数。 */
+    private int page;
+    private static final int PAGE_SIZE = 25;
+    private boolean hasNextPage;
 
     ContentBrowser(File instanceDir, String mcVersion, ConfigStore config,
                    String projectType, String targetDirName, String label) {
@@ -136,8 +143,18 @@ final class ContentBrowser extends JPanel {
         south.add(left, BorderLayout.WEST);
         south.add(Skin.muted("安装到 " + targetDirName + "/，进游戏即可在选项里选择", 10.5f),
                 BorderLayout.CENTER);
+        JPanel pages = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
+        pages.setOpaque(false);
+        pages.add(prevPageButton);
+        pages.add(pageLabel);
+        pages.add(nextPageButton);
+        south.add(pages, BorderLayout.EAST);
         add(south, BorderLayout.SOUTH);
 
+        prevPageButton.addActionListener(e -> turnPage(-1));
+        nextPageButton.addActionListener(e -> turnPage(1));
+        prevPageButton.setEnabled(false);
+        nextPageButton.setEnabled(false);
         searchButton.addActionListener(e -> search(false));
         query.addActionListener(e -> search(false));
         gameVersionCombo.addActionListener(e -> {
@@ -204,10 +221,27 @@ final class ContentBrowser extends JPanel {
 
     // ---------------------------------------------------------------- 搜索
 
-    private void search(final boolean recommend) {
+    /** 翻页（-1 上一页 / +1 下一页）。 */
+    private void turnPage(int delta) {
         if (busy) {
             return;
         }
+        int target = page + delta;
+        if (target < 0 || (delta > 0 && !hasNextPage)) {
+            return;
+        }
+        page = target;
+        search(false);
+    }
+
+    private void search(boolean recommend) {
+        if (busy) {
+            return;
+        }
+        if (!recommend) {
+            page = 0;
+        }
+        final boolean wantsCurated = recommend;
         final String text = recommend ? "" : query.getText().trim();
         final String mc = selectedMc();
         busy = true;
@@ -220,7 +254,13 @@ final class ContentBrowser extends JPanel {
                 String error = null;
                 try {
                     found = Modrinth.searchType(projectType, text, null, mc,
-                            Modrinth.Sort.DOWNLOADS, 25, 0);
+                            Modrinth.Sort.DOWNLOADS, PAGE_SIZE, page * PAGE_SIZE);
+                    if (wantsCurated) {
+                        // 推荐页：精选（Faithful / 光影 / Fresh Animations…）+ 下载量排行
+                        found = com.forgottenmelody.mc.Recommendations.merge(
+                                com.forgottenmelody.mc.Recommendations.curated(projectType, 20),
+                                found, PAGE_SIZE + 20);
+                    }
                 } catch (Exception e) {
                     found = new ArrayList<Modrinth.Project>();
                     error = e.getMessage();
@@ -241,6 +281,10 @@ final class ContentBrowser extends JPanel {
                             }
                         }
                         IconCache.prefetch(icons, 44);
+                        hasNextPage = result.size() >= PAGE_SIZE;
+                        pageLabel.setText("第 " + (page + 1) + " 页");
+                        prevPageButton.setEnabled(page > 0);
+                        nextPageButton.setEnabled(hasNextPage);
                         status.setText(result.isEmpty()
                                 ? (fail == null ? "没有找到" + label : "搜索失败：" + fail)
                                 : (recommend ? "热门推荐 · " : "")
@@ -401,18 +445,7 @@ final class ContentBrowser extends JPanel {
 
     /** 简易 Markdown/HTML 清洗。 */
     private static String plain(String text) {
-        if (text == null) {
-            return "";
-        }
-        return text
-                .replaceAll("!\\[[^\\]]*\\]\\([^)]*\\)", "")
-                .replaceAll("\\[([^\\]]*)\\]\\([^)]*\\)", "$1")
-                .replaceAll("(?m)^#{1,6}\\s*", "")
-                .replace("<br>", "\n").replace("<br/>", "\n")
-                .replaceAll("<[^>]+>", "")
-                .replace("**", "").replace("__", "").replace("`", "")
-                .replaceAll("\\n{3,}", "\n\n")
-                .trim();
+        return com.forgottenmelody.mc.TextFormat.clean(text);
     }
 
     /** 带图标的列表项（两行文字，固定高度避免挤压）。 */

@@ -345,6 +345,83 @@ public final class Modrinth {
     }
 
     /**
+     * 批量获取项目（推荐列表一次拉完，避免几十次请求）。
+     *
+     * <p>Modrinth 的 {@code /v2/projects?ids=["a","b"]} 只返回存在的项目，未知 slug 自动忽略。
+     */
+    public static List<Project> projectsByIds(List<String> ids) throws IOException {
+        List<Project> out = new ArrayList<Project>();
+        if (ids == null || ids.isEmpty()) {
+            return out;
+        }
+        List<String> chunk = new ArrayList<String>();
+        for (String id : ids) {
+            if (id != null && !id.trim().isEmpty()) {
+                chunk.add(id.trim());
+            }
+        }
+        for (int start = 0; start < chunk.size(); start += 50) {
+            List<String> slice = chunk.subList(start, Math.min(chunk.size(), start + 50));
+            StringBuilder json = new StringBuilder("[");
+            for (int i = 0; i < slice.size(); i++) {
+                if (i > 0) {
+                    json.append(',');
+                }
+                json.append('"').append(slice.get(i).replace("\"", "")).append('"');
+            }
+            json.append(']');
+            String body = get(API + "/projects?ids=" + encode(json.toString()));
+            Map<String, Object> root = null;
+            try {
+                Object parsed = Json.parse(body);
+                if (parsed instanceof List) {
+                    // 直接是数组
+                    for (Object o : (List<?>) parsed) {
+                        Project p = parseProject(Json.obj(o));
+                        if (p != null) {
+                            out.add(p);
+                        }
+                    }
+                    continue;
+                }
+                root = Json.obj(parsed);
+            } catch (Exception e) {
+                continue;
+            }
+            List<Object> list = root == null ? null : Json.list(root.get("data"));
+            if (list == null) {
+                continue;
+            }
+            for (Object o : list) {
+                Project p = parseProject(Json.obj(o));
+                if (p != null) {
+                    out.add(p);
+                }
+            }
+        }
+        return out;
+    }
+
+    private static Project parseProject(Map<String, Object> m) {
+        if (m == null) {
+            return null;
+        }
+        Project p = new Project();
+        p.id = Json.str(m.get("id"), "");
+        p.slug = Json.str(m.get("slug"), p.id);
+        if (p.slug == null || p.slug.isEmpty()) {
+            return null;
+        }
+        p.title = Json.str(m.get("title"), p.slug);
+        p.description = Json.str(m.get("description"), "");
+        p.downloads = Json.lng(m.get("downloads"), 0);
+        p.iconUrl = Json.str(m.get("icon_url"));
+        p.projectType = Json.str(m.get("project_type"), "mod");
+        p.body = Json.str(m.get("body"));
+        return p;
+    }
+
+    /**
      * 下载某个版本的主文件到目标目录。
      *
      * @return 下载后的文件

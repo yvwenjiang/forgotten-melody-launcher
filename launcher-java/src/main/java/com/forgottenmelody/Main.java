@@ -51,6 +51,7 @@ public final class Main {
         com.forgottenmelody.mc.FileOps.setHardlink(config.getHardlinkReuse());
         com.forgottenmelody.mc.MinecraftLauncher.setAutoReplaceSource(config.getAutoReplaceSource());
         com.forgottenmelody.mc.ModLoaders.setAutoReplaceSource(config.getAutoReplaceSource());
+        com.forgottenmelody.mc.CurseForge.setApiBase(config.getCurseForgeBase());
         installLookAndFeel();
         Skin.installDefaults();
         warmup(config);

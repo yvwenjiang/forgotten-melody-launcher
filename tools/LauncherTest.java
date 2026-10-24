@@ -734,6 +734,42 @@ public class LauncherTest {
                         "https://api.curse.tools/v1/cf/mods/1/files/2"),
                 "接口地址不会被当成下载文件（防止缓存里塞坏链接）");
 
+        // ---- 简介格式 / 推荐 / 分页 ----
+        String html = "<p>Hello &amp; welcome</p><ul><li>A &#39;b&#39;</li><li>C</li></ul><script>x</script>";
+        String cleaned = com.forgottenmelody.mc.TextFormat.clean(html);
+        check(cleaned.contains("Hello & welcome") && cleaned.contains("· A 'b'")
+                        && !cleaned.contains("<") && !cleaned.contains("script"),
+                "HTML 简介：实体 / 列表 / script 都清干净");
+        String md = "# T\n\n**Bold** `code`\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n---";
+        String mdText = com.forgottenmelody.mc.TextFormat.clean(md);
+        check(mdText.contains("T") && mdText.contains("Bold code") && mdText.contains("1 2")
+                        && !mdText.contains("**") && !mdText.contains("|---"),
+                "Markdown 简介：标题/强调/表格/分隔线都清干净");
+        check(com.forgottenmelody.mc.TextFormat.entities("&#x4e2d;&#25991;").equals("中文"),
+                "十六进制与十进制 HTML 实体都能还原");
+        check(com.forgottenmelody.mc.Recommendations.slugsFor("shader").contains("bsl-shaders"),
+                "光影推荐清单包含 BSL");
+        check(!com.forgottenmelody.mc.Recommendations.slugsFor("modpack").isEmpty(),
+                "整合包推荐清单非空");
+        java.util.List<com.forgottenmelody.mc.Modrinth.Project> curated = new java.util.ArrayList<com.forgottenmelody.mc.Modrinth.Project>();
+        com.forgottenmelody.mc.Modrinth.Project p1 = new com.forgottenmelody.mc.Modrinth.Project();
+        p1.slug = "sodium";
+        p1.source = "modrinth";
+        curated.add(p1);
+        java.util.List<com.forgottenmelody.mc.Modrinth.Project> live = new java.util.ArrayList<com.forgottenmelody.mc.Modrinth.Project>();
+        com.forgottenmelody.mc.Modrinth.Project dup = new com.forgottenmelody.mc.Modrinth.Project();
+        dup.slug = "sodium";
+        dup.source = "modrinth";
+        live.add(dup);
+        com.forgottenmelody.mc.Modrinth.Project p2 = new com.forgottenmelody.mc.Modrinth.Project();
+        p2.slug = "jei";
+        p2.source = "modrinth";
+        live.add(p2);
+        java.util.List<com.forgottenmelody.mc.Modrinth.Project> recommended =
+                com.forgottenmelody.mc.Recommendations.merge(curated, live, 0);
+        check(recommended.size() == 2 && recommended.get(0).slug.equals("sodium"),
+                "推荐合并：精选在前、按 slug 去重");
+
         System.out.println("\n全部通过：" + passed + " 项");
     }
 }
