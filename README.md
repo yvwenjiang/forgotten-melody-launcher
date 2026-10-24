@@ -335,6 +335,32 @@ Java（含启动器下载的），可一键设默认或打开安装目录。2014
   微软雅黑等中文字体没有这个字形；改为 `RetroFrame` 里用 Java2D 画两条圆头线。
   同类风险符号一并替换：`✖/⚠/✔/✘` → `[X]/[!]/[OK]`、列表里的 `⚠` → 「（未完成）」前缀。
 
+**深层实例扫描 + 跨启动器实例复用（v5.15.0）**
+模组不在「本启动器」里，而在 Prism、CurseForge、Modrinth App、官方启动器、HMCL，
+或者干脆在某个 `Desktop/整合包/xxx` 文件夹里 —— 这些以前对启动器是不可见的。
+v5.15.0 加了 `mc/InstanceScanner` 做**深层扫描**，并把结果直接用在两处：
+
+- **「导入实例…」按钮**（版本管理 → 底部）：15 秒内扫完本机常见启动器根目录
+  （`~/.minecraft`、`~/.local/share/{PrismLauncher,multimc,ATLauncher,ModrinthApp}`、
+  `~/.forgotten-melody/instances`、`~/curseforge`、`~/.hmcl`、`~/AppData/Roaming/...`，
+  Windows 下再扫各盘 `\minecraft`、`\MC`、`\CurseForge`），深度 6 层、跳过缓存/依赖目录，
+  识别出实例后列出 「名字 · 启动器 · MC 版本 · 加载器 · 模组数」，可多选后
+  **导入到任意版本**：`mods / config / defaultconfigs / kubejs / scripts / resourcepacks /
+  shaderpacks / datapacks / options.txt / servers.dat` 全部**硬链接**过去（跨盘自动退回复制），
+  已存在的文件**一律跳过不覆盖**。
+- **整合包安装时自动复用**：下载前按「文件名 + 大小 + SHA-1」在各启动器实例里找同款模组，
+  命中就硬链接进目标实例，完全不联网。实测 7 个模组 50 ms 复用完成。
+
+支持的实例格式（自动读 MC 版本 / 加载器）：
+`instance.cfg` + `mmc-pack.json`（Prism / MultiMC / ATLauncher）、
+`minecraftinstance.json`（CurseForge）、`profile.json`（Modrinth App）、
+`launcher_profiles.json` + `versions/<id>/`（官方启动器，含版本隔离目录）、
+`.forgotten-melody/instances/<id>`（本启动器，含安装失败的半成品）；
+没有元数据时退化为「从 mods 里的 `fabric.mod.json` / 文件名猜」。
+
+实测（6 类假实例 + 真机目录）：扫描 76 ms 找到 6 个实例/38 个模组索引；
+导入 Prism + CurseForge 两个实例 → 复制 17 个文件、跳过 1 个已存在、用户原文件字节不变。
+
 **整合包安装成功率达到「一次装完 / 断了能续」（v5.14.0）**
 背景：`Zombie Invade 100 Days 2.3`（Modrinth `.mrpack`，**129 个文件 + 1244 个 overrides**，
 Forge 1.20.1）在慢网络上经常断在中途，用户只能反复重装，于是留下了
@@ -1162,8 +1188,8 @@ WINDOWS_JRE=/path/to/win-jre ./scripts/wine-smoke.sh 1.5   # 150% 缩放（1366�
 
 | 发行形态 | 实测体积 |
 | --- | --- |
-| 单文件 EXE（内嵌 JAR + DLL） | **705,376 B（689 KB）** |
-| Linux（jar + `.so.deflate` + run.sh） | **638,380 B（623 KB）** |
+| 单文件 EXE（内嵌 JAR + DLL） | **719,225 B（702 KB）**** |
+| Linux（jar + `.so.deflate` + run.sh） | **652,234 B（637 KB）**** |
 两种都在 1 MB 预算内（白皮书硬性目标）。
 
 > 说明：v4.6–v4.7 曾提供「自带 JRE」与「GraalVM 原生」两种发行版，实测体积/构建成本都不划算

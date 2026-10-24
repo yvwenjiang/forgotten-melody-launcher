@@ -539,6 +539,13 @@ public final class Modpack {
                 items.add(item);
             }
             reuseFromSiblingInstances(items, result.instanceDir, baseIdOf(result.packId), l);
+            // 再从本机其它启动器（Prism / CurseForge / Modrinth / 官方…）的实例里复用同名同大小的模组
+            InstanceScanner.reuseInto(items, new java.util.function.Consumer<String>() {
+                @Override
+                public void accept(String message) {
+                    log(l, message);
+                }
+            });
             status(l, "正在并行下载 " + items.size() + " 个文件…");
             fetchWithRetry(items, downloadThreads(segments), new HttpUtil.ProgressCallback() {
                 @Override
@@ -775,6 +782,13 @@ public final class Modpack {
                 items.add(item);
             }
             reuseFromSiblingInstances(items, result.instanceDir, baseIdOf(result.packId), l);
+            // 再从本机其它启动器（Prism / CurseForge / Modrinth / 官方…）的实例里复用同名同大小的模组
+            InstanceScanner.reuseInto(items, new java.util.function.Consumer<String>() {
+                @Override
+                public void accept(String message) {
+                    log(l, message);
+                }
+            });
             status(l, "正在并行下载 " + items.size() + " 个文件…");
             fetchWithRetry(items, downloadThreads(segments), new HttpUtil.ProgressCallback() {
                 @Override

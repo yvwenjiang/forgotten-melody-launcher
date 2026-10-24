@@ -340,6 +340,17 @@ public final class VersionsDialog extends JDialog {
             setStatus("正在取消…");
             log("用户请求取消下载/安装");
         });
+        JButton importButton = Skin.button("导入实例…", false);
+        importButton.setToolTipText("深层扫描其它启动器（Prism/MultiMC/CurseForge/Modrinth/官方/HMCL）"
+                + "的实例，把 mods/config 复用到当前游戏目录的版本里");
+        importButton.addActionListener(e -> {
+            try {
+                String id = selectedVersion == null ? config.getVersion() : selectedVersion;
+                new InstanceImportDialog(this, config, gameDir, id).setVisible(true);
+            } catch (Throwable t) {
+                log("打开导入面板失败：" + t);
+            }
+        });
         JButton script = Skin.button("生成启动脚本…", false);
         script.setToolTipText("把当前版本的启动命令导出成 .bat / .sh，双击即可直接进游戏");
         script.addActionListener(e -> generateLaunchScript());
@@ -348,6 +359,7 @@ public final class VersionsDialog extends JDialog {
         JPanel closeRow = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
         closeRow.setOpaque(false);
         closeRow.add(cancelButton);
+        closeRow.add(importButton);
         closeRow.add(script);
         closeRow.add(close);
         p.add(closeRow, BorderLayout.EAST);

@@ -5,6 +5,16 @@ import java.util.*;
 
 public class LauncherTest {
     static int passed = 0;
+    static void deleteTree(java.io.File file) {
+        java.io.File[] children = file.listFiles();
+        if (children != null) {
+            for (java.io.File child : children) {
+                deleteTree(child);
+            }
+        }
+        file.delete();
+    }
+
     static void check(boolean cond, String msg) {
         if (!cond) throw new AssertionError("FAIL: " + msg);
         passed++;
@@ -496,6 +506,33 @@ public class LauncherTest {
                 "zombie-invade-100-days-2-3")), "实例 ID 能剥掉重复安装后缀 -2/-3");
         check("1.20.1-forge-47.4.10".equals(com.forgottenmelody.mc.Modpack.baseIdOf(
                 "1.20.1-forge-47.4.10")), "没有后缀时保持原样");
+
+        // ---- 深层实例扫描 + 跨启动器复用 ----
+        java.io.File probe = new java.io.File(System.getProperty("java.io.tmpdir"),
+                "scan-probe-" + System.nanoTime());
+        java.io.File probeMods = new java.io.File(probe, "mods");
+        probeMods.mkdirs();
+        new java.io.File(probe, "config").mkdirs();
+        for (int i = 0; i < 3; i++) {
+            java.nio.file.Files.write(new java.io.File(probeMods, "p" + i + ".jar").toPath(),
+                    new byte[]{(byte) i, 1, 2, 3});
+        }
+        com.forgottenmelody.mc.InstanceScanner.Found scanned =
+                com.forgottenmelody.mc.InstanceScanner.inspect(probe);
+        check(scanned != null && scanned.mods == 3, "能识别「有 mods/config 的游戏目录」实例");
+        check(com.forgottenmelody.mc.InstanceScanner.inspect(probeMods) == null,
+                "mods 子目录不会被误判为实例");
+        java.io.File mergeTarget = new java.io.File(probe, "target");
+        new java.io.File(mergeTarget, "mods").mkdirs();
+        java.nio.file.Files.write(new java.io.File(mergeTarget, "mods/p0.jar").toPath(),
+                "keep".getBytes("UTF-8"));
+        int[] merged = com.forgottenmelody.ui.InstanceImportDialog.importInstance(probe, mergeTarget);
+        check(merged[0] == 2 && merged[1] == 1 && merged[2] == 0,
+                "导入实例：复制缺失文件并跳过已存在（得到 " + merged[0] + "/" + merged[1] + "/" + merged[2] + "）");
+        check("keep".equals(new String(java.nio.file.Files.readAllBytes(
+                        new java.io.File(mergeTarget, "mods/p0.jar").toPath()), "UTF-8")),
+                "导入实例不会覆盖用户已有文件");
+        deleteTree(probe);
 
         System.out.println("\n全部通过：" + passed + " 项");
     }
