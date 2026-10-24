@@ -260,6 +260,203 @@ public final class Modpack {
         return rest;
     }
 
+    /**
+     * 找出「可以继续安装」的同名实例：{@code baseId} 或 {@code baseId-N} 中，
+     * 没有安装记录（上次装到一半就断了），或者记录里的文件有缺失/损坏的那个。
+     *
+     * @return 可续装的实例 ID；没有返回 null
+     */
+    private static String resumableInstance(File gameDir, File versionsDir, File instancesRoot,
+                                            String baseId) {
+        java.util.List<String> candidates = new java.util.ArrayList<String>();
+        if (new File(versionsDir, baseId).isDirectory()
+                || new File(instancesRoot, baseId).isDirectory()) {
+            candidates.add(baseId);
+        }
+        File[] dirs = instancesRoot.listFiles();
+        if (dirs != null) {
+            String prefix = baseId + "-";
+            for (File dir : dirs) {
+                String name = dir.getName();
+                if (name.startsWith(prefix) && name.length() > prefix.length()
+                        && name.substring(prefix.length()).matches("\\d+")) {
+                    candidates.add(name);
+                }
+            }
+        }
+        String best = null;
+        int bestFiles = -1;
+        for (String id : candidates) {
+            File instanceDir = new File(instancesRoot, id);
+            InstallRecord record = InstallRecord.read(gameDir, id);
+            boolean resumable = record == null
+                    || (!record.files.isEmpty() && !record.damaged(instanceDir).isEmpty());
+            if (!resumable) {
+                continue;
+            }
+            // 多个半成品时选「文件最多」的那个，尽量接着进度最靠前的继续
+            int files = countFiles(instanceDir);
+            if (files > bestFiles) {
+                best = id;
+                bestFiles = files;
+            }
+        }
+        return best;
+    }
+
+    /** 实例 ID 去掉重复安装的 -2/-3 后缀（用于找同一整合包的其它实例）。 */
+    public static String baseIdOf(String packId) {
+        if (packId == null) {
+            return "";
+        }
+        String base = packId;
+        while (base.matches(".*-\\d{1,3}")) {
+            base = base.substring(0, base.lastIndexOf('-'));
+        }
+        return base;
+    }
+
+    private static int countFiles(File dir) {
+        File[] files = dir == null ? null : dir.listFiles();
+        if (files == null) {
+            return 0;
+        }
+        int count = 0;
+        for (File file : files) {
+            count += file.isDirectory() ? countFiles(file) : 1;
+        }
+        return count;
+    }
+
+    /**
+     * 从「同一整合包的其它实例」里复用已下载的文件（硬链接，跨盘退回复制）。
+     *
+     * <p>典型场景：上次安装断在 116/129，用户重试时不必再下这 116 个文件——
+     * 它们就在旁边的同名实例里。用 SHA-1/大小校验后才复用，不会把坏文件带进来。
+     *
+     * @return 复用的文件数
+     */
+    static int reuseFromSiblingInstances(List<BulkDownload.Item> items, File instanceDir,
+                                         String baseId, Listener l) {
+        if (items == null || items.isEmpty() || instanceDir == null) {
+            return 0;
+        }
+        File root = Paths.instances();
+        File[] dirs = root.listFiles();
+        if (dirs == null) {
+            return 0;
+        }
+        List<File> siblings = new ArrayList<File>();
+        for (File dir : dirs) {
+            if (!dir.isDirectory() || dir.equals(instanceDir)) {
+                continue;
+            }
+            String name = dir.getName();
+            if (name.equals(baseId) || name.startsWith(baseId + "-")) {
+                siblings.add(dir);
+            }
+        }
+        if (siblings.isEmpty()) {
+            return 0;
+        }
+        int reused = 0;
+        for (BulkDownload.Item item : items) {
+            if (BulkDownload.isComplete(item)) {
+                continue;
+            }
+            String relative;
+            try {
+                relative = instanceDir.toPath().relativize(item.dest.toPath()).toString();
+            } catch (Exception e) {
+                continue;
+            }
+            for (File sibling : siblings) {
+                File candidate = new File(sibling, relative);
+                if (!candidate.isFile() || candidate.length() == 0) {
+                    continue;
+                }
+                if (item.size > 0 && candidate.length() != item.size) {
+                    continue;
+                }
+                if (item.sha1 != null && !item.sha1.isEmpty()) {
+                    String sha1 = com.forgottenmelody.util.Digest.sha1(candidate);
+                    if (sha1 == null || !sha1.equalsIgnoreCase(item.sha1)) {
+                        continue;
+                    }
+                }
+                File parent = item.dest.getParentFile();
+                if (parent != null && !parent.isDirectory()) {
+                    parent.mkdirs();
+                }
+                try {
+                    java.nio.file.Files.createLink(item.dest.toPath(), candidate.toPath());
+                } catch (Throwable linkFailed) {
+                    try {
+                        java.nio.file.Files.copy(candidate.toPath(), item.dest.toPath(),
+                                java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                    } catch (Exception copyFailed) {
+                        continue;
+                    }
+                }
+                reused++;
+                break;
+            }
+        }
+        if (reused > 0) {
+            log(l, "从同一整合包的其它实例复用 " + reused + " 个已下载文件（未联网）");
+        }
+        return reused;
+    }
+
+    /**
+     * 带重试的批量下载：先容错并行下载，再对失败/缺失的文件补两轮。
+     *
+     * <p>整合包动辄一两百个文件，任何单个文件 404/超时都会让整包失败（用户只能重装，
+     * 生成一堆 -2/-3 半成品）。这里改成「失败不中断、收尾补齐」，尽量一次装完。
+     */
+    static void fetchWithRetry(List<BulkDownload.Item> items, int threads,
+                               HttpUtil.ProgressCallback progress, HttpUtil.CancelCheck cancel,
+                               BulkDownload.FileListener fileListener, Listener l) throws Exception {
+        if (items == null || items.isEmpty()) {
+            return;
+        }
+        java.util.List<String> failures = new java.util.ArrayList<String>();
+        BulkDownload.fetchTolerant(items, threads, progress, cancel, fileListener, failures);
+        for (int round = 1; round <= 2; round++) {
+            java.util.List<BulkDownload.Item> retry = new java.util.ArrayList<BulkDownload.Item>();
+            for (BulkDownload.Item item : items) {
+                if (!BulkDownload.isComplete(item)) {
+                    retry.add(item);
+                }
+            }
+            if (retry.isEmpty()) {
+                return;
+            }
+            if (cancel != null && cancel.isCancelled()) {
+                throw new IOException("已取消安装");
+            }
+            log(l, "有 " + retry.size() + " 个文件未完成，第 " + round + " 轮重试…");
+            status(l, "补下 " + retry.size() + " 个文件（第 " + round + " 轮）…");
+            Thread.sleep(600L * round);
+            BulkDownload.fetchTolerant(retry, Math.max(4, threads / 2), progress, cancel,
+                    fileListener, failures);
+        }
+        java.util.List<String> missing = new java.util.ArrayList<String>();
+        for (BulkDownload.Item item : items) {
+            if (!BulkDownload.isComplete(item)) {
+                missing.add(item.label == null ? item.dest.getName() : item.label);
+                if (missing.size() >= 5) {
+                    break;
+                }
+            }
+        }
+        if (!missing.isEmpty()) {
+            throw new IOException("仍有 " + missing.size() + " 个以上文件下载失败（"
+                    + String.join("、", missing) + "）。已下载的部分会保留，"
+                    + "重新点「安装」会从上次未完成的地方继续，不会新建实例。");
+        }
+    }
+
     /** 识别格式（按优先级：Modrinth → MultiMC → CurseForge → 纯压缩包）。 */
     static Format detect(ZipFile zip) {
         if (zip.getEntry("modrinth.index.json") != null) {
@@ -341,8 +538,9 @@ public final class Modpack {
                 item.label = path;
                 items.add(item);
             }
+            reuseFromSiblingInstances(items, result.instanceDir, baseIdOf(result.packId), l);
             status(l, "正在并行下载 " + items.size() + " 个文件…");
-            BulkDownload.fetch(items, downloadThreads(segments), new HttpUtil.ProgressCallback() {
+            fetchWithRetry(items, downloadThreads(segments), new HttpUtil.ProgressCallback() {
                 @Override
                 public void onProgress(long done, long total) {
                     progress(l, done, total);
@@ -352,7 +550,7 @@ public final class Modpack {
                 public void onFile(String name, long filesDone, long filesTotal) {
                     status(l, "下载整合包文件 " + filesDone + "/" + filesTotal + "：" + name);
                 }
-            });
+            }, l);
             for (BulkDownload.Item item : items) {
                 result.files++;
                 result.bytes += item.dest.length();
@@ -576,8 +774,9 @@ public final class Modpack {
                 item.checkJar = true;
                 items.add(item);
             }
+            reuseFromSiblingInstances(items, result.instanceDir, baseIdOf(result.packId), l);
             status(l, "正在并行下载 " + items.size() + " 个文件…");
-            BulkDownload.fetch(items, downloadThreads(segments), new HttpUtil.ProgressCallback() {
+            fetchWithRetry(items, downloadThreads(segments), new HttpUtil.ProgressCallback() {
                 @Override
                 public void onProgress(long done2, long total2) {
                     progress(l, done2, total2);
@@ -587,7 +786,7 @@ public final class Modpack {
                 public void onFile(String name, long filesDone, long filesTotal) {
                     status(l, "下载整合包文件 " + filesDone + "/" + filesTotal + "：" + name);
                 }
-            });
+            }, l);
             for (BulkDownload.Item item : items) {
                 result.files++;
                 result.bytes += item.dest.length();
@@ -640,9 +839,18 @@ public final class Modpack {
                 result.packVersion);
         File versionsDir = new File(gameDir, "versions");
         File instancesRoot = Paths.instances();
-        String unique = Paths.uniqueId(versionsDir, instancesRoot, baseId);
-        if (!unique.equals(baseId)) {
-            log(l, "已存在同名版本，自动改名为：" + unique);
+        // 上次安装中断（没有安装记录 / 记录里的文件有缺失）时沿用同一个实例继续装，
+        // 而不是每次重试都新建 100-days-2 / -3 / -4 … 一堆半成品。
+        String resume = resumableInstance(gameDir, versionsDir, instancesRoot, baseId);
+        String unique;
+        if (resume != null) {
+            unique = resume;
+            log(l, "发现上次未完成的安装，继续使用：" + unique);
+        } else {
+            unique = Paths.uniqueId(versionsDir, instancesRoot, baseId);
+            if (!unique.equals(baseId)) {
+                log(l, "已存在同名版本，自动改名为：" + unique);
+            }
         }
         result.packId = unique;
         // 实例目录放在启动器自己的数据目录，避免污染 .minecraft 结构。
@@ -690,6 +898,20 @@ public final class Modpack {
             return result.mcVersion;
         }
         status(l, "正在安装 " + type.displayName + " " + loaderVersion + " …");
+        // 重试整合包时不要每次都克隆加载器版本（否则版本列表会被 -2/-3 塞满）
+        ModLoaders.setReuseInstalled(true);
+        try {
+            return installLoaderOnce(type, loaderVersion, gameDir, javaPath, segments, source,
+                    result, l, cancel);
+        } finally {
+            ModLoaders.setReuseInstalled(false);
+        }
+    }
+
+    private static String installLoaderOnce(ModLoaders.Type type, String loaderVersion,
+                                            File gameDir, String javaPath, int segments,
+                                            DownloadSource source, Result result, Listener l,
+                                            HttpUtil.CancelCheck cancel) throws Exception {
         ModLoaders.Result loaderResult = ModLoaders.install(type, result.mcVersion,
                 loaderVersion == null ? "" : loaderVersion, gameDir, javaPath, segments,
                 new ModLoaders.Listener() {

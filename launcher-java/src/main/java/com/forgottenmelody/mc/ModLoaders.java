@@ -339,6 +339,17 @@ public final class ModLoaders {
     /** 安装模组加载器（指定下载源；镜像不可用时自动退回官方地址）。 */
     /** 实验开关：加载器安装失败时自动替换下载源重试一次。 */
     private static volatile boolean autoReplaceSource;
+    /**
+     * 整合包安装时复用已安装的加载器版本（不克隆）。
+     *
+     * <p>整合包重试安装时，加载器版本通常已经装好了；如果每次都 clone 出
+     * {@code fabric-loader-…-2/-3}，版本列表会被一堆半成品塞满，父版本也会飘。
+     */
+    private static volatile boolean reuseInstalled;
+
+    public static void setReuseInstalled(boolean value) {
+        reuseInstalled = value;
+    }
 
     public static void setAutoReplaceSource(boolean value) {
         autoReplaceSource = value;
@@ -428,6 +439,11 @@ public final class ModLoaders {
             case FABRIC: {
                 String existing = "fabric-loader-" + loaderVer + "-" + mc;
                 if (installed(existing, gameDir)) {
+                    if (reuseInstalled) {
+                        return new Result(existing, loaderVer,
+                                new File(new File(new File(gameDir, "versions"), existing),
+                                        existing + ".json"));
+                    }
                     return cloneVersion(existing, loaderVer, gameDir, l);
                 }
                 return installFabricLike(source.fabricMetaBase() + V2,
@@ -437,6 +453,11 @@ public final class ModLoaders {
             case QUILT: {
                 String existing = "quilt-loader-" + loaderVer + "-" + mc;
                 if (installed(existing, gameDir)) {
+                    if (reuseInstalled) {
+                        return new Result(existing, loaderVer,
+                                new File(new File(new File(gameDir, "versions"), existing),
+                                        existing + ".json"));
+                    }
                     return cloneVersion(existing, loaderVer, gameDir, l);
                 }
                 return installFabricLike(source.quiltMetaBase() + V3,
@@ -714,6 +735,12 @@ public final class ModLoaders {
         // 既能「重复安装」，又不会覆盖已有版本的 JSON / jar。
         String existing = detectInstalledVersion(gameDir, kind, mcVersion, loader);
         if (existing != null && installed(existing, gameDir)) {
+            if (reuseInstalled) {
+                l.onLog("加载器已安装，直接复用：" + existing);
+                return new Result(existing, loader,
+                        new File(new File(new File(gameDir, "versions"), existing),
+                                existing + ".json"));
+            }
             return cloneVersion(existing, loader, gameDir, l);
         }
 

@@ -491,6 +491,12 @@ public class LauncherTest {
                 "结束时进度一定是满值");
         check(!totals.isEmpty() && totals.get(totals.size() - 1) == 100, "结束时报满总进度");
 
+        // ---- 整合包安装：实例归属 / 去重后缀 ----
+        check("zombie-invade-100-days".equals(com.forgottenmelody.mc.Modpack.baseIdOf(
+                "zombie-invade-100-days-2-3")), "实例 ID 能剥掉重复安装后缀 -2/-3");
+        check("1.20.1-forge-47.4.10".equals(com.forgottenmelody.mc.Modpack.baseIdOf(
+                "1.20.1-forge-47.4.10")), "没有后缀时保持原样");
+
         System.out.println("\n全部通过：" + passed + " 项");
     }
 }
