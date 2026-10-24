@@ -1,5 +1,6 @@
 package com.forgottenmelody.mc;
 
+import com.forgottenmelody.config.ConfigStore;
 import com.forgottenmelody.download.HttpUtil;
 import com.forgottenmelody.util.Digest;
 import com.forgottenmelody.util.Json;
@@ -305,6 +306,14 @@ public final class Modpack {
     }
 
     /** 实例 ID 去掉重复安装的 -2/-3 后缀（用于找同一整合包的其它实例）。 */
+    /** 用户在安装面板填写的实例名（可空）：同时作为版本 ID 与实例文件夹名。 */
+    private static volatile String instanceNameOverride;
+
+    /** 设置本次安装的实例名（空/null 表示用整合包自带名字）。 */
+    public static void setInstanceNameOverride(String name) {
+        instanceNameOverride = name == null || name.trim().isEmpty() ? null : name.trim();
+    }
+
     public static String baseIdOf(String packId) {
         if (packId == null) {
             return "";
@@ -384,19 +393,8 @@ public final class Modpack {
                         continue;
                     }
                 }
-                File parent = item.dest.getParentFile();
-                if (parent != null && !parent.isDirectory()) {
-                    parent.mkdirs();
-                }
-                try {
-                    java.nio.file.Files.createLink(item.dest.toPath(), candidate.toPath());
-                } catch (Throwable linkFailed) {
-                    try {
-                        java.nio.file.Files.copy(candidate.toPath(), item.dest.toPath(),
-                                java.nio.file.StandardCopyOption.REPLACE_EXISTING);
-                    } catch (Exception copyFailed) {
-                        continue;
-                    }
+                if (!FileOps.place(candidate, item.dest)) {
+                    continue;
                 }
                 reused++;
                 break;
@@ -849,8 +847,12 @@ public final class Modpack {
     // ---------------------------------------------------------------- 公共步骤
 
     private static void prepareInstance(File gameDir, Result result, String nameOverride, Listener l) {
-        String baseId = packId(nameOverride == null ? result.packName : nameOverride,
-                result.packVersion);
+        String chosenName = nameOverride;
+        if (chosenName == null && instanceNameOverride != null) {
+            chosenName = instanceNameOverride;
+        }
+        String baseId = packId(chosenName == null ? result.packName : chosenName,
+                chosenName == null ? result.packVersion : "");
         File versionsDir = new File(gameDir, "versions");
         File instancesRoot = Paths.instances();
         // 上次安装中断（没有安装记录 / 记录里的文件有缺失）时沿用同一个实例继续装，
@@ -868,7 +870,15 @@ public final class Modpack {
         }
         result.packId = unique;
         // 实例目录放在启动器自己的数据目录，避免污染 .minecraft 结构。
-        result.instanceDir = new File(instancesRoot, result.packId);
+        // 用户可能重命名过实例文件夹，优先用配置里的映射。
+        ConfigStore cfg = new ConfigStore();
+        String mapped = cfg.getInstanceDir(unique);
+        if (mapped != null && !mapped.isEmpty()) {
+            File dir = new File(mapped);
+            result.instanceDir = dir.isAbsolute() ? dir : new File(gameDir, mapped);
+        } else {
+            result.instanceDir = new File(instancesRoot, result.packId);
+        }
         if (!result.instanceDir.isDirectory()) {
             result.instanceDir.mkdirs();
         }

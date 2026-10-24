@@ -61,16 +61,21 @@ public final class SettingsDialog extends JDialog {
             new javax.swing.JCheckBox("实验：多进程并行下载（整合包更快，内存占用略高）");
     private final javax.swing.JCheckBox autoSourceBox =
             new javax.swing.JCheckBox("实验：自动替换下载源（失败/限速时自动切换源并重试）");
+    private final javax.swing.JCheckBox hardlinkBox =
+            new javax.swing.JCheckBox("实验：复用文件时用硬链接（省磁盘，备份/压缩工具可能不兼容）");
     private final JSpinner segmentSpinner;
 
     private boolean saved;
     private File gameDir;
+    /** 打开设置时的隔离模式，用来判断是否需要自动整理文件夹。 */
+    private final String isolationAtOpen;
 
     public SettingsDialog(Window owner, ConfigStore config, File gameDir) {
         super(owner, "启动设置", Dialog.ModalityType.APPLICATION_MODAL);
         this.config = config;
         this.chosenJava = config.getJavaPath();
         this.gameDir = gameDir;
+        this.isolationAtOpen = config.getIsolation();
 
         JPanel root = new JPanel(new BorderLayout(0, 12));
         root.setBackground(Skin.CARD);
@@ -120,7 +125,7 @@ public final class SettingsDialog extends JDialog {
         launchStrictBox.setSelected(config.getVerifyOnLaunch());
         strictLaunchBox = launchStrictBox;
         for (javax.swing.JCheckBox box : new javax.swing.JCheckBox[]{
-                multiProcessBox, autoSourceBox}) {
+                multiProcessBox, autoSourceBox, hardlinkBox}) {
             box.setOpaque(false);
             box.setFont(Theme.font(Font.PLAIN, 10.5f));
             box.setForeground(Skin.MUTED);
@@ -130,6 +135,8 @@ public final class SettingsDialog extends JDialog {
         autoSourceBox.setToolTipText("下载失败或明显限速时，在官方源与 BMCLAPI 之间自动切换一次并重试");
         multiProcessBox.setSelected(config.getMultiProcess());
         autoSourceBox.setSelected(config.getAutoReplaceSource());
+        hardlinkBox.setToolTipText("默认复制：改一个实例的模组不会影响另一个实例。"
+                + "打开后用硬链接复用（同一磁盘零拷贝），个别备份/压缩工具会把两者当成同一个文件");
         sourceCombo.addActionListener(e -> {
             Object picked = sourceCombo.getSelectedItem();
             boolean custom = picked instanceof DownloadSource
@@ -335,7 +342,19 @@ public final class SettingsDialog extends JDialog {
         isolationCombo.setSelectedItem(Isolation.label(config.getIsolation()));
         JPanel isolationRow = new JPanel(new BorderLayout(8, 0));
         isolationRow.setOpaque(false);
-        isolationRow.add(isolationCombo, BorderLayout.WEST);
+        JPanel isolationLeft = new JPanel(new java.awt.FlowLayout(java.awt.FlowLayout.LEFT, 6, 0));
+        isolationLeft.setOpaque(false);
+        isolationLeft.add(isolationCombo);
+        JButton layoutButton = Skin.button("整理 / 修复实例文件夹…", false);
+        layoutButton.setToolTipText("检查根目录与实例目录里重复或放错位置的 mods/配置/存档，"
+                + "可逐条修复；也能重命名实例文件夹");
+        layoutButton.addActionListener(e -> {
+            String version = config.getVersion();
+            new InstanceLayoutDialog(this, config, gameDir == null ? new File(config.getGameDir()) : gameDir,
+                    version).setVisible(true);
+        });
+        isolationLeft.add(layoutButton);
+        isolationRow.add(isolationLeft, BorderLayout.WEST);
         isolationRow.add(Skin.muted("完全隔离：每个版本的存档/配置/模组互相独立（默认）", 10.5f),
                 BorderLayout.CENTER);
         form.add(isolationRow, c);
@@ -377,6 +396,7 @@ public final class SettingsDialog extends JDialog {
         }
         verifyRow.add(multiProcessBox);
         verifyRow.add(autoSourceBox);
+        verifyRow.add(hardlinkBox);
         sourceRow.add(verifyRow, BorderLayout.SOUTH);
         form.add(sourceRow, c);
         c.gridwidth = 1;
@@ -489,6 +509,8 @@ public final class SettingsDialog extends JDialog {
         config.setStrictVerify(strictBox.isSelected());
         config.setMultiProcess(multiProcessBox.isSelected());
         config.setAutoReplaceSource(autoSourceBox.isSelected());
+        config.setHardlinkReuse(hardlinkBox.isSelected());
+        com.forgottenmelody.mc.FileOps.setHardlink(hardlinkBox.isSelected());
         com.forgottenmelody.mc.BulkDownload.setMultiProcess(multiProcessBox.isSelected());
         com.forgottenmelody.mc.MinecraftLauncher.setAutoReplaceSource(autoSourceBox.isSelected());
         com.forgottenmelody.mc.ModLoaders.setAutoReplaceSource(autoSourceBox.isSelected());
@@ -501,13 +523,48 @@ public final class SettingsDialog extends JDialog {
         config.setAutoChinese(chineseBox.isSelected());
         config.setAutoTranslate(translateBox.isSelected());
         config.setCurseForgeKey(cfKeyField.getText().trim());
-        config.setIsolation(Isolation.FULL.equals(modeOf(isolationLabel)) ? Isolation.FULL
+        String newIsolation = Isolation.FULL.equals(modeOf(isolationLabel)) ? Isolation.FULL
                 : Isolation.VERSION.equals(modeOf(isolationLabel)) ? Isolation.VERSION
-                : Isolation.OFF);
+                : Isolation.OFF;
+        config.setIsolation(newIsolation);
         config.save();
+        if (!newIsolation.equals(isolationAtOpen)) {
+            organizeAfterIsolationChange(dir, newIsolation);
+        }
         gameDir = dir;
         saved = true;
         dispose();
+    }
+
+    /**
+     * 隔离模式变了：自动把 mods/config/存档等搬到新位置，避免"切了隔离但模组看不到"。
+     */
+    private void organizeAfterIsolationChange(File dir, String mode) {
+        final String version = config.getVersion();
+        final java.util.List<String> notes = new java.util.ArrayList<String>();
+        int moved = com.forgottenmelody.mc.InstanceLayout.organize(dir, version, mode,
+                config.getInstanceDir(version), new com.forgottenmelody.mc.InstanceLayout.Listener() {
+                    @Override
+                    public void log(String message) {
+                        notes.add(message);
+                    }
+                });
+        config.save();
+        if (!notes.isEmpty()) {
+            new MessageDialog(this, moved > 0 ? "已自动整理实例文件夹" : "实例文件夹无需整理",
+                    join(notes), false).setVisible(true);
+        }
+    }
+
+    private static String join(java.util.List<String> lines) {
+        StringBuilder sb = new StringBuilder();
+        for (String line : lines) {
+            if (sb.length() > 0) {
+                sb.append('\n');
+            }
+            sb.append(line);
+        }
+        return sb.toString();
     }
 
     /** 由主界面注入「回到 2014」的动作。 */

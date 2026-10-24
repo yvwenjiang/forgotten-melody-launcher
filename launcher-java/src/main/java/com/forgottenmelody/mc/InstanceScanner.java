@@ -146,19 +146,8 @@ public final class InstanceScanner {
                     continue;
                 }
             }
-            File parent = item.dest.getParentFile();
-            if (parent != null && !parent.isDirectory()) {
-                parent.mkdirs();
-            }
-            try {
-                java.nio.file.Files.createLink(item.dest.toPath(), source.toPath());
-            } catch (Throwable linkFailed) {
-                try {
-                    java.nio.file.Files.copy(source.toPath(), item.dest.toPath(),
-                            java.nio.file.StandardCopyOption.REPLACE_EXISTING);
-                } catch (Exception copyFailed) {
-                    continue;
-                }
+            if (!FileOps.place(source, item.dest)) {
+                continue;
             }
             reused++;
         }

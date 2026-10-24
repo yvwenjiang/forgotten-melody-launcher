@@ -1219,15 +1219,8 @@ public final class ModLoaders {
                     if (parent != null) {
                         parent.mkdirs();
                     }
-                    try {
-                        java.nio.file.Files.createLink(clientTarget.toPath(), localJar.toPath());
-                    } catch (Throwable linkFailed) {
-                        try {
-                            java.nio.file.Files.copy(localJar.toPath(), clientTarget.toPath(),
-                                    java.nio.file.StandardCopyOption.REPLACE_EXISTING);
-                        } catch (Exception ignored) {
-                            // 复制失败就让安装器自己下
-                        }
+                    if (!FileOps.copyFile(localJar, clientTarget)) {
+                        // 复制失败就让安装器自己下
                     }
                     if (clientTarget.isFile()) {
                         l.onLog("已复用本地客户端 jar：versions/" + mcVersion + "/" + mcVersion

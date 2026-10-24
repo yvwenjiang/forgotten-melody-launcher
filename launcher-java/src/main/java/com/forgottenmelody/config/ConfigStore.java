@@ -254,6 +254,15 @@ public final class ConfigStore {
         put(SEC_LAUNCHER, "auto_replace_source", value ? "true" : "false");
     }
 
+    /** 实验室：复用文件时用硬链接代替复制（默认关闭 = 一律复制）。 */
+    public boolean getHardlinkReuse() {
+        return "true".equalsIgnoreCase(get(SEC_LAUNCHER, "hardlink_reuse", "false"));
+    }
+
+    public void setHardlinkReuse(boolean value) {
+        put(SEC_LAUNCHER, "hardlink_reuse", value ? "true" : "false");
+    }
+
     /** 严格校验：已存在的文件也重新算 SHA-1（默认开启）。 */
     public boolean getStrictVerify() {
         return !"false".equalsIgnoreCase(get(SEC_LAUNCHER, "strict_verify", "true"));

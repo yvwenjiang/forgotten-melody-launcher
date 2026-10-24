@@ -351,6 +351,55 @@ public final class VersionsDialog extends JDialog {
                 log("打开导入面板失败：" + t);
             }
         });
+        JButton renameButton = Skin.button("重命名实例文件夹…", false);
+        renameButton.setToolTipText("只改实例文件夹名（不影响版本 ID / 启动），整合包实例同样适用");
+        renameButton.addActionListener(e -> {
+            String id = selectedVersion == null ? config.getVersion() : selectedVersion;
+            if (id == null || id.isEmpty()) {
+                new MessageDialog(this, "重命名失败", "请先选择一个版本", true).setVisible(true);
+                return;
+            }
+            String current = com.forgottenmelody.mc.InstanceLayout.activeDir(gameDir, id,
+                    config.getIsolation(), config.getInstanceDir(id)).getName();
+            String input = javax.swing.JOptionPane.showInputDialog(this,
+                    "新的实例文件夹名（版本 " + id + "）：", current);
+            if (input == null || input.trim().isEmpty()) {
+                return;
+            }
+            final String name = input.trim();
+            Thread thread = new Thread(new Runnable() {
+                @Override
+                public void run() {
+                    final java.util.List<String> notes = new java.util.ArrayList<String>();
+                    final File result = com.forgottenmelody.mc.InstanceLayout.rename(gameDir, id, name,
+                            config, new com.forgottenmelody.mc.InstanceLayout.Listener() {
+                                @Override
+                                public void log(String message) {
+                                    notes.add(message);
+                                }
+                            });
+                    final StringBuilder text = new StringBuilder();
+                    for (String note : notes) {
+                        text.append(note).append('\n');
+                    }
+                    SwingUtilities.invokeLater(new Runnable() {
+                        @Override
+                        public void run() {
+                            if (result != null) {
+                                text.append("\n新位置：")
+                                        .append(com.forgottenmelody.mc.InstanceLayout.relative(gameDir, result));
+                                log("实例文件夹已重命名为：" + result.getName());
+                            }
+                            new MessageDialog(VersionsDialog.this,
+                                    result == null ? "重命名失败" : "已重命名实例文件夹",
+                                    text.toString(), result == null).setVisible(true);
+                        }
+                    });
+                }
+            }, "rename-instance");
+            thread.setDaemon(true);
+            thread.start();
+        });
         JButton script = Skin.button("生成启动脚本…", false);
         script.setToolTipText("把当前版本的启动命令导出成 .bat / .sh，双击即可直接进游戏");
         script.addActionListener(e -> generateLaunchScript());
@@ -360,6 +409,7 @@ public final class VersionsDialog extends JDialog {
         closeRow.setOpaque(false);
         closeRow.add(cancelButton);
         closeRow.add(importButton);
+        closeRow.add(renameButton);
         closeRow.add(script);
         closeRow.add(close);
         p.add(closeRow, BorderLayout.EAST);

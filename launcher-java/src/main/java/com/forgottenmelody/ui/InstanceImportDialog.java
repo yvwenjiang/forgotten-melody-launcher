@@ -1,6 +1,7 @@
 package com.forgottenmelody.ui;
 
 import com.forgottenmelody.config.ConfigStore;
+import com.forgottenmelody.mc.FileOps;
 import com.forgottenmelody.mc.InstanceScanner;
 import com.forgottenmelody.mc.Isolation;
 import com.forgottenmelody.mc.MinecraftLauncher;
@@ -290,21 +291,10 @@ public final class InstanceImportDialog extends JDialog {
             skipped++;
             return new int[]{0, 1, 0};
         }
-        File parent = to.getParentFile();
-        if (parent != null && !parent.isDirectory() && !parent.mkdirs()) {
-            failed++;
-            return new int[]{0, 0, 1};
-        }
-        try {
-            java.nio.file.Files.createLink(to.toPath(), from.toPath());
+        if (FileOps.copyFile(from, to)) {
             copied++;
-        } catch (Throwable linkFailed) {
-            try {
-                java.nio.file.Files.copy(from.toPath(), to.toPath());
-                copied++;
-            } catch (Exception copyFailed) {
-                failed++;
-            }
+        } else {
+            failed++;
         }
         return new int[]{copied, skipped, failed};
     }

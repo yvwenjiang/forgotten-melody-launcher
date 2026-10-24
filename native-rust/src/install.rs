@@ -842,10 +842,8 @@ fn copy_from_reuse(task: &Task, game_dir: &Path, reuse_dirs: &[PathBuf]) -> bool
             let _ = fs::create_dir_all(parent);
         }
         let _ = fs::remove_file(&task.dest);
-        // 同盘硬链接零拷贝；跨盘退回复制
-        if fs::hard_link(&candidate, &task.dest).is_err()
-            && fs::copy(&candidate, &task.dest).is_err()
-        {
+        // 一律复制：硬链接会让「改一个实例另一个也被改」，在备份/压缩工具下非常反直觉
+        if fs::copy(&candidate, &task.dest).is_err() {
             continue;
         }
         return true;

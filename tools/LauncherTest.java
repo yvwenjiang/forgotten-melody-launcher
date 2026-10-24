@@ -534,6 +534,38 @@ public class LauncherTest {
                 "导入实例不会覆盖用户已有文件");
         deleteTree(probe);
 
+        // ---- 文件夹整理 / 隔离切换 / 重命名实例 ----
+        java.io.File layoutRoot = new java.io.File(System.getProperty("java.io.tmpdir"),
+                "layout-probe-" + System.nanoTime());
+        java.io.File rootMods = new java.io.File(layoutRoot, "mods");
+        rootMods.mkdirs();
+        java.nio.file.Files.write(new java.io.File(rootMods, "a.jar").toPath(), new byte[]{1, 2, 3});
+        new java.io.File(layoutRoot, "versions/1.20.1").mkdirs();
+        java.util.List<com.forgottenmelody.mc.InstanceLayout.Problem> problems =
+                com.forgottenmelody.mc.InstanceLayout.analyze(layoutRoot, "1.20.1", "full", "");
+        check(problems.size() == 1, "隔离开启但根目录有 mods 时能诊断出来");
+        int organized = com.forgottenmelody.mc.InstanceLayout.organize(layoutRoot, "1.20.1", "full", "", null);
+        check(organized == 1 && new java.io.File(layoutRoot, "versions/1.20.1/mods/a.jar").isFile()
+                        && !rootMods.exists(),
+                "整理后 mods 进入实例目录（隔离=完全）");
+        int back = com.forgottenmelody.mc.InstanceLayout.organize(layoutRoot, "1.20.1", "off", "", null);
+        check(back == 1 && new java.io.File(layoutRoot, "mods/a.jar").isFile(),
+                "关闭隔离后再整理，mods 回到游戏根目录");
+        check("我的实例 2".equals(com.forgottenmelody.mc.InstanceLayout.sanitize("我的实例 2")),
+                "实例名允许中文与空格");
+        check(com.forgottenmelody.mc.InstanceLayout.sanitize("a<b>|c").indexOf('<') < 0,
+                "实例名会剔除非法字符");
+        // 默认复制（不硬链接）
+        java.io.File copySrc = new java.io.File(layoutRoot, "src.jar");
+        java.io.File copyDst = new java.io.File(layoutRoot, "dst.jar");
+        java.nio.file.Files.write(copySrc.toPath(), new byte[]{9, 9, 9, 9});
+        com.forgottenmelody.mc.FileOps.setHardlink(false);
+        com.forgottenmelody.mc.FileOps.place(copySrc, copyDst);
+        Object links = java.nio.file.Files.getAttribute(copySrc.toPath(), "unix:nlink");
+        check(copyDst.isFile() && copyDst.length() == 4 && String.valueOf(links).equals("1"),
+                "默认是复制文件（不是硬链接）");
+        deleteTree(layoutRoot);
+
         System.out.println("\n全部通过：" + passed + " 项");
     }
 }

@@ -48,6 +48,7 @@ public final class Main {
         UiScale.apply(config);
         // 实验开关：多进程下载（设置里手动开启，默认关闭）
         com.forgottenmelody.mc.BulkDownload.setMultiProcess(config.getMultiProcess());
+        com.forgottenmelody.mc.FileOps.setHardlink(config.getHardlinkReuse());
         com.forgottenmelody.mc.MinecraftLauncher.setAutoReplaceSource(config.getAutoReplaceSource());
         com.forgottenmelody.mc.ModLoaders.setAutoReplaceSource(config.getAutoReplaceSource());
         installLookAndFeel();

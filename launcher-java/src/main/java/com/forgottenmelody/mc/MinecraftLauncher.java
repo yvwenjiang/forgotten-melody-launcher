@@ -39,7 +39,7 @@ public final class MinecraftLauncher {
     public static final String LAUNCHER_NAME = "MClauncher";
     public static final String LAUNCHER_VERSION = "5.31";
     /** 界面/日志里展示的启动器版本（与发行标签一致）。 */
-    public static final String LAUNCHER_UI_VERSION = "5.15.0";
+    public static final String LAUNCHER_UI_VERSION = "5.16.0";
     public static final String LIBRARIES_BASE = "https://libraries.minecraft.net/";
     public static final String RESOURCES_BASE = "https://resources.download.minecraft.net/";
 
@@ -1316,12 +1316,8 @@ public final class MinecraftLauncher {
                 if (target.isFile()) {
                     target.delete();
                 }
-                try {
-                    java.nio.file.Files.createLink(target.toPath(), file.toPath());
-                } catch (Throwable linkFailed) {
-                    // 跨盘/无权限时退回复制
-                    java.nio.file.Files.copy(file.toPath(), target.toPath(),
-                            java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                if (!FileOps.copyFile(file, target)) {
+                    // 镜像失败不阻断启动
                 }
             } catch (Throwable ignored) {
                 // 镜像失败不阻断启动

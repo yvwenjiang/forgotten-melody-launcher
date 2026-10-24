@@ -109,6 +109,8 @@ public final class ModsDialog extends JDialog {
     private final JComboBox<Modrinth.Version> packVersionCombo =
             new JComboBox<Modrinth.Version>();
     private final JButton installPackButton = Skin.button("安装整合包", true);
+    /** 实例文件夹名（可留空 = 用整合包自带名字）。 */
+    private final javax.swing.JTextField instanceNameField = new javax.swing.JTextField();
 
     private final JProgressBar progress = new JProgressBar();
     private final JLabel statusLabel = Theme.label(" ", 11f, Skin.MUTED);
@@ -819,7 +821,14 @@ public final class ModsDialog extends JDialog {
         actions.add(Skin.muted("支持 Modrinth .mrpack / MultiMC·Prism / CurseForge / 纯压缩包；"
                 + "每个整合包装到独立实例目录，mods 与存档互不干扰。", 10.5f), BorderLayout.CENTER);
         installPackButton.setEnabled(false);
-        actions.add(installPackButton, BorderLayout.EAST);
+        instanceNameField.setToolTipText("实例文件夹名，可留空（默认用整合包名字+版本）");
+        instanceNameField.setPreferredSize(new Dimension(190, 28));
+        JPanel nameRow = new JPanel(new java.awt.FlowLayout(java.awt.FlowLayout.RIGHT, 6, 0));
+        nameRow.setOpaque(false);
+        nameRow.add(Skin.muted("实例文件夹名：", 10.5f));
+        nameRow.add(instanceNameField);
+        nameRow.add(installPackButton);
+        actions.add(nameRow, BorderLayout.EAST);
         south.add(actions, BorderLayout.CENTER);
         p.add(south, BorderLayout.SOUTH);
         return p;
@@ -1857,6 +1866,11 @@ public final class ModsDialog extends JDialog {
             return;
         }
         final File file = packFile;
+        final String instanceName = instanceNameField.getText().trim();
+        com.forgottenmelody.mc.Modpack.setInstanceNameOverride(instanceName);
+        if (!instanceName.isEmpty()) {
+            appendPack("实例文件夹名：" + instanceName);
+        }
         setBusy(true, "正在安装整合包…");
         packLog.setText("");
         new Thread(new Runnable() {
