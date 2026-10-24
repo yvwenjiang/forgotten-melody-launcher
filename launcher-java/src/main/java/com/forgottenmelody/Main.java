@@ -46,6 +46,10 @@ public final class Main {
         // 必须最先执行：Linux 上 Swing 不会自动跟随桌面缩放（HiDPI 屏幕下界面会只有一半大）。
         final ConfigStore config = new ConfigStore();
         UiScale.apply(config);
+        // 实验开关：多进程下载（设置里手动开启，默认关闭）
+        com.forgottenmelody.mc.BulkDownload.setMultiProcess(config.getMultiProcess());
+        com.forgottenmelody.mc.MinecraftLauncher.setAutoReplaceSource(config.getAutoReplaceSource());
+        com.forgottenmelody.mc.ModLoaders.setAutoReplaceSource(config.getAutoReplaceSource());
         installLookAndFeel();
         Skin.installDefaults();
         warmup(config);

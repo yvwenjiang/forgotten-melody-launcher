@@ -236,6 +236,24 @@ public final class ConfigStore {
         put(SEC_LAUNCHER, "reuse_dirs", text == null ? "" : text.trim());
     }
 
+    /** 实验：多进程下载（整合包几百个文件时把负载分给 2–4 个子进程）。 */
+    public boolean getMultiProcess() {
+        return "true".equalsIgnoreCase(get(SEC_LAUNCHER, "multi_process", "false"));
+    }
+
+    public void setMultiProcess(boolean value) {
+        put(SEC_LAUNCHER, "multi_process", value ? "true" : "false");
+    }
+
+    /** 实验：下载源自动替换（失败/限速时在官方与 BMCLAPI 之间自动切换并重试）。 */
+    public boolean getAutoReplaceSource() {
+        return "true".equalsIgnoreCase(get(SEC_LAUNCHER, "auto_replace_source", "false"));
+    }
+
+    public void setAutoReplaceSource(boolean value) {
+        put(SEC_LAUNCHER, "auto_replace_source", value ? "true" : "false");
+    }
+
     /** 严格校验：已存在的文件也重新算 SHA-1（默认开启）。 */
     public boolean getStrictVerify() {
         return !"false".equalsIgnoreCase(get(SEC_LAUNCHER, "strict_verify", "true"));

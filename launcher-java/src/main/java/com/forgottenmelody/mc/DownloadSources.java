@@ -137,6 +137,14 @@ public final class DownloadSources {
         return null;
     }
 
+    /** 另一个可用源（自动替换下载源用）：官方 ↔ BMCLAPI。 */
+    public static DownloadSource alternate(DownloadSource current) {
+        if (current == null || "official".equals(current.id)) {
+            return BMCLAPI;
+        }
+        return OFFICIAL;
+    }
+
     /** 测速选源（带 10 分钟缓存）。网络异常时退回官方源。 */
     public static DownloadSource auto() {
         long now = System.currentTimeMillis();

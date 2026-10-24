@@ -32,6 +32,14 @@ public final class Boot {
         // 没有 classes.bin（例如 Maven/femtojar 打包）时退回普通类加载。
         ClassLoader effective = loader.packedCount() > 0 ? loader : Boot.class.getClassLoader();
         Thread.currentThread().setContextClassLoader(effective);
+        // 多进程下载的子进程入口：Boot --batch-worker <manifest.json>
+        // （BatchWorker 在 classes.bin 里，必须用打包加载器加载才能看到 NativeCore）
+        if (args.length >= 2 && "--batch-worker".equals(args[0])) {
+            Class<?> worker = Class.forName("com.forgottenmelody.download.BatchWorker", true, effective);
+            worker.getMethod("main", String[].class)
+                    .invoke(null, (Object) new String[]{args[1]});
+            return;
+        }
         Class<?> main = Class.forName("com.forgottenmelody.Main", true, effective);
         main.getMethod("main", String[].class).invoke(null, (Object) args);
     }

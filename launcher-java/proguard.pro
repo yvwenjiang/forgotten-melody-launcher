@@ -29,6 +29,10 @@
 -keep class com.forgottenmelody.Boot$* { *; }
 -keep class com.forgottenmelody.Main { public static void main(java.lang.String[]); }
 
+# 3.5) 多进程下载的子进程入口：按类名从命令行启动
+-keep class com.forgottenmelody.download.BatchWorker { *; }
+-keep class com.forgottenmelody.download.BatchWorker$* { *; }
+
 # 4) OptiFine 安装器：以子进程 `java -cp launcher.jar com.forgottenmelody.mc.OptiFineHeadless` 启动
 -keep class com.forgottenmelody.mc.OptiFineHeadless { *; }
 

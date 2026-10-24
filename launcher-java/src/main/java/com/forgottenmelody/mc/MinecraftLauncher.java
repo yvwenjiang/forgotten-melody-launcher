@@ -39,7 +39,7 @@ public final class MinecraftLauncher {
     public static final String LAUNCHER_NAME = "MClauncher";
     public static final String LAUNCHER_VERSION = "5.31";
     /** 界面/日志里展示的启动器版本（与发行标签一致）。 */
-    public static final String LAUNCHER_UI_VERSION = "5.11.0";
+    public static final String LAUNCHER_UI_VERSION = "5.12.0";
     public static final String LIBRARIES_BASE = "https://libraries.minecraft.net/";
     public static final String RESOURCES_BASE = "https://resources.download.minecraft.net/";
 
@@ -486,7 +486,53 @@ public final class MinecraftLauncher {
      * <p>「下载游戏版本」功能即调用此方法；与 {@link #launch} 共用同一条下载链路，
      * 下载完成后可直接启动。
      */
+    /** 实验开关：下载失败/限速时自动替换下载源（官方 ↔ BMCLAPI）并重试一次。 */
+    private static volatile boolean autoReplaceSource;
+
+    public static void setAutoReplaceSource(boolean value) {
+        autoReplaceSource = value;
+    }
+
+    public static boolean isAutoReplaceSource() {
+        return autoReplaceSource;
+    }
+
     public static Prepared prepare(Config cfg, Listener listener, HttpUtil.CancelCheck cancel) throws Exception {
+        try {
+            return prepareOnce(cfg, listener, cancel);
+        } catch (Exception failure) {
+            if (!autoReplaceSource || cfg == null || cfg.source == null
+                    || (cancel != null && cancel.isCancelled())) {
+                throw failure;
+            }
+            DownloadSource alternate = DownloadSources.alternate(cfg.source);
+            if (alternate == null || alternate.id.equals(cfg.source.id)) {
+                throw failure;
+            }
+            listener.onLog("下载未完成（" + briefFailure(failure) + "），"
+                    + "实验功能：自动替换下载源 " + cfg.source.name + " → " + alternate.name);
+            DownloadSource original = cfg.source;
+            cfg.source = alternate;
+            try {
+                Prepared prepared = prepareOnce(cfg, listener, cancel);
+                listener.onLog("已用替换后的下载源完成：" + alternate.name);
+                return prepared;
+            } catch (Exception second) {
+                listener.onLog("替换下载源后仍未完成：" + briefFailure(second));
+                throw failure;
+            } finally {
+                cfg.source = original;
+            }
+        }
+    }
+
+    private static String briefFailure(Exception e) {
+        String text = e.getMessage() == null ? e.toString() : e.getMessage();
+        return text.length() > 100 ? text.substring(0, 100) + "…" : text;
+    }
+
+    private static Prepared prepareOnce(Config cfg, Listener listener, HttpUtil.CancelCheck cancel)
+            throws Exception {
         if (NativeCore.isAvailable()) {
             try {
                 return prepareNative(cfg, listener, cancel);

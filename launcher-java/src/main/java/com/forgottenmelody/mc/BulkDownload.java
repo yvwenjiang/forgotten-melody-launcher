@@ -94,6 +94,23 @@ public final class BulkDownload {
         return text.length() > 60 ? text.substring(0, 60) + "…" : text;
     }
 
+    /**
+     * 实验：多进程下载（设置里手动开启）。
+     *
+     * <p>把文件均分给 2–4 个子进程，每个子进程内部再开多连接。整合包几百个文件时，
+     * 能绕开单进程的连接/限速瓶颈。关闭时全部在进程内完成。
+     */
+    private static volatile boolean multiProcess;
+    private static final String[] lastMultiFile = new String[]{""};
+
+    public static void setMultiProcess(boolean value) {
+        multiProcess = value;
+    }
+
+    public static boolean isMultiProcess() {
+        return multiProcess;
+    }
+
     /** 文件级进度（用于显示「正在下载 xxx (12/318)」）。 */
     public interface FileListener {
         void onFile(String name, long filesDone, long filesTotal);
@@ -141,6 +158,69 @@ public final class BulkDownload {
                 progress.onProgress(1, 1);
             }
             return items.size();
+        }
+
+        // 实验：多进程 + 多线程（仅当设置里开启、文件足够多且能定位到 jar）
+        if (multiProcess && pending.size() >= 24
+                && com.forgottenmelody.download.NativeCore.isAvailable()) {
+            try {
+                java.util.List<com.forgottenmelody.download.MultiProcessDownloader.Item> parts =
+                        new java.util.ArrayList<com.forgottenmelody.download.MultiProcessDownloader.Item>();
+                for (Item item : pending) {
+                    com.forgottenmelody.download.MultiProcessDownloader.Item part =
+                            new com.forgottenmelody.download.MultiProcessDownloader.Item(
+                                    item.url, item.dest, item.size, item.sha1);
+                    part.fallback = item.fallbackUrl == null ? "" : item.fallbackUrl;
+                    part.label = item.label == null ? item.dest.getName() : item.label;
+                    parts.add(part);
+                }
+                Integer done = com.forgottenmelody.download.MultiProcessDownloader.fetch(parts,
+                        Math.max(2, Math.min(4, Runtime.getRuntime().availableProcessors() / 2)),
+                        Math.max(8, Math.min(24, threads * 2)),
+                        new com.forgottenmelody.download.MultiProcessDownloader.Progress() {
+                            @Override
+                            public void onProgress(long done, long total, long filesDone,
+                                                   long filesTotal, String name) {
+                                if (fileListener != null && name != null && !name.isEmpty()
+                                        && !name.equals(lastMultiFile[0])) {
+                                    lastMultiFile[0] = name;
+                                    fileListener.onFile(name, filesDone, filesTotal);
+                                }
+                            }
+                        }, cancel);
+                if (done != null) {
+                    int remaining = 0;
+                    for (Item item : pending) {
+                        if (!isComplete(item)) {
+                            remaining++;
+                        }
+                    }
+                    if (remaining == 0) {
+                        if (progress != null) {
+                            progress.onProgress(Math.max(1, totalBytes.get()),
+                                    Math.max(1, totalBytes.get()));
+                        }
+                        return items.size();
+                    }
+                    // 有漏网文件：清理列表，交给下面的进程内链路补齐
+                    pending.clear();
+                    for (Item item : items) {
+                        if (!isComplete(item)) {
+                            pending.add(item);
+                        }
+                    }
+                    if (pending.isEmpty()) {
+                        return items.size();
+                    }
+                }
+            } catch (java.io.IOException cancelOrFail) {
+                if (cancel != null && cancel.isCancelled()) {
+                    throw cancelOrFail;
+                }
+                // 多进程失败：回退进程内下载
+            } catch (Throwable ignored) {
+                // 回退进程内下载
+            }
         }
 
         // 优先走 Rust 批量下载（多连接分段 + 连接池 + 严格校验），失败再回退纯 Java。

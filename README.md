@@ -335,6 +335,28 @@ Java（含启动器下载的），可一键设默认或打开安装目录。2014
   微软雅黑等中文字体没有这个字形；改为 `RetroFrame` 里用 Java2D 画两条圆头线。
   同类风险符号一并替换：`✖/⚠/✔/✘` → `[X]/[!]/[OK]`、列表里的 `⚠` → 「（未完成）」前缀。
 
+**多进程下载 + 自动替换下载源（v5.12.0，实验功能，设置里手动开启）**
+- 设置页「下载源」下方新增两个**实验开关**（默认关闭）：
+  - **实验：多进程并行下载**：整合包/批量模组下载时把文件按字节均分给 2–4 个子进程，
+    每个子进程内部再开 8–24 路连接（Rust 批量下载器），同时具备进程级与线程级并行；
+  - **实验：自动替换下载源**：下载失败/明显限速时，在官方源与 BMCLAPI 之间自动切换一次
+    并重试（`MinecraftLauncher.prepare` 与 `ModLoaders.install` 都生效），日志会写明
+    `实验功能：自动替换下载源 官方源 (Mojang) → BMCLAPI 镜像`。
+- 实现要点：
+  - 子进程入口是 `java -cp launcher.jar com.forgottenmelody.Boot --batch-worker <manifest>`；
+    `BatchWorker` 放在 `classes.bin` 里，由 Boot 的打包类加载器加载（否则看不到 `NativeCore`）；
+    清单是 JSON（`concurrency/verify/files[]`，字段与 JNI 批量下载一致），子进程用
+    `PROGRESS ...` / `DONE ok|fail` 协议回报进度；
+  - 文件数 < 24、拿不到启动器 jar、或子进程启动失败时，自动回退到进程内批量下载；
+  - 取消会杀掉所有子进程；多进程跑完后仍有漏网文件时，退回进程内补完；
+  - 原生库加载加了 `LinkageError` 兜底（旧版 `.so` 缺导出符号时不再抛异常，而是回退 Java），
+    同时去掉「当前工作目录裸库」候选，避免误加载别处的同名旧库。
+- 实测：
+  - 子进程协议：`java -cp launcher.jar Boot --batch-worker manifest.json` → `DONE ok`，
+    2.2 MB 文件下载完成（混淆版同样通过）；
+  - 多进程整体：3 个子进程下载 **40 个文件全部成功**（`fetch result=40`，文件都落地）；
+  - 开关默认关闭、可持久化；`DownloadSources.alternate` 官方 ↔ BMCLAPI 互切。
+
 **模组下载加速（v5.11.0）**
 - `Modrinth.install`（单个模组 / 光影 / 整合包文件）改走 **原生分段下载器**：多连接 +
   断点续传 + SHA-1 校验，失败再回退 `HttpUtil` 单连接；几十 MB 的光影包提升明显。
@@ -1073,8 +1095,8 @@ WINDOWS_JRE=/path/to/win-jre ./scripts/wine-smoke.sh 1.5   # 150% 缩放（1366�
 
 | 发行形态 | 实测体积 |
 | --- | --- |
-| 单文件 EXE（内嵌 JAR + DLL） | **694,405 B（678 KB）** |
-| Linux（jar + `.so.deflate` + run.sh） | **627,425 B（613 KB）** |
+| 单文件 EXE（内嵌 JAR + DLL） | **702,316 B（686 KB）** |
+| Linux（jar + `.so.deflate` + run.sh） | **635,328 B（620 KB）** |
 两种都在 1 MB 预算内（白皮书硬性目标）。
 
 > 说明：v4.6–v4.7 曾提供「自带 JRE」与「GraalVM 原生」两种发行版，实测体积/构建成本都不划算

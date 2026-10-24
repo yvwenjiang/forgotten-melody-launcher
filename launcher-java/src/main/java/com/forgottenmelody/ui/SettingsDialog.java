@@ -57,6 +57,10 @@ public final class SettingsDialog extends JDialog {
     private final javax.swing.JTextField reuseField;
     private final javax.swing.JCheckBox strictBox;
     private javax.swing.JCheckBox strictLaunchBox;
+    private final javax.swing.JCheckBox multiProcessBox =
+            new javax.swing.JCheckBox("实验：多进程并行下载（整合包更快，内存占用略高）");
+    private final javax.swing.JCheckBox autoSourceBox =
+            new javax.swing.JCheckBox("实验：自动替换下载源（失败/限速时自动切换源并重试）");
     private final JSpinner segmentSpinner;
 
     private boolean saved;
@@ -115,6 +119,17 @@ public final class SettingsDialog extends JDialog {
         launchStrictBox.setForeground(Skin.MUTED);
         launchStrictBox.setSelected(config.getVerifyOnLaunch());
         strictLaunchBox = launchStrictBox;
+        for (javax.swing.JCheckBox box : new javax.swing.JCheckBox[]{
+                multiProcessBox, autoSourceBox}) {
+            box.setOpaque(false);
+            box.setFont(Theme.font(Font.PLAIN, 10.5f));
+            box.setForeground(Skin.MUTED);
+        }
+        multiProcessBox.setToolTipText("把整合包文件分给 2–4 个子进程并行下载；"
+                + "文件数少于 24 个时仍用进程内下载");
+        autoSourceBox.setToolTipText("下载失败或明显限速时，在官方源与 BMCLAPI 之间自动切换一次并重试");
+        multiProcessBox.setSelected(config.getMultiProcess());
+        autoSourceBox.setSelected(config.getAutoReplaceSource());
         sourceCombo.addActionListener(e -> {
             Object picked = sourceCombo.getSelectedItem();
             boolean custom = picked instanceof DownloadSource
@@ -354,12 +369,14 @@ public final class SettingsDialog extends JDialog {
         sourceRow.setOpaque(false);
         sourceRow.add(sourceCombo, BorderLayout.NORTH);
         sourceRow.add(customSourceField, BorderLayout.CENTER);
-        JPanel verifyRow = new JPanel(new BorderLayout(6, 0));
+        JPanel verifyRow = new JPanel(new java.awt.GridLayout(0, 1, 0, 2));
         verifyRow.setOpaque(false);
-        verifyRow.add(strictBox, BorderLayout.WEST);
+        verifyRow.add(strictBox);
         if (strictLaunchBox != null) {
-            verifyRow.add(strictLaunchBox, BorderLayout.CENTER);
+            verifyRow.add(strictLaunchBox);
         }
+        verifyRow.add(multiProcessBox);
+        verifyRow.add(autoSourceBox);
         sourceRow.add(verifyRow, BorderLayout.SOUTH);
         form.add(sourceRow, c);
         c.gridwidth = 1;
@@ -470,6 +487,11 @@ public final class SettingsDialog extends JDialog {
         config.setCustomSource(customSourceField.getText().trim());
         config.setReuseDirsText(reuseField.getText().trim());
         config.setStrictVerify(strictBox.isSelected());
+        config.setMultiProcess(multiProcessBox.isSelected());
+        config.setAutoReplaceSource(autoSourceBox.isSelected());
+        com.forgottenmelody.mc.BulkDownload.setMultiProcess(multiProcessBox.isSelected());
+        com.forgottenmelody.mc.MinecraftLauncher.setAutoReplaceSource(autoSourceBox.isSelected());
+        com.forgottenmelody.mc.ModLoaders.setAutoReplaceSource(autoSourceBox.isSelected());
         if (strictLaunchBox != null) {
             config.setVerifyOnLaunch(strictLaunchBox.isSelected());
         }

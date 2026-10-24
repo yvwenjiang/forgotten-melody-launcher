@@ -105,12 +105,9 @@ if [[ "${OBFUSCATE:-1}" -eq 1 ]] && "$ROOT/scripts/get-proguard.sh" >/dev/null 2
     rm -f "$PG_IN/com/forgottenmelody/Boot.class" \
           "$PG_IN/com/forgottenmelody/Boot\$PackedClassLoader.class" \
           "$PG_IN/com/forgottenmelody/mc/OptiFineHeadless.class"
-    # JNI 边界类同样不参与混淆：ProGuard 重写它们时会在局部变量类型推断上出错
-    # （NativeCore.loadFromJar 的 InputStream 分支），而且它们本身很小。
-    for f in "$PG_IN"/com/forgottenmelody/download/NativeBridge.class \
-             "$PG_IN"/com/forgottenmelody/download/NativeCore*.class; do
-        rm -f "$f"
-    done
+    # 说明：NativeBridge / NativeCore 必须**参与**混淆（名字由 -keep 保住）。
+    # 之前把它们排除在混淆之外，结果它们引用的 Paths 等类被改名，
+    # 运行时 NoClassDefFoundError 被 catch 掉，原生库静默加载失败。
     sed -e "s|proguard-dict.txt|$ROOT/launcher-java/proguard-dict.txt|" \
         "$ROOT/launcher-java/proguard.pro" > "$BUILD/obfuscate.pro"
     # 注入 JDK 类库：没有它 ProGuard 认不出「接口实现」，会把 Runnable.run()
@@ -136,9 +133,7 @@ if [[ "${OBFUSCATE:-1}" -eq 1 ]] && "$ROOT/scripts/get-proguard.sh" >/dev/null 2
         cp -f "$CLASSES/com/forgottenmelody/Boot\$PackedClassLoader.class" "$PG_OUT/com/forgottenmelody/" 2>/dev/null || true
         mkdir -p "$PG_OUT/com/forgottenmelody/mc"
         cp -f "$CLASSES/com/forgottenmelody/mc/OptiFineHeadless.class" "$PG_OUT/com/forgottenmelody/mc/" 2>/dev/null || true
-        mkdir -p "$PG_OUT/com/forgottenmelody/download"
-        cp -f "$CLASSES"/com/forgottenmelody/download/NativeBridge.class "$PG_OUT/com/forgottenmelody/download/" 2>/dev/null || true
-        cp -f "$CLASSES"/com/forgottenmelody/download/NativeCore*.class "$PG_OUT/com/forgottenmelody/download/" 2>/dev/null || true
+
         if [[ -f "$PG_OUT/com/forgottenmelody/Boot.class" ]]; then
             OBFUSCATED="$PG_OUT"
             echo "     OK（ProGuard 混淆完成）"

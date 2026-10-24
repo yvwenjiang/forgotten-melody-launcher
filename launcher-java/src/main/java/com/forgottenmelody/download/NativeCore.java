@@ -50,8 +50,7 @@ public final class NativeCore {
             }
             File[] candidates = {
                     new File(base, mapped),
-                    new File(new File(base, "native"), mapped),
-                    new File(mapped)
+                    new File(new File(base, "native"), mapped)
             };
             for (File candidate : candidates) {
                 if (candidate.isFile()) {
@@ -198,7 +197,20 @@ public final class NativeCore {
      * @return Rust 返回的结果 JSON；失败时形如 {@code {"ok":false,"error":"..."}}。
      */
     public static String install(String configJson, Callback callback) {
-        return nativeInstall(configJson, callback);
+        try {
+            return nativeInstall(configJson, callback);
+        } catch (LinkageError e) {
+            // 加载到了旧版/不匹配的原生库（缺导出符号）：当作不可用，回退 Java 链路
+            UNAVAILABLE_REASON = String.valueOf(e.getMessage());
+            return null;
+        }
+    }
+
+    /** 最近一次原生调用失败的原因（诊断用）。 */
+    private static volatile String UNAVAILABLE_REASON = "";
+
+    public static String unavailableReason() {
+        return UNAVAILABLE_REASON;
     }
 
     /**
@@ -211,7 +223,12 @@ public final class NativeCore {
         if (!AVAILABLE || gameDir == null || gameDir.isEmpty()) {
             return null;
         }
-        return nativeScanVersions(gameDir);
+        try {
+            return nativeScanVersions(gameDir);
+        } catch (LinkageError e) {
+            UNAVAILABLE_REASON = String.valueOf(e.getMessage());
+            return null;
+        }
     }
 
     /**
@@ -226,12 +243,22 @@ public final class NativeCore {
         if (!AVAILABLE || configJson == null || configJson.isEmpty()) {
             return null;
         }
-        return nativeDownloadBatch(configJson, callback);
+        try {
+            return nativeDownloadBatch(configJson, callback);
+        } catch (LinkageError e) {
+            UNAVAILABLE_REASON = String.valueOf(e.getMessage());
+            return null;
+        }
     }
 
     /** 拉取版本清单，返回 {@code {"ok":true,"versions":[...]}}。 */
     public static String manifest(String sourceJson, boolean includeSnapshots) {
-        return nativeManifest(sourceJson, includeSnapshots);
+        try {
+            return nativeManifest(sourceJson, includeSnapshots);
+        } catch (LinkageError e) {
+            UNAVAILABLE_REASON = String.valueOf(e.getMessage());
+            return null;
+        }
     }
 
     private static native String nativeInstall(String configJson, Callback callback);

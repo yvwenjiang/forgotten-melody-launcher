@@ -435,6 +435,32 @@ public class LauncherTest {
         check(cachePath != null && !cachePath.isEmpty() && new java.io.File(cachePath).isFile(),
                 "原始整合包会缓存到启动器目录（供离线修补）");
 
+        // ---- 实验开关 & 自动替换下载源 ----
+        String expHome = System.getProperty("user.home");
+        java.io.File expDir = java.nio.file.Files.createTempDirectory("exp").toFile();
+        System.setProperty("user.home", expDir.getAbsolutePath());
+        try {
+            com.forgottenmelody.config.ConfigStore cfgStore =
+                    new com.forgottenmelody.config.ConfigStore();
+            check(!cfgStore.getMultiProcess(), "多进程下载默认关闭（需手动开启）");
+            check(!cfgStore.getAutoReplaceSource(), "自动替换下载源默认关闭（需手动开启）");
+            cfgStore.setMultiProcess(true);
+            cfgStore.setAutoReplaceSource(true);
+            cfgStore.save();
+            com.forgottenmelody.config.ConfigStore reloaded =
+                    new com.forgottenmelody.config.ConfigStore();
+            check(reloaded.getMultiProcess(), "多进程开关可持久化");
+            check(reloaded.getAutoReplaceSource(), "自动替换下载源开关可持久化");
+        } finally {
+            System.setProperty("user.home", expHome);
+        }
+        check(com.forgottenmelody.mc.DownloadSources.alternate(
+                com.forgottenmelody.mc.DownloadSources.OFFICIAL)
+                == com.forgottenmelody.mc.DownloadSources.BMCLAPI, "官方源可自动切到 BMCLAPI");
+        check(com.forgottenmelody.mc.DownloadSources.alternate(
+                com.forgottenmelody.mc.DownloadSources.BMCLAPI)
+                == com.forgottenmelody.mc.DownloadSources.OFFICIAL, "BMCLAPI 可自动切回官方源");
+
         System.out.println("\n全部通过：" + passed + " 项");
     }
 }

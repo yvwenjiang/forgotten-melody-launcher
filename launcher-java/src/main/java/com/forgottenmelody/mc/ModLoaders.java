@@ -337,9 +337,38 @@ public final class ModLoaders {
     }
 
     /** 安装模组加载器（指定下载源；镜像不可用时自动退回官方地址）。 */
+    /** 实验开关：加载器安装失败时自动替换下载源重试一次。 */
+    private static volatile boolean autoReplaceSource;
+
+    public static void setAutoReplaceSource(boolean value) {
+        autoReplaceSource = value;
+    }
+
     public static Result install(Type type, String mcVersion, String loaderVersion, File gameDir,
                                  String javaPath, int segments, Listener l, HttpUtil.CancelCheck cancel,
                                  DownloadSource source) throws Exception {
+        try {
+            return installOnce(type, mcVersion, loaderVersion, gameDir, javaPath, segments, l,
+                    cancel, source);
+        } catch (Exception failure) {
+            if (!autoReplaceSource || source == null || (cancel != null && cancel.isCancelled())) {
+                throw failure;
+            }
+            DownloadSource alternate = DownloadSources.alternate(source);
+            if (alternate == null || alternate.id.equals(source.id)) {
+                throw failure;
+            }
+            l.onLog("加载器安装未完成（" + brief(failure.getMessage()) + "），"
+                    + "实验功能：自动替换下载源 " + source.name + " → " + alternate.name);
+            return installOnce(type, mcVersion, loaderVersion, gameDir, javaPath, segments, l,
+                    cancel, alternate);
+        }
+    }
+
+    private static Result installOnce(Type type, String mcVersion, String loaderVersion,
+                                       File gameDir, String javaPath, int segments, Listener l,
+                                       HttpUtil.CancelCheck cancel, DownloadSource source)
+            throws Exception {
         final String mc = mcVersion == null ? "" : mcVersion.trim();
         if (mc.isEmpty()) {
             throw new Exception("请填写 Minecraft 版本");
