@@ -128,6 +128,7 @@ public final class Modpack {
             // 记录整合包的基版/加载器，供版本 JSON 丢失时自动重建
             Paths.writeVersionMeta(gameDir, result.packId, "pack", result.mcVersion,
                     result.loaderVersionId);
+            writeInstallRecord(gameDir, packFile, result, l);
             // 整合包安装时会先补基版、再装加载器；这些中间版本不在列表里显示，
             // 只保留整合包自己的版本（文件保留供 inheritsFrom 使用）。
             for (String id : Paths.versionIds(gameDir)) {
@@ -145,6 +146,118 @@ public final class Modpack {
                 // 忽略。
             }
         }
+    }
+
+    /**
+     * 写「安装记录」：这份记录是修补整合包/加载器环境的依据。
+     *
+     * <p>包含：格式、加载器类型与版本、整合包名/版本、原始整合包文件的 SHA-1 与缓存副本，
+     * 以及实例里每个文件的相对路径 + 大小 + SHA-1。修补时据此只补缺失/损坏的文件，
+     * 不会把用户自己加的模组或改过的配置覆盖掉。
+     */
+    private static void writeInstallRecord(File gameDir, File packFile, Result result, Listener l) {
+        try {
+            InstallRecord record = InstallRecord.create(result.packId, "pack", result.mcVersion);
+            record.packId = result.packId;
+            record.packName = result.packName;
+            record.packVersion = result.packVersion;
+            record.packFormat = result.format == null ? "" : result.format.name();
+            record.loaderId = result.loaderVersionId == null ? "" : result.loaderVersionId;
+            String[] loaderMeta = Paths.readVersionMeta(gameDir, record.loaderId);
+            // 加载器类型/版本从加载器版本 ID 推断（1.20.1-forge-47.2.0 / fabric-loader-…）
+            record.loaderType = Mods.loaderOf(record.loaderId) == null
+                    ? "" : Mods.loaderOf(record.loaderId);
+            record.loaderVersion = loaderVersionOf(record.loaderId, record.loaderType,
+                    record.mc);
+            if (result.loaderName != null && record.loaderType.isEmpty()) {
+                record.kind = "pack";
+            }
+            record.packSha1 = com.forgottenmelody.util.Digest.sha1(packFile);
+            record.packCache = InstallRecord.cachePack(packFile, result.packId);
+            // 实例文件清单（只记 mods/config 等用户可见的东西，跳过日志与存档）
+            if (result.instanceDir != null && result.instanceDir.isDirectory()) {
+                collectInstanceFiles(result.instanceDir, result.instanceDir, record, 0, l);
+            }
+            record.save(gameDir);
+            l.onLog("已写入安装记录：" + record.summary());
+        } catch (Exception e) {
+            l.onLog("安装记录写入失败（不影响安装）：" + e.getMessage());
+        }
+    }
+
+    /** 递归收集实例文件（跳过 logs/saves/crash-reports 等运行期目录）。 */
+    private static void collectInstanceFiles(File root, File dir, InstallRecord record,
+                                             int depth, Listener l) {
+        if (dir == null || depth > 6 || record.files.size() > 4000) {
+            return;
+        }
+        File[] children = dir.listFiles();
+        if (children == null) {
+            return;
+        }
+        for (File child : children) {
+            String name = child.getName().toLowerCase(java.util.Locale.ROOT);
+            if (child.isDirectory()) {
+                if (name.equals("logs") || name.equals("saves") || name.equals("crash-reports")
+                        || name.equals("screenshots") || name.equals("debug")
+                        || name.equals(".cache")) {
+                    continue;
+                }
+                collectInstanceFiles(root, child, record, depth + 1, l);
+            } else if (child.isFile() && child.length() > 0
+                    && (name.endsWith(".jar") || name.endsWith(".json")
+                    || name.endsWith(".toml") || name.endsWith(".cfg")
+                    || name.endsWith(".properties") || name.endsWith(".zip")
+                    || name.endsWith(".mrpack") || name.endsWith(".txt"))) {
+                record.addFile(root, child, null);
+            }
+        }
+    }
+
+    /**
+     * 从加载器版本 ID 里取出加载器版本号。
+     *
+     * <p>覆盖三种写法：{@code fabric-loader-0.15.11-1.20.1[-2]}、
+     * {@code 1.20.1-forge-47.2.0}、{@code 1.20.1-Forge10.13.4.1614-1.7.10}（旧版）、
+     * {@code neoforge-21.1.80}。
+     */
+    static String loaderVersionOf(String loaderId, String loaderType, String mc) {
+        if (loaderId == null || loaderId.isEmpty() || loaderType == null || loaderType.isEmpty()) {
+            return "";
+        }
+        String lower = loaderId.toLowerCase(java.util.Locale.ROOT);
+        String rest = "";
+        if ("fabric".equals(loaderType) || "quilt".equals(loaderType)) {
+            int at = lower.indexOf("loader-");
+            if (at < 0) {
+                return "";
+            }
+            rest = loaderId.substring(at + "loader-".length());
+        } else {
+            int at = lower.indexOf(loaderType);
+            if (at < 0) {
+                return "";
+            }
+            rest = loaderId.substring(at + loaderType.length());
+            while (rest.startsWith("-")) {
+                rest = rest.substring(1);
+            }
+        }
+        // 去掉重复安装的 -2 / -3 后缀
+        rest = rest.replaceAll("-\\d{1,3}$", "");
+        // 去掉 Minecraft 版本后缀（旧版 Forge 是 <loader>-<mc>）
+        if (mc != null && !mc.isEmpty() && rest.endsWith("-" + mc)) {
+            rest = rest.substring(0, rest.length() - mc.length() - 1);
+        }
+        // fabric: 0.15.11-1.20.1 → 0.15.11（去掉尾部 mc）
+        if (("fabric".equals(loaderType) || "quilt".equals(loaderType)) && mc != null
+                && !mc.isEmpty() && rest.endsWith(mc)) {
+            rest = rest.substring(0, rest.length() - mc.length());
+            while (rest.endsWith("-")) {
+                rest = rest.substring(0, rest.length() - 1);
+            }
+        }
+        return rest;
     }
 
     /** 识别格式（按优先级：Modrinth → MultiMC → CurseForge → 纯压缩包）。 */
@@ -407,7 +520,7 @@ public final class Modpack {
                     new java.util.concurrent.atomic.AtomicInteger(0);
             final java.util.concurrent.atomic.AtomicInteger resolved =
                     new java.util.concurrent.atomic.AtomicInteger(0);
-            int resolvers = Math.max(2, Math.min(8, wanted.size()));
+            int resolvers = Math.max(2, Math.min(12, wanted.size()));
             List<Thread> pool = new ArrayList<Thread>();
             for (int i = 0; i < resolvers; i++) {
                 Thread thread = new Thread(new Runnable() {
@@ -420,7 +533,7 @@ public final class Modpack {
                             }
                             long[] ids = wanted.get(index);
                             try {
-                                refs[index] = CurseForge.resolve(apiKey, ids[0], ids[1]);
+                                refs[index] = CurseForge.resolveCached(apiKey, ids[0], ids[1]);
                             } catch (Exception ignored) {
                                 refs[index] = null;
                             }
@@ -851,7 +964,8 @@ public final class Modpack {
             InputStream in = zip.getInputStream(e);
             OutputStream os = new FileOutputStream(out);
             try {
-                byte[] buf = new byte[65536];
+                // 256 KB 缓冲：整合包 overrides 里常有几百 MB 资源，小缓冲会让解压成为瓶颈
+                byte[] buf = new byte[256 * 1024];
                 int n;
                 while ((n = in.read(buf)) > 0) {
                     os.write(buf, 0, n);

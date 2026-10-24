@@ -394,6 +394,47 @@ public class LauncherTest {
         check(reported != null && reported.getName().equals("1.20.1.jar"),
                 "删掉原版 jar 后问题指向原版 jar（而不是整合包目录里的假 jar）");
 
+        // ---- 安装记录（验证文件）：记录装了什么 + 修补时只补坏掉的文件 ----
+        java.io.File recHome = System.getProperty("user.home") != null
+                ? new java.io.File(System.getProperty("user.home")) : null;
+        java.io.File recGame = java.nio.file.Files.createTempDirectory("rec").toFile();
+        java.io.File recVer = new java.io.File(new java.io.File(recGame, "versions"),
+                "demo-pack-1-0");
+        recVer.mkdirs();
+        java.io.File packInst = new java.io.File(com.forgottenmelody.mc.Paths.instances(),
+                "demo-pack-1-0");
+        new java.io.File(packInst, "mods").mkdirs();
+        java.io.File modFile = new java.io.File(new java.io.File(packInst, "mods"), "a.jar");
+        java.nio.file.Files.write(modFile.toPath(), new byte[]{1, 2, 3, 4});
+        com.forgottenmelody.mc.InstallRecord record =
+                com.forgottenmelody.mc.InstallRecord.create("demo-pack-1-0", "pack", "1.20.1");
+        record.loaderType = "forge";
+        record.loaderVersion = "47.2.0";
+        record.loaderId = "1.20.1-forge-47.2.0";
+        record.packName = "Demo Pack";
+        record.packVersion = "1.0";
+        record.packSha1 = "abc";
+        record.addFile(packInst, modFile, "mods/a.jar");
+        check(record.save(recGame), "安装记录写盘成功");
+        com.forgottenmelody.mc.InstallRecord loaded =
+                com.forgottenmelody.mc.InstallRecord.read(recGame, "demo-pack-1-0");
+        check(loaded != null, "安装记录可读回");
+        check(loaded != null && "pack".equals(loaded.kind) && "1.20.1".equals(loaded.mc),
+                "记录里有安装类型与 MC 版本");
+        check(loaded != null && "forge".equals(loaded.loaderType)
+                && "47.2.0".equals(loaded.loaderVersion), "记录里有加载器类型与版本");
+        check(loaded != null && "mods/a.jar".equals(loaded.files.get(0).path)
+                && loaded.files.get(0).sha1 != null && loaded.files.get(0).sha1.length() == 40,
+                "记录里有逐文件 SHA-1");
+        check(loaded != null && loaded.damaged(packInst).isEmpty(), "完好时 damaged 为空");
+        java.nio.file.Files.write(modFile.toPath(), new byte[]{9, 9});
+        check(loaded != null && loaded.damaged(packInst).size() == 1, "文件被改坏后能被发现");
+        java.io.File cachedPack = new java.io.File(recGame, "demo.mrpack");
+        java.nio.file.Files.write(cachedPack.toPath(), "PK\u0003\u0004".getBytes("ISO-8859-1"));
+        String cachePath = com.forgottenmelody.mc.InstallRecord.cachePack(cachedPack, "demo-pack-1-0");
+        check(cachePath != null && !cachePath.isEmpty() && new java.io.File(cachePath).isFile(),
+                "原始整合包会缓存到启动器目录（供离线修补）");
+
         System.out.println("\n全部通过：" + passed + " 项");
     }
 }

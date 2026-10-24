@@ -381,6 +381,12 @@ public final class ModLoaders {
         if (result != null) {
             // 记录安装来源，版本 JSON 丢失时自动修复可以据此重建
             Paths.writeVersionMeta(gameDir, result.versionId, type.id, mc, loaderVer);
+            InstallRecord record = InstallRecord.create(result.versionId, "loader", mc);
+            record.loaderType = type.id;
+            record.loaderVersion = loaderVer;
+            record.loaderId = result.versionId;
+            record.mc = mc;
+            record.save(gameDir);
         }
         return result;
     }

@@ -74,6 +74,94 @@ public final class CurseForge {
     private CurseForge() {
     }
 
+    // ---------------------------------------------------------------- 解析结果缓存
+    //
+    // CurseForge 整合包的每个文件都要「projectID + fileID → 下载地址」解析一次，
+    // 300 个模组就是 300 次请求（重装/修补时还会再来一遍）。
+    // 这里把结果落盘缓存（key = projectID/fileID），过期或失效时才重新请求。
+
+    private static final Map<String, FileRef> RESOLVE_CACHE =
+            java.util.Collections.synchronizedMap(new java.util.LinkedHashMap<String, FileRef>());
+    private static boolean cacheLoaded;
+
+    private static File cacheFile() {
+        return new File(Paths.cache(), "cf-files.json");
+    }
+
+    private static synchronized void loadCache() {
+        if (cacheLoaded) {
+            return;
+        }
+        cacheLoaded = true;
+        File file = cacheFile();
+        if (!file.isFile()) {
+            return;
+        }
+        try {
+            String text = com.forgottenmelody.util.Text.readOrNull(file);
+            Map<String, Object> root = text == null ? null
+                    : com.forgottenmelody.util.Json.obj(com.forgottenmelody.util.Json.parse(text));
+            if (root == null) {
+                return;
+            }
+            for (Map.Entry<String, Object> e : root.entrySet()) {
+                Map<String, Object> m = com.forgottenmelody.util.Json.obj(e.getValue());
+                if (m == null) {
+                    continue;
+                }
+                FileRef ref = new FileRef();
+                ref.url = com.forgottenmelody.util.Json.str(m.get("url"), "");
+                ref.fileName = com.forgottenmelody.util.Json.str(m.get("name"), "");
+                ref.size = com.forgottenmelody.util.Json.lng(m.get("size"), 0);
+                if (!ref.url.isEmpty()) {
+                    RESOLVE_CACHE.put(e.getKey(), ref);
+                }
+            }
+        } catch (Exception ignored) {
+            // 缓存损坏按空处理
+        }
+    }
+
+    private static void saveCache() {
+        Map<String, Object> root = new java.util.LinkedHashMap<String, Object>();
+        synchronized (RESOLVE_CACHE) {
+            int guard = 0;
+            for (Map.Entry<String, FileRef> e : RESOLVE_CACHE.entrySet()) {
+                if (guard++ >= 5000) {
+                    break;
+                }
+                Map<String, Object> m = new java.util.LinkedHashMap<String, Object>();
+                m.put("url", e.getValue().url);
+                m.put("name", e.getValue().fileName);
+                m.put("size", e.getValue().size);
+                root.put(e.getKey(), m);
+            }
+        }
+        try {
+            com.forgottenmelody.util.Text.write(cacheFile(),
+                    com.forgottenmelody.util.Json.stringify(root));
+        } catch (Exception ignored) {
+            // 缓存写失败不影响使用
+        }
+    }
+
+    /** 带缓存的文件解析（重装/修补整合包时省掉几百次请求）。 */
+    public static FileRef resolveCached(String apiKey, long projectId, long fileId)
+            throws Exception {
+        loadCache();
+        String key = projectId + "/" + fileId;
+        FileRef cached = RESOLVE_CACHE.get(key);
+        if (cached != null && !cached.url.isEmpty()) {
+            return cached;
+        }
+        FileRef ref = resolve(apiKey, projectId, fileId);
+        if (ref != null && ref.url != null && !ref.url.isEmpty()) {
+            RESOLVE_CACHE.put(key, ref);
+            saveCache();
+        }
+        return ref;
+    }
+
     /** 搜索模组，结果转成统一的 {@link Modrinth.Project} 结构（source=curseforge）。 */
     public static List<Modrinth.Project> search(String apiKey, String query, String loader,
                                                 String mcVersion, String sort, int offset,

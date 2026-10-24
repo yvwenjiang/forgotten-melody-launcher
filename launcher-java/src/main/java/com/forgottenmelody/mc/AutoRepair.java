@@ -102,6 +102,13 @@ public final class AutoRepair {
                              Listener l, HttpUtil.CancelCheck cancel) {
         Report report = new Report();
         File gameDir = cfg.gameDir;
+        // 安装记录：这次修的是「整合包」还是「加载器环境」，以及整合包原始文件缓存。
+        InstallRecord record = InstallRecord.read(gameDir, versionId);
+        if (record != null) {
+            log(l, "安装记录：" + record.summary() + "（记录于 "
+                    + new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm")
+                    .format(new java.util.Date(record.createdAt)) + "）");
+        }
         status(l, "正在校验文件完整性…");
 
         // 1. 完整性校验 + 删除损坏文件
@@ -133,19 +140,29 @@ public final class AutoRepair {
             report.steps.add(new Step("文件校验", false, brief(e.getMessage())));
         }
 
-        // 2. 版本 JSON 丢失时尝试重建（加载器 / OptiFine 可以重建，整合包不能）
+        // 2. 版本 JSON 丢失时尝试重建（加载器 / OptiFine / 有安装记录的整合包都能重建）
         File versionJson = new File(new File(new File(gameDir, "versions"), versionId),
                 versionId + ".json");
         if (!versionJson.isFile()) {
             status(l, "正在尝试重建版本 JSON…");
             String rebuilt = rebuildVersionJson(cfg, gameDir, versionId, l, cancel);
+            if (rebuilt == null && record != null && record.loaderId != null
+                    && !record.loaderId.isEmpty()) {
+                // 安装记录里写着当初的加载器：按记录重建，不再让用户重装整个整合包
+                rebuilt = rebuildFromRecord(gameDir, versionId, record, l);
+            }
             if (rebuilt == null) {
                 report.steps.add(new Step("重建版本 JSON", false,
-                        "这是整合包或自定义版本，版本 JSON 丢失后无法自动重建；"
-                                + "请重新安装整合包，或从备份恢复 versions/" + versionId));
+                        "缺少版本 JSON 且没有可用的安装记录；请重新安装整合包，"
+                                + "或从备份恢复 versions/" + versionId));
             } else {
                 report.steps.add(new Step("重建版本 JSON", true, rebuilt));
             }
+        }
+
+        // 2.5 整合包环境：按安装记录补齐缺失/损坏的实例文件（模组、配置等）
+        if (record != null && "pack".equals(record.kind)) {
+            restorePackFiles(gameDir, versionId, record, l, report);
         }
 
         // 3. 重新下载缺失/损坏文件
@@ -343,6 +360,173 @@ public final class AutoRepair {
      *
      * @return 成功时的说明文字；无法重建时返回 null
      */
+    /**
+     * 按安装记录重建版本 JSON（整合包 / 组合版本）。
+     *
+     * <p>记录里写着当初的加载器版本目录（{@code loaderId}）。如果它还在，直接写一层
+     * {@code inheritsFrom} 即可；不在就先按记录里的加载器类型/版本重装，再写 JSON。
+     * 这样「版本 JSON 丢了」不再等于「整合包必须重装」。
+     */
+    static String rebuildFromRecord(File gameDir, String versionId, InstallRecord record,
+                                    Listener l) {
+        if (record == null || record.loaderId == null || record.loaderId.isEmpty()) {
+            return null;
+        }
+        File parentJson = new File(new File(new File(gameDir, "versions"), record.loaderId),
+                record.loaderId + ".json");
+        if (!parentJson.isFile()) {
+            ModLoaders.Type type = modLoaderType(record.loaderType);
+            if (type == null) {
+                log(l, "安装记录里的加载器类型无法识别：" + record.loaderType);
+                return null;
+            }
+            try {
+                status(l, "按安装记录重装 " + type.displayName + " " + record.loaderVersion);
+                ModLoaders.Result result = ModLoaders.install(type, record.mc,
+                        record.loaderVersion, gameDir, "", 8,
+                        new ModLoaders.Listener() {
+                            @Override
+                            public void onLog(String line) {
+                                log(l, line);
+                            }
+
+                            @Override
+                            public void onStatus(String text) {
+                                status(l, text);
+                            }
+
+                            @Override
+                            public void onProgress(long done, long total) {
+                            }
+                        }, null, DownloadSources.OFFICIAL);
+                record.loaderId = result.versionId;
+                record.save(gameDir);
+            } catch (Exception e) {
+                log(l, "重装加载器失败：" + e.getMessage());
+                return null;
+            }
+        }
+        writeInheritedJson(gameDir, versionId, record.loaderId);
+        return "已按安装记录重建（继承 " + record.loaderId + "）";
+    }
+
+    private static ModLoaders.Type modLoaderType(String id) {
+        if (id == null) {
+            return null;
+        }
+        String lower = id.toLowerCase(java.util.Locale.ROOT);
+        if (lower.contains("neoforge")) {
+            return ModLoaders.Type.NEOFORGE;
+        }
+        if (lower.contains("forge")) {
+            return ModLoaders.Type.FORGE;
+        }
+        if (lower.contains("quilt")) {
+            return ModLoaders.Type.QUILT;
+        }
+        if (lower.contains("fabric")) {
+            return ModLoaders.Type.FABRIC;
+        }
+        return null;
+    }
+
+    /**
+     * 按安装记录修补整合包环境：只补缺失/损坏的实例文件。
+     *
+     * <p>优先从缓存的原始整合包（{@code ~/.forgotten-melody/cache/packs/…}）里按路径取回，
+     * 拿不到再交给模组依赖补全。用户自己加进 mods/ 的文件不会被动到。
+     */
+    private static void restorePackFiles(File gameDir, String versionId, InstallRecord record,
+                                         Listener l, Report report) {
+        File instanceDir = record.instanceDir(versionId);
+        if (instanceDir == null || !instanceDir.isDirectory()) {
+            report.steps.add(new Step("整合包环境", false, "实例目录不存在：" + instanceDir));
+            return;
+        }
+        List<InstallRecord.Entry> damaged = record.damaged(instanceDir);
+        if (damaged.isEmpty()) {
+            report.steps.add(new Step("整合包环境", true,
+                    "记录里的 " + record.files.size() + " 个文件全部完好"));
+            return;
+        }
+        log(l, "整合包环境有 " + damaged.size() + " 个文件缺失或损坏");
+        File packFile = record.cachedPack();
+        if (packFile == null) {
+            report.steps.add(new Step("整合包环境", false,
+                    "缺 " + damaged.size() + " 个文件，但原始整合包缓存已清理；"
+                            + "请重新安装整合包以恢复"));
+            return;
+        }
+        int restored = 0;
+        int failed = 0;
+        try (java.util.zip.ZipFile zip = new java.util.zip.ZipFile(packFile)) {
+            for (InstallRecord.Entry entry : damaged) {
+                java.io.InputStream in = null;
+                try {
+                    in = openEntry(zip, entry.path);
+                    if (in == null) {
+                        failed++;
+                        continue;
+                    }
+                    File target = new File(instanceDir, entry.path.replace('/', File.separatorChar));
+                    File parent = target.getParentFile();
+                    if (parent != null) {
+                        parent.mkdirs();
+                    }
+                    java.io.OutputStream out = new java.io.FileOutputStream(target);
+                    try {
+                        byte[] buf = new byte[65536];
+                        int n;
+                        while ((n = in.read(buf)) > 0) {
+                            out.write(buf, 0, n);
+                        }
+                    } finally {
+                        out.close();
+                    }
+                    restored++;
+                } catch (Exception e) {
+                    failed++;
+                } finally {
+                    if (in != null) {
+                        try {
+                            in.close();
+                        } catch (Exception ignored) {
+                            // 忽略
+                        }
+                    }
+                }
+            }
+        } catch (Exception e) {
+            report.steps.add(new Step("整合包环境", false, brief(e.getMessage())));
+            return;
+        }
+        report.steps.add(new Step("整合包环境", failed == 0,
+                "已从缓存恢复 " + restored + " 个文件"
+                        + (failed > 0 ? "，失败 " + failed + " 个" : "")));
+    }
+
+    /** 从整合包里按相对路径找条目（兼容 overrides/ 与 minecraft/ 前缀）。 */
+    private static java.io.InputStream openEntry(java.util.zip.ZipFile zip, String path) {
+        String[] candidates = {
+                path,
+                "overrides/" + path,
+                "client-overrides/" + path,
+                "minecraft/" + path,
+                ".minecraft/" + path
+        };
+        for (String candidate : candidates) {
+            java.util.zip.ZipEntry entry = zip.getEntry(candidate);
+            if (entry != null && !entry.isDirectory()) {
+                try {
+                    return zip.getInputStream(entry);
+                } catch (Exception ignored) {
+                    // 试下一个
+                }
+            }
+        }
+        return null;
+    }
+
     static String rebuildVersionJson(MinecraftLauncher.Config cfg, File gameDir, String versionId,
                                      Listener l, HttpUtil.CancelCheck cancel) {
         try {

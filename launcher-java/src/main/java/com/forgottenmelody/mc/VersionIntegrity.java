@@ -248,6 +248,37 @@ public final class VersionIntegrity {
             }
         }
 
+        // 5.5 整合包实例文件（仅深度校验）：按安装记录核对 mods/config 等，
+        //     这样「校验/修复」也能发现模组被删/被改坏，而不是只盯着运行库。
+        if (deep) {
+            InstallRecord record = InstallRecord.read(gameDir, versionId);
+            if (record != null && !record.files.isEmpty()) {
+                File instanceDir = record.instanceDir(versionId);
+                int damaged = 0;
+                for (InstallRecord.Entry entry : record.files) {
+                    File file = new File(instanceDir, entry.path.replace('/', File.separatorChar));
+                    report.checked++;
+                    boolean bad = !file.isFile() || (entry.size > 0 && file.length() != entry.size);
+                    if (!bad && entry.sha1 != null && !entry.sha1.isEmpty()) {
+                        String actual = sha1(file);
+                        bad = actual != null && !actual.equalsIgnoreCase(entry.sha1);
+                    }
+                    if (bad) {
+                        damaged++;
+                        report.problems.add(new Problem("整合包文件", file,
+                                "缺失或已损坏（" + entry.path + "）", true));
+                        report.repairable.add(file);
+                    }
+                }
+                if (damaged == 0) {
+                    log(listener, "整合包环境：" + record.files.size() + " 个文件全部完好");
+                } else {
+                    log(listener, "整合包环境：" + damaged + " / " + record.files.size()
+                            + " 个文件缺失或损坏");
+                }
+            }
+        }
+
         // 6. 旧版 natives 目录（首次启动会自动解压）
         //    这里只写日志、不计入问题：否则每个刚装好还没启动过的版本都会被判「1 处可修复」，
         //    用户点修复也只是删掉一个不存在的目录，误以为校验坏掉了。
