@@ -402,25 +402,28 @@ public final class RetroFrame extends JFrame {
      * 这样背景细节更清楚，同时不额外增加每帧开销。
      */
     private static BufferedImage loadBackground() {
-        String[] candidates = {"/retro-background.jpg", "/bgskin.jpg"};
-        for (String name : candidates) {
-            InputStream in = RetroFrame.class.getResourceAsStream(name);
-            if (in != null) {
-                try {
-                    // 直接使用原版启动器里提取的背景，不做任何加工
-                    return ImageIO.read(in);
-                } catch (Exception ignored) {
-                    // 继续尝试下一个。
-                } finally {
-                    try {
-                        in.close();
-                    } catch (Exception ignored) {
-                        // 忽略。
-                    }
-                }
+        // 静态缓存 + 多路兜底：切换界面时直接复用同一张图，不会再出现「背景丢失」
+        return Backgrounds.background("/retro-background.jpg", "/bgskin.jpg");
+    }
+
+    /** 切换界面后确保背景、层尺寸与整棵树都重新校验并重绘。 */
+    void ensureBackground() {
+        if (background == null) {
+            BufferedImage loaded = loadBackground();
+            if (loaded != null) {
+                backgroundLayer.invalidate();
+                backgroundLayer.repaint();
             }
         }
-        return null;
+        invalidate();
+        validate();
+        repaint();
+        backgroundLayer.invalidate();
+        backgroundLayer.validate();
+        backgroundLayer.repaint();
+        ui.invalidate();
+        ui.validate();
+        ui.repaint();
     }
 
     /**

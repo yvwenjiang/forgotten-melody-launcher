@@ -1,47 +1,40 @@
 # ProGuard 规则（白皮书 5.3）
 #
-# 目标：Java 8 字节码收缩 + 混淆。Rust 侧通过 JNI 按名称反射调用 NativeBridge
-# 的静态回调方法，因此必须显式保留该类与方法，防止混淆后符号失配。
+# 目标：Java 8 字节码收缩 + 混淆，减小 launcher.jar / EXE 体积。
+#
+# 注意：JNI 与 Boot 的打包类加载器都按「名字」找东西，这些必须保留原名：
+#   * NativeBridge 的静态回调（Rust 通过 JNI 按名字调用）
+#   * NativeCore 及其 Callback 接口（Rust 反射调用 onProgress / onLog）
+#   * Boot / Main（Boot 用 Class.forName 加载 Main）
+#   * OptiFineHeadless（作为子进程入口，按类名启动）
 
-# 1) 保留所有 native 方法名，防止混淆后 Rust 的 Java_... 导出符号失配。
+-dontshrink
+-dontoptimize
+-dontwarn **
+-keepattributes *
+-keeppackagenames com.forgottenmelody,com.forgottenmelody.download
+
+# 1) native 方法名不能被混淆（Java_... 导出符号依赖它）
 -keepclasseswithmembernames class * {
     native <methods>;
 }
 
-# 2) 显式保留 NativeBridge 及其回调方法。
+# 2) NativeBridge / NativeCore（含嵌套 Callback）—— JNI 双向调用
 -keep class com.forgottenmelody.download.NativeBridge { *; }
--keepclassmembers class com.forgottenmelody.download.NativeBridge {
-    public static void onProgress(long, long, long);
-    public static void onComplete(long);
-    public static void onError(long, java.lang.String);
-}
-
-# 3) 保留 NativeCore（JNI 入口）及 Rust 回调接口。
 -keep class com.forgottenmelody.download.NativeCore { *; }
+-keep class com.forgottenmelody.download.NativeCore$* { *; }
 
-# 4) 保留程序入口（Boot 负责解包 classes.bin 后反射调用 Main）。
--keep class com.forgottenmelody.Boot {
-    public static void main(java.lang.String[]);
-    public static java.lang.ClassLoader loader();
-    public static int verifyAll();
-    public static int packedClasses();
-}
+# 3) 程序入口：Boot 解包 classes.bin 后反射加载 Main
+-keep class com.forgottenmelody.Boot { *; }
 -keep class com.forgottenmelody.Boot$* { *; }
--keep class com.forgottenmelody.Main {
-    public static void main(java.lang.String[]);
-}
+-keep class com.forgottenmelody.Main { public static void main(java.lang.String[]); }
 
-# 5) Swing 通过反射实例化 LookAndFeel，保留其无参构造与公共成员。
--keep class com.forgottenmelody.ui.** { *; }
+# 4) OptiFine 安装器：以子进程 `java -cp launcher.jar com.forgottenmelody.mc.OptiFineHeadless` 启动
+-keep class com.forgottenmelody.mc.OptiFineHeadless { *; }
 
-# 6) OptiFine 安装器通过子进程按类名启动，类名不能被混淆/裁剪。
--keep class com.forgottenmelody.mc.OptiFineHeadless {
-    public static void main(java.lang.String[]);
-}
--keep class com.forgottenmelody.mc.OptiFine { *; }
-
-# ---- 以下为体积激进优化选项，确认兼容性后再取消注释 ----
-# -optimizationpasses 3
-# -overloadaggressively
-# -repackageclasses ''
-# -allowaccessmodification
+# 5) 混淆强度：短类名 + 合并到默认包（Boot/Main/OptiFineHeadless 因 -keep 保留原名）
+-obfuscationdictionary proguard-dict.txt
+-classobfuscationdictionary proguard-dict.txt
+-packageobfuscationdictionary proguard-dict.txt
+-repackageclasses ''
+-dontusemixedcaseclassnames

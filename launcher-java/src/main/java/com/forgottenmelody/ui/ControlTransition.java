@@ -48,8 +48,13 @@ final class ControlTransition {
         if (!from.isDisplayable()) {
             layoutOffscreen(from, bounds.width, bounds.height);
         }
-        to.setBounds(bounds);
-        layoutOffscreen(to, bounds.width, bounds.height);
+        // 两套界面的窗口尺寸不一样（新版 945×582、2014 可到 1280×720）。
+        // 以前这里把旧窗口的 bounds 硬套给新窗口，会把 2014 界面压成 945×582，
+        // 背景按 cover 缩放后看起来"缺一块"。现在只沿用位置，尺寸各自保留。
+        int width = Math.max(640, to.getWidth() > 0 ? to.getWidth() : bounds.width);
+        int height = Math.max(480, to.getHeight() > 0 ? to.getHeight() : bounds.height);
+        to.setBounds(bounds.x, bounds.y, width, height);
+        layoutOffscreen(to, width, height);
 
         // 两个窗口的操作区位置不同，分别取各自的矩形（这是位置对齐的关键）
         final Rectangle oldArea = controlArea(from, bounds);
@@ -127,7 +132,7 @@ final class ControlTransition {
                     from.setVisible(false);
                     to.setVisible(true);
                     // 叠加层跟着移动到新窗口的操作区，避免“动画位置不对”
-                    overlay.setBounds(bounds.x + newArea.x, bounds.y + newArea.y,
+                    overlay.setBounds(to.getX() + newArea.x, to.getY() + newArea.y,
                             newArea.width, newArea.height);
                 }
                 painter.repaint();
@@ -138,6 +143,13 @@ final class ControlTransition {
                     SwingUtilities.invokeLater(new Runnable() {
                         @Override
                         public void run() {
+                            // 切换后强制重新校验/重绘背景，避免个别平台留下未铺满的
+                            // 旧帧缓冲（表现为"背景图丢失/黑块"）。
+                            if (to instanceof MainFrame) {
+                                ((MainFrame) to).ensureBackground();
+                            } else if (to instanceof RetroFrame) {
+                                ((RetroFrame) to).ensureBackground();
+                            }
                             if (onFinished != null) {
                                 onFinished.run();
                             }

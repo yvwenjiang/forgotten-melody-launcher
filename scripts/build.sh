@@ -88,8 +88,73 @@ mkdir -p "$CLASSES"
     && javac --release 8 -g:none -encoding UTF-8 -d "$CLASSES" $(find . -name '*.java'))
 echo "     OK"
 
+echo "== [3/5] 混淆（ProGuard，可选） =="
+# ProGuard 只做混淆（不改语义）：把类名/字段名换成短名字，classes.bin 通常小 8–10%。
+# 下载不到 ProGuard 或设置 OBFUSCATE=0 时自动跳过，产物功能一致、只是稍大。
+OBFUSCATED=""
+if [[ "${OBFUSCATE:-1}" -eq 1 ]] && "$ROOT/scripts/get-proguard.sh" >/dev/null 2>&1; then
+    PG="$BUILD/proguard"
+    PG_IN="$BUILD/obfuscate-in"
+    PG_OUT="$BUILD/obfuscate-out"
+    rm -rf "$PG_IN" "$PG_OUT"
+    mkdir -p "$PG_IN" "$PG_OUT"
+    cp -r "$CLASSES/." "$PG_IN/"
+    # Boot / OptiFineHeadless 是「松散 class」：ProGuard 重写这两类的字节码时会
+    # 踩到 verify 错误（Boot.main 的三元表达式里 ClassLoader 类型推断），
+    # 而且它们本来就不进 classes.bin。这里把它们排除出混淆，处理完再原样拷回。
+    rm -f "$PG_IN/com/forgottenmelody/Boot.class" \
+          "$PG_IN/com/forgottenmelody/Boot\$PackedClassLoader.class" \
+          "$PG_IN/com/forgottenmelody/mc/OptiFineHeadless.class"
+    # JNI 边界类同样不参与混淆：ProGuard 重写它们时会在局部变量类型推断上出错
+    # （NativeCore.loadFromJar 的 InputStream 分支），而且它们本身很小。
+    for f in "$PG_IN"/com/forgottenmelody/download/NativeBridge.class \
+             "$PG_IN"/com/forgottenmelody/download/NativeCore*.class; do
+        rm -f "$f"
+    done
+    sed -e "s|proguard-dict.txt|$ROOT/launcher-java/proguard-dict.txt|" \
+        "$ROOT/launcher-java/proguard.pro" > "$BUILD/obfuscate.pro"
+    # 注入 JDK 类库：没有它 ProGuard 认不出「接口实现」，会把 Runnable.run()
+    # 之类的方法改名，运行期直接 AbstractMethodError。
+    JDK_HOME="$(dirname "$(dirname "$(readlink -f "$(command -v javac)")")")"
+    if [[ -d "$JDK_HOME/jmods" ]]; then
+        : > "$BUILD/obfuscate-libs.pro"
+        for mod in java.base java.desktop java.logging java.xml java.naming java.management; do
+            f="$JDK_HOME/jmods/$mod.jmod"
+            [[ -f "$f" ]] && printf -- "-libraryjars %s(!**.jar;!module-info.class)\n" "$f" \
+                >> "$BUILD/obfuscate-libs.pro"
+        done
+    else
+        # JDK 8（无 jmods）或找不到时保守处理：保留所有方法名，只混淆类名
+        printf -- "-keepclassmembers class * { <methods>; }\n" > "$BUILD/obfuscate-libs.pro"
+    fi
+    printf -- "-injars %s\n-outjars %s\n" "$PG_IN" "$PG_OUT" > "$BUILD/obfuscate-head.pro"
+    cat "$BUILD/obfuscate-head.pro" "$BUILD/obfuscate-libs.pro" "$BUILD/obfuscate.pro" \
+        > "$BUILD/obfuscate-run.pro"
+    if java -cp "$PG/proguard-base.jar:$PG/proguard-core.jar:$PG/log4j-api.jar:$PG/log4j-core.jar:$PG/json.jar" \
+            proguard.ProGuard @"$BUILD/obfuscate-run.pro" > "$BUILD/obfuscate.log" 2>&1; then
+        cp -f "$CLASSES/com/forgottenmelody/Boot.class" "$PG_OUT/com/forgottenmelody/" 2>/dev/null || true
+        cp -f "$CLASSES/com/forgottenmelody/Boot\$PackedClassLoader.class" "$PG_OUT/com/forgottenmelody/" 2>/dev/null || true
+        mkdir -p "$PG_OUT/com/forgottenmelody/mc"
+        cp -f "$CLASSES/com/forgottenmelody/mc/OptiFineHeadless.class" "$PG_OUT/com/forgottenmelody/mc/" 2>/dev/null || true
+        mkdir -p "$PG_OUT/com/forgottenmelody/download"
+        cp -f "$CLASSES"/com/forgottenmelody/download/NativeBridge.class "$PG_OUT/com/forgottenmelody/download/" 2>/dev/null || true
+        cp -f "$CLASSES"/com/forgottenmelody/download/NativeCore*.class "$PG_OUT/com/forgottenmelody/download/" 2>/dev/null || true
+        if [[ -f "$PG_OUT/com/forgottenmelody/Boot.class" ]]; then
+            OBFUSCATED="$PG_OUT"
+            echo "     OK（ProGuard 混淆完成）"
+        else
+            echo "     !!! 产物缺 Boot.class，跳过混淆"
+        fi
+    else
+        echo "     !!! ProGuard 失败（见 build/obfuscate.log），跳过混淆"
+    fi
+else
+    echo "     跳过（未安装 ProGuard 或 OBFUSCATE=0）"
+fi
+PACK_SRC="${OBFUSCATED:-$CLASSES}"
+
 echo "== [3/5] 打包 JAR（classes.bin + 资源） =="
-python3 "$ROOT/scripts/packjar.py" "$CLASSES" \
+python3 "$ROOT/scripts/packjar.py" "$PACK_SRC" \
     "$ROOT/launcher-java/src/main/resources" "$DIST/linux/launcher.jar"
 WIN_NATIVE="$BUILD/native-windows"
 mkdir -p "$WIN_NATIVE"
@@ -121,7 +186,7 @@ if [[ "$DO_EXE" -eq 1 ]]; then
         fi
     fi
     if [[ -f "$WIN_NATIVE/mc_download.dll" ]]; then
-        python3 "$ROOT/scripts/packjar.py" "$CLASSES" \
+        python3 "$ROOT/scripts/packjar.py" "$PACK_SRC" \
             "$ROOT/launcher-java/src/main/resources" "$BUILD/launcher.exe.jar" \
             --native="$WIN_NATIVE/mc_download.dll"
         "$ROOT/scripts/get-launch4j.sh"

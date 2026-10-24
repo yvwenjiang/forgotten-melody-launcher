@@ -23,7 +23,7 @@ final class RetroDownloadsPanel extends JPanel {
         setOpaque(true);
         setBackground(CARD_BG);
         setBorder(BorderFactory.createEmptyBorder(16, 20, 14, 20));
-        setPreferredSize(new Dimension(700, 430));
+        setPreferredSize(new Dimension(700, 470));
 
         JLabel title = Theme.label("更新及下载", Theme.font(Font.BOLD, 18f), TEXT);
         JLabel subtitle = Theme.label("版本、加载器、整合包与工具都在这里", Theme.font(Font.PLAIN, 11f), MUTED);
@@ -33,7 +33,7 @@ final class RetroDownloadsPanel extends JPanel {
         head.add(subtitle, BorderLayout.CENTER);
         add(head, BorderLayout.NORTH);
 
-        JPanel grid = new JPanel(new GridLayout(2, 2, 12, 12));
+        JPanel grid = new JPanel(new GridLayout(3, 2, 12, 12));
         grid.setOpaque(false);
         grid.add(action("版本管理与下载", "原版 / Fabric / Quilt / Forge / NeoForge",
                 () -> {
@@ -56,19 +56,22 @@ final class RetroDownloadsPanel extends JPanel {
                     frame.hideOverlay();
                     modern.openGameDirFromRetro();
                 }));
+        grid.add(action("Java 运行时", "多版本 Java 下载 / 切换 / 删除",
+                () -> {
+                    frame.hideOverlay();
+                    modern.openJavaManager();
+                }));
+        grid.add(action("生成启动脚本", "导出 .bat / .sh，双击直接进游戏",
+                () -> {
+                    frame.hideOverlay();
+                    modern.openLaunchScriptFromRetro();
+                }));
         add(grid, BorderLayout.CENTER);
 
-        JButton script = Skin.button("生成启动脚本…", false);
-        script.setToolTipText("把当前版本的启动命令导出成 .bat / .sh，双击即可直接进游戏");
-        script.addActionListener(e -> {
-            frame.hideOverlay();
-            modern.openLaunchScriptFromRetro();
-        });
         JButton close = Skin.button("返回", true);
         close.addActionListener(e -> frame.hideOverlay());
         JPanel buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
         buttons.setOpaque(false);
-        buttons.add(script);
         buttons.add(close);
         add(buttons, BorderLayout.SOUTH);
     }

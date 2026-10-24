@@ -48,8 +48,39 @@ public final class Dependencies {
     private Dependencies() {
     }
 
-    /** 解析 jar 内声明的依赖；无法识别时返回空结果。 */
+    /** 解析结果缓存（300 个模组的包反复补依赖时，省掉上千次 zip 打开）。 */
+    private static final Map<String, Declared> CACHE =
+            java.util.Collections.synchronizedMap(new LinkedHashMap<String, Declared>() {
+                @Override
+                protected boolean removeEldestEntry(Map.Entry<String, Declared> eldest) {
+                    return size() > 4000;
+                }
+            });
+
+    private static String cacheKey(File jar) {
+        if (jar == null) {
+            return null;
+        }
+        return jar.getAbsolutePath() + "|" + jar.length() + "|" + jar.lastModified();
+    }
+
+    /** 解析 jar 内声明的依赖（带缓存）；无法识别时返回空结果。 */
     public static Declared read(File jar) {
+        String key = cacheKey(jar);
+        if (key != null) {
+            Declared cached = CACHE.get(key);
+            if (cached != null) {
+                return cached;
+            }
+        }
+        Declared parsed = readUncached(jar);
+        if (key != null && parsed != null) {
+            CACHE.put(key, parsed);
+        }
+        return parsed;
+    }
+
+    private static Declared readUncached(File jar) {
         ZipFile zip = null;
         try {
             zip = new ZipFile(jar);

@@ -335,6 +335,45 @@ Java（含启动器下载的），可一键设默认或打开安装目录。2014
   微软雅黑等中文字体没有这个字形；改为 `RetroFrame` 里用 Java2D 画两条圆头线。
   同类风险符号一并替换：`✖/⚠/✔/✘` → `[X]/[!]/[OK]`、列表里的 `⚠` → 「（未完成）」前缀。
 
+**模组下载加速（v5.11.0）**
+- `Modrinth.install`（单个模组 / 光影 / 整合包文件）改走 **原生分段下载器**：多连接 +
+  断点续传 + SHA-1 校验，失败再回退 `HttpUtil` 单连接；几十 MB 的光影包提升明显。
+- **依赖补全改为按轮次并行下载**：以前每找到一个前置就立刻单独下载（300 个前置 =
+  300 次串行往返），现在先把本轮的依赖收集起来，一次 `installAll` 并行拉完，
+  失败再逐个重试。
+- `Dependencies.read` 加**解析缓存**（按 `路径|大小|mtime`，最多 4000 条）：
+  反复点「补全依赖 / 检查更新」不再重复打开几百个 zip。
+
+**Java 下载页（v5.11.0）**
+- 现代界面底部新增「Java 环境」按钮，2014「更新及下载」页新增「Java 运行时」卡片
+  （网格从 2×2 扩到 3×2），加上原有「启动设置 → Java 管理」，三个入口都直达
+  `ui.JavaDialog`：Java 8/11/16/17/21/25 逐版本下载（独立进度条、重试、删除、
+  设为默认、打开目录）+ 本机已检测 Java 列表。
+
+**切换界面后背景图丢失（v5.11.0）**
+- 现象：新版 ↔ 2014 来回切换后，背景变成纯黑/灰块。
+- 根因与修复：
+  - 新增 `ui.Backgrounds`：背景/图标**进程内缓存**（切换时直接复用同一张 BufferedImage），
+    并做四路兜底（类路径 → 系统类加载器 → 直接读启动器 jar → jar 同目录文件），
+    全部失败时用渐变图兜底，界面永远不会出现黑块；
+  - 切换时不再把旧窗口的 `bounds` 硬套给新窗口（2014 界面 1280×720 会被压成 945×582，
+    背景 cover 缩放后看起来"缺一块"），现在各窗口保留自己的尺寸；
+  - 动画结束后主动 `ensureBackground()`：重新 invalidate/validate/repaint 整棵树。
+- 实测：来回切换后 `bgImage`/`background` 指向**同一个** BufferedImage 实例，
+  窗口尺寸分别保持 945×582 / 984×540，两边渲染颜色数正常（51 / 56）。
+
+**Windows 体积优化（v5.11.0）**
+- **ProGuard 混淆**（`scripts/get-proguard.sh` 构建期临时下载，不进发行物）：
+  构建脚本自动混淆类名/方法名，`classes.bin` 明显变小；
+  - 注入 JDK `jmods` 作为 libraryjars，否则 ProGuard 会把 `Runnable.run()` 之类的方法改名
+    （运行期 `AbstractMethodError`）；
+  - `Boot` / `OptiFineHeadless` / `NativeBridge` / `NativeCore` 不参与混淆（ProGuard 重写
+    它们会产生 `VerifyError`），处理完原样拷回；
+  - 下载不到 ProGuard 或 `OBFUSCATE=0` 时自动跳过，功能一致、体积稍大。
+- 背景图重压缩 44 KB → **35.9 KB**（640×400 / q78，1280×720 显示下 PSNR 38.5 dB），
+  窗口图标 100px → 64px PNG8（3.3 KB → 1.2 KB）。
+- 结果：**Windows EXE 737,399 B → 694,405 B（678 KB）**，Linux 670,414 → 627,425 B（613 KB）。
+
 **Forge 安装再提速 + 进度更细（v5.10.0）**
 - **一次性并行预取安装器所需的全部运行库**（以前分两批串行，白等一轮网络）：
   `version.json` 的库 + `install_profile.json` 的库 + `data` 段里的 maven 依赖
@@ -1034,8 +1073,8 @@ WINDOWS_JRE=/path/to/win-jre ./scripts/wine-smoke.sh 1.5   # 150% 缩放（1366�
 
 | 发行形态 | 实测体积 |
 | --- | --- |
-| 单文件 EXE（内嵌 JAR + DLL） | **737,399 B（720 KB）** |
-| Linux（jar + `.so.deflate` + run.sh） | **670,414 B（655 KB）** |
+| 单文件 EXE（内嵌 JAR + DLL） | **694,405 B（678 KB）** |
+| Linux（jar + `.so.deflate` + run.sh） | **627,425 B（613 KB）** |
 两种都在 1 MB 预算内（白皮书硬性目标）。
 
 > 说明：v4.6–v4.7 曾提供「自带 JRE」与「GraalVM 原生」两种发行版，实测体积/构建成本都不划算

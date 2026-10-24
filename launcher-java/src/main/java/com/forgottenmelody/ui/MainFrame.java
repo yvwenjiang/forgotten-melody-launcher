@@ -389,8 +389,12 @@ public final class MainFrame extends JFrame {
         FlatButton mods = new FlatButton("模组和整合包", Glyphs.VERSIONS, false);
         mods.setToolTipText("模组管理 / 下载模组 / 安装整合包");
         mods.addActionListener(e -> openMods());
+        FlatButton java = new FlatButton("Java 环境", Glyphs.REFRESH, false);
+        java.setToolTipText("Java 下载页：多版本下载 / 设为默认 / 删除 / 打开目录");
+        java.addActionListener(e -> openJavaManager());
         FlatButton log = new FlatButton("运行日志", null, false);
         log.addActionListener(e -> new LogDialog(this, getLogText()).setVisible(true));
+        right.add(java);
         right.add(tools);
         right.add(mods);
         right.add(log);
@@ -434,11 +438,24 @@ public final class MainFrame extends JFrame {
     }
 
     private void loadImages() {
-        bgImage = loadImage("/bgskin.jpg");
-        BufferedImage icon = loadImage("/mclauncher.png");
+        bgImage = Backgrounds.background("/bgskin.jpg");
+        BufferedImage icon = Backgrounds.image("/mclauncher.png");
         if (icon != null) {
             setIconImage(icon);
         }
+    }
+
+    /** 切换界面/尺寸变化后确保背景还在（背景图丢失的兜底）。 */
+    void ensureBackground() {
+        if (bgImage == null) {
+            bgImage = Backgrounds.background("/bgskin.jpg");
+        }
+        invalidate();
+        validate();
+        repaint();
+        getContentPane().invalidate();
+        getContentPane().validate();
+        getContentPane().repaint();
     }
 
     private static BufferedImage loadImage(String path) {

@@ -365,7 +365,22 @@ public final class Modrinth {
         if (dest.isFile() && (version.size <= 0 || dest.length() == version.size)) {
             return dest;
         }
-        HttpUtil.downloadToFile(version.fileUrl, dest, progress, cancel);
+        // 单个模组文件也可能几十上百 MB（光影/整合包）：走原生分段下载器，
+        // 多连接 + 断点续传 + SHA-1 校验，比单连接 HTTP 快很多。
+        boolean done = false;
+        try {
+            BulkDownload.Item item = new BulkDownload.Item(version.fileUrl, dest, version.size,
+                    version.sha1);
+            item.label = name;
+            item.checkJar = false;
+            BulkDownload.fetch(java.util.Collections.singletonList(item), 8, progress, cancel);
+            done = dest.isFile();
+        } catch (Exception ignored) {
+            done = false;
+        }
+        if (!done) {
+            HttpUtil.downloadToFile(version.fileUrl, dest, progress, cancel);
+        }
         if (version.size > 0 && dest.length() != version.size) {
             dest.delete();
             throw new IOException("下载文件大小不符（期望 " + version.size + "）");
@@ -533,6 +548,9 @@ public final class Modrinth {
         List<Mods.ModFile> mods = Mods.list(modsDir);
         java.util.Set<String> satisfied = new java.util.HashSet<String>();
         java.util.Map<File, Dependencies.Declared> declared = new java.util.LinkedHashMap<File, Dependencies.Declared>();
+        List<Version> pendingVersions = new ArrayList<Version>();
+        java.util.Map<Version, String> pendingKeys = new java.util.LinkedHashMap<Version, String>();
+        java.util.Map<Version, String> pendingTitles = new java.util.LinkedHashMap<Version, String>();
         for (Mods.ModFile mod : mods) {
             if (!mod.enabled) {
                 continue;
@@ -578,28 +596,59 @@ public final class Modrinth {
                         satisfied.add(key);
                         continue;
                     }
+                    // 先收集，本轮结束统一并行下载（300 个前置时能省大量串行等待）
+                    pendingVersions.add(version);
+                    pendingKeys.put(version, key);
+                    pendingTitles.put(version, project.title);
+                    satisfied.add(key);
+                }
+                // 本轮收集到的依赖一次性并行下载
+                if (!pendingVersions.isEmpty()) {
+                    if (listener != null) {
+                        listener.onStatus("并行补装 " + pendingVersions.size() + " 个依赖…");
+                    }
                     try {
-                        if (listener != null) {
-                            listener.onStatus("正在补装依赖 " + project.title + " …");
-                        }
-                        File file = install(version, modsDir, null, progress, cancel);
-                        completion.installed.add(file);
-                        Dependencies.Declared added = Dependencies.read(file);
-                        declared.put(file, added);
-                        satisfied.add(key);
-                        for (String id : added.provides) {
-                            satisfied.add(normalize(id));
+                        List<File> files = installAll(pendingVersions, modsDir,
+                                Math.max(6, Math.min(16, pendingVersions.size() * 2)),
+                                progress, cancel);
+                        for (File file : files) {
+                            completion.installed.add(file);
+                            Dependencies.Declared added = Dependencies.read(file);
+                            declared.put(file, added);
+                            for (String id : added.provides) {
+                                satisfied.add(normalize(id));
+                            }
+                            if (listener != null) {
+                                listener.onLog("已补装：" + file.getName());
+                            }
                         }
                         changed = true;
+                    } catch (Exception e) {
                         if (listener != null) {
-                            listener.onLog("已补装：" + file.getName());
+                            listener.onLog("批量补装依赖失败：" + e.getMessage()
+                                    + "，改为逐个重试");
                         }
-                    } catch (IOException e) {
-                        if (listener != null) {
-                            listener.onLog("补装 " + project.title + " 失败：" + e.getMessage());
+                        for (Version version : pendingVersions) {
+                            try {
+                                File file = install(version, modsDir, null, progress, cancel);
+                                completion.installed.add(file);
+                                Dependencies.Declared added = Dependencies.read(file);
+                                declared.put(file, added);
+                                for (String id : added.provides) {
+                                    satisfied.add(normalize(id));
+                                }
+                                changed = true;
+                            } catch (Exception ex) {
+                                String title = pendingTitles.get(version);
+                                if (!completion.unresolved.contains(title)) {
+                                    completion.unresolved.add(title);
+                                }
+                            }
                         }
-                        completion.unresolved.add(project.title);
-                        satisfied.add(key);
+                    } finally {
+                        pendingVersions.clear();
+                        pendingKeys.clear();
+                        pendingTitles.clear();
                     }
                 }
             }
