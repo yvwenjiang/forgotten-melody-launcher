@@ -461,6 +461,36 @@ public class LauncherTest {
                 com.forgottenmelody.mc.DownloadSources.BMCLAPI)
                 == com.forgottenmelody.mc.DownloadSources.OFFICIAL, "BMCLAPI 可自动切回官方源");
 
+        // ---- 下载进度：不回退、能到 100%（多进程/回退链路的常见 bug） ----
+        final java.util.List<Long> seen = new java.util.ArrayList<Long>();
+        final java.util.List<Long> totals = new java.util.ArrayList<Long>();
+        com.forgottenmelody.mc.BulkDownload.ProgressGate gate =
+                new com.forgottenmelody.mc.BulkDownload.ProgressGate(
+                        new com.forgottenmelody.download.HttpUtil.ProgressCallback() {
+                            @Override
+                            public void onProgress(long done, long total) {
+                                seen.add(done);
+                                totals.add(total);
+                            }
+                        });
+        long[] sequence = {5, 3, 12, 12, 40, 25, 80};
+        for (long value : sequence) {
+            gate.onProgress(value, 100);
+        }
+        gate.finish(100);
+        boolean monotonic = true;
+        long prevValue = -1;
+        for (long value : seen) {
+            if (value < prevValue) {
+                monotonic = false;
+            }
+            prevValue = value;
+        }
+        check(monotonic, "进度回调单调不回退");
+        check(!seen.isEmpty() && seen.get(seen.size() - 1) == 100,
+                "结束时进度一定是满值");
+        check(!totals.isEmpty() && totals.get(totals.size() - 1) == 100, "结束时报满总进度");
+
         System.out.println("\n全部通过：" + passed + " 项");
     }
 }

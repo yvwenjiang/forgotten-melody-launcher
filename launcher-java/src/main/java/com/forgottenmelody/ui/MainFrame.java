@@ -1456,7 +1456,13 @@ public final class MainFrame extends JFrame {
         });
     }
 
+    private long maxProgressSeen;
+
     private void progress(long done, long total) {
+        if (done < maxProgressSeen && total > 0 && done < total) {
+            return;   // 进度只增不减（多进程/回退链路会各自从 0 开始）
+        }
+        maxProgressSeen = Math.max(maxProgressSeen, done);
         long now = System.currentTimeMillis();
         if (now - lastProgressUi < 70 && total > 0 && done < total) {
             return;

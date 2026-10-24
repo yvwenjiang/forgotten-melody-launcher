@@ -114,19 +114,29 @@ public final class MultiProcessDownloader {
             current += Math.max(0, item.size);
         }
 
-        final AtomicLong doneBytes = new AtomicLong();
-        final AtomicLong doneFiles = new AtomicLong();
+        // 每个分片单独记进度：子进程各自从 0 开始报，如果直接相加/覆盖会出现
+        // 「进度条往回跳」。这里按分片累加，并做单调钳制。
+        final java.util.concurrent.atomic.AtomicLongArray chunkBytes =
+                new java.util.concurrent.atomic.AtomicLongArray(chunks.size());
+        final java.util.concurrent.atomic.AtomicLongArray chunkFiles =
+                new java.util.concurrent.atomic.AtomicLongArray(chunks.size());
+        final AtomicLong lastReported = new AtomicLong(0);
+        final AtomicLong lastReportAt = new AtomicLong(0);
+        final java.util.concurrent.atomic.AtomicReference<String> lastName =
+                new java.util.concurrent.atomic.AtomicReference<String>("");
         final AtomicLong totalFiles = new AtomicLong(items.size());
+        final AtomicLong doneFiles = new AtomicLong();
         final List<Process> running = java.util.Collections.synchronizedList(new ArrayList<Process>());
         final AtomicBoolean failed = new AtomicBoolean(false);
         final StringBuilder failure = new StringBuilder();
 
         List<Thread> threads = new ArrayList<Thread>();
-        for (List<Item> chunk : chunks) {
-            if (chunk.isEmpty()) {
+        for (int chunkIndex = 0; chunkIndex < chunks.size(); chunkIndex++) {
+            final List<Item> part = chunks.get(chunkIndex);
+            if (part.isEmpty()) {
                 continue;
             }
-            final List<Item> part = chunk;
+            final int slot = chunkIndex;
             Thread thread = new Thread(new Runnable() {
                 @Override
                 public void run() {
@@ -173,11 +183,12 @@ public final class MultiProcessDownloader {
                                     try {
                                         long done = Long.parseLong(parts[1]);
                                         long filesDone = Long.parseLong(parts[3]);
-                                        if (progress != null) {
-                                            progress.onProgress(doneBytes.get() + done, totalBytes,
-                                                    doneFiles.get() + filesDone, totalFiles.get(),
-                                                    parts.length > 5 ? parts[5] : "");
-                                        }
+                                        chunkBytes.set(slot, done);
+                                        chunkFiles.set(slot, filesDone);
+                                        reportProgress(progress, chunkBytes, chunkFiles,
+                                                lastReported, lastReportAt, lastName, totalBytes,
+                                                totalFiles.get(), 0,
+                                                parts.length > 5 ? parts[5] : "");
                                     } catch (NumberFormatException ignored) {
                                         // 忽略坏行
                                     }
@@ -185,13 +196,17 @@ public final class MultiProcessDownloader {
                             } else if (line.startsWith("DONE ")) {
                                 String[] parts = line.split(" ", 3);
                                 if (parts.length >= 2 && "ok".equals(parts[1])) {
-                                    // 子进程完成：把这一块的文件数与字节数计入总数
                                     long bytes = 0;
                                     for (Item item : part) {
                                         bytes += Math.max(0, item.size);
                                     }
-                                    doneBytes.addAndGet(bytes);
-                                    doneFiles.addAndGet(part.size());
+                                    // 未知大小时 item.size 为 0：只增不减地合并，
+                                    // 不能用 0 覆盖子进程已经报上来的真实字节数
+                                    chunkBytes.set(slot, Math.max(bytes, chunkBytes.get(slot)));
+                                    chunkFiles.set(slot, Math.max(part.size(), chunkFiles.get(slot)));
+                                    reportProgress(progress, chunkBytes, chunkFiles,
+                                            lastReported, lastReportAt, lastName, totalBytes,
+                                            totalFiles.get(), 0, "");
                                 } else {
                                     failed.set(true);
                                     synchronized (failure) {
@@ -261,11 +276,75 @@ public final class MultiProcessDownloader {
                 ok++;
             }
         }
+        long finalBytes = 0;
+        for (int i = 0; i < chunkBytes.length(); i++) {
+            finalBytes += chunkBytes.get(i);
+        }
         if (progress != null) {
-            progress.onProgress(Math.max(doneBytes.get(), totalBytes), Math.max(1, totalBytes),
-                    totalFiles.get(), totalFiles.get(), "");
+            if (totalBytes > 0) {
+                progress.onProgress(Math.max(finalBytes, totalBytes), Math.max(1, totalBytes),
+                        totalFiles.get(), Math.max(1, totalFiles.get()), "");
+            } else {
+                progress.onProgress(totalFiles.get(), Math.max(1, totalFiles.get()),
+                        totalFiles.get(), Math.max(1, totalFiles.get()), "");
+            }
         }
         return ok;
+    }
+
+    /**
+     * 汇总各分片进度并回调。
+     *
+     * <p>三个要点：
+     * <ol>
+     *   <li>跨分片**累加**（子进程各自从 0 报，直接覆盖会来回跳）；</li>
+     *   <li>**单调钳制**：永远不小于上次汇报值，进度条不会倒退；</li>
+     *   <li>**节流**：最多 5 次/秒，避免几百个 PROGRESS 行把 EDT 刷爆。</li>
+     * </ol>
+     */
+    private static void reportProgress(Progress progress,
+                                       java.util.concurrent.atomic.AtomicLongArray chunkBytes,
+                                       java.util.concurrent.atomic.AtomicLongArray chunkFiles,
+                                       AtomicLong lastReported, AtomicLong lastReportAt,
+                                       java.util.concurrent.atomic.AtomicReference<String> lastName,
+                                       long totalBytes, long filesTotal, long extraBytes,
+                                       String name) {
+        if (progress == null) {
+            return;
+        }
+        long now = System.currentTimeMillis();
+        long done = extraBytes;
+        long files = 0;
+        for (int i = 0; i < chunkBytes.length(); i++) {
+            done += chunkBytes.get(i);
+            files += chunkFiles.get(i);
+        }
+        long scale = totalBytes;
+        long value = done;
+        if (totalBytes <= 0) {
+            // 只知道文件数（没有 size）：用文件数当进度，界面才不会一直显示 0%
+            scale = Math.max(1, filesTotal);
+            value = files;
+        } else if (done > totalBytes) {
+            value = totalBytes;
+        }
+        long previous = lastReported.get();
+        // 「当前文件」变化时即使字节数没涨也要刷新状态行（否则一直显示第一个文件名）
+        boolean nameChanged = name != null && !name.isEmpty()
+                && !name.equals(lastName.get());
+        if (!nameChanged && value <= previous) {
+            return;
+        }
+        if (!nameChanged && now - lastReportAt.get() < 200 && value < scale) {
+            return;
+        }
+        if (nameChanged) {
+            lastName.set(name);
+        }
+        lastReported.set(Math.max(previous, value));
+        lastReportAt.set(now);
+        progress.onProgress(Math.max(previous, value), Math.max(1, scale),
+                Math.min(files, filesTotal), Math.max(1, filesTotal), name);
     }
 
     private static String javaExecutable() {

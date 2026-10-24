@@ -111,6 +111,52 @@ public final class BulkDownload {
         return multiProcess;
     }
 
+    /**
+     * 单调 + 节流的进度包装。
+     *
+     * <p>批量下载会经历「多进程 → 原生批量 → Java 回退」几种链路，每种链路的进度都从 0 开始，
+     * 直接透传会让界面上的进度条来回跳。这里保证：进度只增不减、最多 5 次/秒、
+     * 结束时一定是满进度。
+     */
+    public static final class ProgressGate implements HttpUtil.ProgressCallback {
+        private final HttpUtil.ProgressCallback target;
+        private long max;
+        private long lastAt;
+
+        public ProgressGate(HttpUtil.ProgressCallback target) {
+            this.target = target;
+        }
+
+        @Override
+        public void onProgress(long done, long total) {
+            if (target == null) {
+                return;
+            }
+            long scale = Math.max(Math.max(done, total), 1);
+            long value = Math.max(done, 0);
+            if (value <= max && value < scale) {
+                return;   // 不回退
+            }
+            long now = System.currentTimeMillis();
+            if (value < scale && now - lastAt < 200) {
+                return;   // 节流
+            }
+            max = Math.max(max, value);
+            lastAt = now;
+            target.onProgress(max, scale);
+        }
+
+        /** 直接把进度推到满（链路结束时调用）。 */
+        public void finish(long total) {
+            if (target == null) {
+                return;
+            }
+            long scale = Math.max(total, Math.max(max, 1));
+            max = scale;
+            target.onProgress(scale, scale);
+        }
+    }
+
     /** 文件级进度（用于显示「正在下载 xxx (12/318)」）。 */
     public interface FileListener {
         void onFile(String name, long filesDone, long filesTotal);
@@ -140,6 +186,7 @@ public final class BulkDownload {
         if (items == null || items.isEmpty()) {
             return 0;
         }
+        final ProgressGate gate = progress == null ? null : new ProgressGate(progress);
         final AtomicLong totalBytes = new AtomicLong();
         final List<Item> pending = new ArrayList<Item>();
         for (Item item : items) {
@@ -154,8 +201,8 @@ public final class BulkDownload {
             totalBytes.addAndGet(item.size > 0 ? item.size : 0);
         }
         if (pending.isEmpty()) {
-            if (progress != null) {
-                progress.onProgress(1, 1);
+            if (gate != null) {
+                gate.finish(1);
             }
             return items.size();
         }
@@ -181,6 +228,9 @@ public final class BulkDownload {
                             @Override
                             public void onProgress(long done, long total, long filesDone,
                                                    long filesTotal, String name) {
+                                if (gate != null) {
+                                    gate.onProgress(done, total > 0 ? total : totalBytes.get());
+                                }
                                 if (fileListener != null && name != null && !name.isEmpty()
                                         && !name.equals(lastMultiFile[0])) {
                                     lastMultiFile[0] = name;
@@ -196,9 +246,8 @@ public final class BulkDownload {
                         }
                     }
                     if (remaining == 0) {
-                        if (progress != null) {
-                            progress.onProgress(Math.max(1, totalBytes.get()),
-                                    Math.max(1, totalBytes.get()));
+                        if (gate != null) {
+                            gate.finish(Math.max(1, totalBytes.get()));
                         }
                         return items.size();
                     }
@@ -238,9 +287,7 @@ public final class BulkDownload {
                                 @Override
                                 public boolean onProgress(long done, long total, long filesDone,
                                                           long filesTotal, String current) {
-                                    if (progress != null) {
-                                        progress.onProgress(done, total > 0 ? total : totalForProgress);
-                                    }
+    
                                     if (fileListener != null && current != null
                                             && !current.isEmpty() && !current.equals(lastFile[0])) {
                                         lastFile[0] = current;
@@ -259,9 +306,8 @@ public final class BulkDownload {
                                 }
                             });
                     if (result != null && result.contains("\"ok\":true")) {
-                        long elapsed = System.currentTimeMillis() - start;
-                        if (progress != null) {
-                            progress.onProgress(totalForProgress, totalForProgress);
+                        if (gate != null) {
+                            gate.finish(totalForProgress);
                         }
                         if (cancel != null && cancel.isCancelled()) {
                             throw new IOException("已取消下载");
@@ -288,8 +334,8 @@ public final class BulkDownload {
             }
         }
         if (stillPending.isEmpty()) {
-            if (progress != null) {
-                progress.onProgress(Math.max(1, totalBytes.get()), Math.max(1, totalBytes.get()));
+            if (gate != null) {
+                gate.finish(Math.max(1, totalBytes.get()));
             }
             return items.size();
         }
@@ -329,8 +375,8 @@ public final class BulkDownload {
                                 if (delta > 0) {
                                     downloaded.addAndGet(delta);
                                 }
-                                if (progress != null) {
-                                    progress.onProgress(downloaded.get(),
+                                if (gate != null) {
+                                    gate.onProgress(downloaded.get(),
                                             total > 0 ? total : Math.max(downloaded.get(), 1));
                                 }
                             }
@@ -434,8 +480,8 @@ public final class BulkDownload {
         if (cancel != null && cancel.isCancelled()) {
             throw new IOException("已取消下载");
         }
-        if (progress != null) {
-            progress.onProgress(Math.max(total, downloaded.get()), Math.max(total, downloaded.get()));
+        if (gate != null) {
+            gate.finish(Math.max(total, downloaded.get()));
         }
         return items.size();
     }

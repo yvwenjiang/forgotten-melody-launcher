@@ -1061,6 +1061,7 @@ public final class VersionsDialog extends JDialog {
         busy = value;
         if (value) {
             // 重置测速窗口，避免把上一次下载的速度算进来
+            maxProgressSeen = 0;
             speedLastAt = 0;
             speedLastBytes = 0;
             speedText = "";
@@ -1100,10 +1101,17 @@ public final class VersionsDialog extends JDialog {
         SwingUtilities.invokeLater(() -> statusLabel.setText(text));
     }
 
+    /** 已展示过的最大进度（防止多进程/回退链路让进度条倒退）。 */
+    private long maxProgressSeen;
+
     private void setProgress(final long done, final long total) {
         if (total <= 0) {
             return;
         }
+        if (done < maxProgressSeen && done < total) {
+            return;   // 进度只增不减
+        }
+        maxProgressSeen = Math.max(maxProgressSeen, done);
         final int pct = (int) Math.max(0, Math.min(100, done * 100 / total));
         long now = System.currentTimeMillis();
         long deltaBytes = done - speedLastBytes;
