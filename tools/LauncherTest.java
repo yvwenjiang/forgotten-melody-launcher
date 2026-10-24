@@ -566,6 +566,51 @@ public class LauncherTest {
                 "默认是复制文件（不是硬链接）");
         deleteTree(layoutRoot);
 
+        // ---- 打开目录应该打开「当前实例」 ----
+        java.io.File openRoot = new java.io.File(System.getProperty("java.io.tmpdir"),
+                "opendir-probe-" + System.nanoTime());
+        java.io.File fullInstance = com.forgottenmelody.mc.InstanceLayout.activeDir(openRoot,
+                "1.20.1", "full", "");
+        check(fullInstance.getAbsolutePath().equals(
+                        new java.io.File(openRoot, "versions/1.20.1").getAbsolutePath()),
+                "完全隔离时「打开目录」指向 versions/<id>");
+        java.io.File packInstance = com.forgottenmelody.mc.InstanceLayout.activeDir(openRoot,
+                "some-pack", "full", "instances/some-pack");
+        check(packInstance.getAbsolutePath().equals(
+                        new java.io.File(openRoot, "instances/some-pack").getAbsolutePath()),
+                "整合包实例「打开目录」指向它自己的实例目录");
+        java.io.File sharedDir = com.forgottenmelody.mc.InstanceLayout.activeDir(openRoot,
+                "1.20.1", "off", "");
+        check(sharedDir.getAbsolutePath().equals(openRoot.getAbsolutePath()),
+                "关闭隔离时「打开目录」指向游戏根目录");
+        deleteTree(openRoot);
+
+        // ---- 日志辅助模组归类（实验） ----
+        check("create".equals(com.forgottenmelody.mc.ModLogTriage.guessFromFileName(
+                        "create-1.20.1-0.5.1.f.jar")),
+                "文件名兜底能剥掉 MC 版本与模组版本");
+        check("ae2".equals(com.forgottenmelody.mc.ModLogTriage.guessFromFileName(
+                        "ae2-15.2.1-forge.jar")),
+                "文件名兜底不会把 ae2 里的 2 当版本号");
+        java.io.File triageRoot = new java.io.File(System.getProperty("java.io.tmpdir"),
+                "triage-probe-" + System.nanoTime());
+        java.io.File triageMods = new java.io.File(triageRoot, "mods");
+        triageMods.mkdirs();
+        new java.io.File(triageRoot, "logs").mkdirs();
+        java.nio.file.Files.write(new java.io.File(triageMods, "mystery.jar").toPath(),
+                new byte[]{1, 2, 3});
+        java.nio.file.Files.write(new java.io.File(triageRoot, "logs/latest.log").toPath(),
+                "[main/INFO]: x\n".getBytes("UTF-8"));
+        java.util.List<com.forgottenmelody.mc.ModLogTriage.Entry> triage =
+                com.forgottenmelody.mc.ModLogTriage.analyze(triageRoot, triageRoot, null);
+        check(triage.size() == 1 && triage.get(0).category == com.forgottenmelody.mc.ModLogTriage.UNKNOWN,
+                "没有元数据也没有日志线索的 jar 归为「未识别」");
+        int triageMoved = com.forgottenmelody.mc.ModLogTriage.organize(triage, triageMods, null);
+        check(triageMoved == 1 && new java.io.File(triageMods,
+                        com.forgottenmelody.mc.ModLogTriage.UNKNOWN_DIR + "/mystery.jar").isFile(),
+                "归类会把未识别 jar 挪进 mods/" + com.forgottenmelody.mc.ModLogTriage.UNKNOWN_DIR);
+        deleteTree(triageRoot);
+
         System.out.println("\n全部通过：" + passed + " 项");
     }
 }

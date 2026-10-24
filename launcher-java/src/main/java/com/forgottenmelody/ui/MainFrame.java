@@ -1408,15 +1408,20 @@ public final class MainFrame extends JFrame {
         }
     }
 
+    /**
+     * 「打开目录」打开的应该是**当前选中实例**的文件夹（隔离模式下实例在
+     * versions/&lt;id&gt; 或 instances/&lt;packId&gt;），而不是游戏根目录。
+     */
     private void openGameDir() {
+        File dir = currentInstanceDir();
         try {
-            if (!gameDir.isDirectory() && !gameDir.mkdirs()) {
-                showError("打开目录失败", "目录不存在且无法创建：" + gameDir.getAbsolutePath());
+            if (!dir.isDirectory() && !dir.mkdirs()) {
+                showError("打开目录失败", "目录不存在且无法创建：" + dir.getAbsolutePath());
                 return;
             }
             if (Desktop.isDesktopSupported()
                     && Desktop.getDesktop().isSupported(Desktop.Action.OPEN)) {
-                Desktop.getDesktop().open(gameDir);
+                Desktop.getDesktop().open(dir);
                 return;
             }
         } catch (Exception ignored) {
@@ -1424,12 +1429,22 @@ public final class MainFrame extends JFrame {
         }
         for (String cmd : new String[]{"xdg-open", "open", "explorer"}) {
             try {
-                new ProcessBuilder(cmd, gameDir.getAbsolutePath()).start();
+                new ProcessBuilder(cmd, dir.getAbsolutePath()).start();
                 return;
             } catch (Exception ignored) {
                 // 尝试下一个。
             }
         }
+    }
+
+    /** 当前选中版本实际使用的实例目录（隔离/整合包实例都算）。 */
+    File currentInstanceDir() {
+        String version = selectedVersion();
+        if (version == null || version.isEmpty()) {
+            version = config.getVersion();
+        }
+        return com.forgottenmelody.mc.InstanceLayout.activeDir(gameDir, version,
+                config.getIsolation(), version == null ? "" : config.getInstanceDir(version));
     }
 
     // ---------------------------------------------------------------- 状态更新

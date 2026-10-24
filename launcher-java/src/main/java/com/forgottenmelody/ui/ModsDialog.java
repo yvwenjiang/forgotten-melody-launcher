@@ -65,6 +65,7 @@ public final class ModsDialog extends JDialog {
     private final JButton toggleButton = Skin.button("启用/禁用", false);
     private final JButton deleteButton = Skin.button("删除", false);
     private final JButton refreshButton = Skin.button("刷新", false);
+    private final JButton triageButton = Skin.button("智能归类（实验）", false);
     private final JButton folderButton = Skin.button("打开目录", false);
     private final JButton updateButton = Skin.button("检查更新", false);
     private final JButton depsButton = Skin.button("补全依赖", false);
@@ -217,6 +218,16 @@ public final class ModsDialog extends JDialog {
             }
         });
         modList.addListSelectionListener(e -> onModSelected());
+        triageButton.setToolTipText("实验：元数据缺失的模组会去实例日志/崩溃报告里找 modid，"
+                + "未识别与崩溃嫌疑的可归类到子目录（设置 → 实验室里开启）");
+        triageButton.addActionListener(e -> {
+            try {
+                new ModTriageDialog(this, config, gameDir, versionId).setVisible(true);
+                reloadMods();
+            } catch (Throwable t) {
+                showError("智能归类失败", String.valueOf(t));
+            }
+        });
         toggleButton.addActionListener(e -> toggleSelected());
         deleteButton.addActionListener(e -> deleteSelected());
         refreshButton.addActionListener(e -> reloadMods());
@@ -412,6 +423,7 @@ public final class ModsDialog extends JDialog {
         buttons.add(refreshButton);
         buttons.add(updateButton);
         buttons.add(depsButton);
+        buttons.add(triageButton);
         buttons.add(folderButton);
         south.add(buttons, BorderLayout.SOUTH);
         p.add(south, BorderLayout.SOUTH);

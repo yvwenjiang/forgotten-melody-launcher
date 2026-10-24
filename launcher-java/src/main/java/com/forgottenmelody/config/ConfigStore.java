@@ -254,6 +254,15 @@ public final class ConfigStore {
         put(SEC_LAUNCHER, "auto_replace_source", value ? "true" : "false");
     }
 
+    /** 实验室：日志辅助识别并自动归类未知模组（默认关闭）。 */
+    public boolean getModTriage() {
+        return "true".equalsIgnoreCase(get(SEC_LAUNCHER, "mod_triage", "false"));
+    }
+
+    public void setModTriage(boolean value) {
+        put(SEC_LAUNCHER, "mod_triage", value ? "true" : "false");
+    }
+
     /** 实验室：复用文件时用硬链接代替复制（默认关闭 = 一律复制）。 */
     public boolean getHardlinkReuse() {
         return "true".equalsIgnoreCase(get(SEC_LAUNCHER, "hardlink_reuse", "false"));
