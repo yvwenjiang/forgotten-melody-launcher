@@ -17,6 +17,25 @@ public final class Digest {
         return hash(file, "SHA-1");
     }
 
+    /** 计算字符串的 SHA-1（翻译缓存 key 用，避免 hashCode 冲突）。 */
+    public static String sha1Text(String text) {
+        if (text == null) {
+            return null;
+        }
+        try {
+            java.security.MessageDigest md = java.security.MessageDigest.getInstance("SHA-1");
+            byte[] digest = md.digest(text.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            StringBuilder sb = new StringBuilder(digest.length * 2);
+            for (byte b : digest) {
+                sb.append(Character.forDigit((b >> 4) & 0xF, 16))
+                        .append(Character.forDigit(b & 0xF, 16));
+            }
+            return sb.toString();
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
     public static boolean sha1Matches(File file, String expected) {
         if (expected == null || expected.isEmpty()) {
             return true;

@@ -337,14 +337,28 @@ final class ContentBrowser extends JPanel {
                 } catch (Exception ignored) {
                     // 用短简介
                 }
-                String translated = config.getAutoTranslate() ? Translator.toChinese(text) : null;
+                final String original = text;
+                SwingUtilities.invokeLater(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (token != detailToken) {
+                            return;
+                        }
+                        detail.setText(original.trim().isEmpty() ? "（没有简介）" : original);
+                        detail.setCaretPosition(0);
+                    }
+                });
+                Translator.Result tr = config.getAutoTranslate() ? Translator.translate(text) : null;
                 final String show;
-                if (translated == null) {
+                if (tr == null || tr.empty()) {
                     show = text;
                 } else if (Translator.isMostlyChinese(text)) {
                     show = "【中文】\n" + text;
                 } else {
-                    show = "【中文】\n" + translated + "\n\n【English 原文】\n" + text;
+                    String head = tr.complete() ? "【中文】"
+                            : "【中文 · 部分译文 " + tr.translated + "/" + tr.chunks + " 段"
+                                    + (tr.failure.isEmpty() ? "" : "：" + tr.failure) + "】";
+                    show = head + "\n" + tr.text + "\n\n【English 原文】\n" + text;
                 }
                 SwingUtilities.invokeLater(new Runnable() {
                     @Override

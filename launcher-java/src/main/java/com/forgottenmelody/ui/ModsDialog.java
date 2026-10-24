@@ -1265,19 +1265,38 @@ public final class ModsDialog extends JDialog {
                     versions = new ArrayList<Modrinth.Version>();
                     description = "加载简介失败：" + brief(e.getMessage());
                 }
-                String translated = null;
+                final String original = description == null ? "" : description;
+                final List<Modrinth.Version> result = versions;
+                // 先显示原文（不用等翻译），翻译完成后再替换成双语
+                SwingUtilities.invokeLater(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (token != versionToken) {
+                            return;
+                        }
+                        versionCombo.removeAllItems();
+                        for (Modrinth.Version v : result) {
+                            versionCombo.addItem(v);
+                        }
+                        detail.setText(original.trim().isEmpty() ? "（该模组没有提供简介）" : original);
+                        detail.setCaretPosition(0);
+                    }
+                });
+                Translator.Result tr = null;
                 if (config.getAutoTranslate() && description != null
                         && !description.startsWith("加载简介失败")) {
-                    translated = Translator.toChinese(description);
+                    tr = Translator.translate(description);
                 }
-                final List<Modrinth.Version> result = versions;
                 final String bilingual;
-                if (translated == null) {
+                if (tr == null || tr.empty()) {
                     bilingual = description;
                 } else if (Translator.isMostlyChinese(description)) {
                     bilingual = "【中文】\n" + description;
                 } else {
-                    bilingual = "【中文】\n" + translated + "\n\n【English 原文】\n" + description;
+                    String head = tr.complete() ? "【中文】"
+                            : "【中文 · 部分译文 " + tr.translated + "/" + tr.chunks + " 段"
+                                    + (tr.failure.isEmpty() ? "" : "：" + tr.failure) + "】";
+                    bilingual = head + "\n" + tr.text + "\n\n【English 原文】\n" + description;
                 }
                 final String desc = bilingual;
                 SwingUtilities.invokeLater(new Runnable() {

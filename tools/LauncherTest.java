@@ -770,6 +770,32 @@ public class LauncherTest {
         check(recommended.size() == 2 && recommended.get(0).slug.equals("sodium"),
                 "推荐合并：精选在前、按 slug 去重");
 
+        // ---- 翻译切块 / 缓存（修「只翻一半」） ----
+        StringBuilder longText = new StringBuilder();
+        for (int i = 0; i < 200; i++) {
+            longText.append("Sentence ").append(i)
+                    .append(" talks about rendering performance and mod compatibility. ");
+        }
+        java.util.List<String> chunks = com.forgottenmelody.mc.Translator.split(
+                longText.toString(), 360, 500);
+        StringBuilder joined = new StringBuilder();
+        for (String chunk : chunks) {
+            joined.append(chunk);
+        }
+        check(longText.toString().replaceAll("\\s+", "")
+                        .equals(joined.toString().replaceAll("\\s+", "")),
+                "长简介切块不丢字（" + longText.length() + " 字符 / " + chunks.size() + " 块）");
+        check(chunks.size() > 8, "长简介不再被截断成 8 块（" + chunks.size() + " 块）");
+        check(com.forgottenmelody.mc.Translator.splitChunk("short text").size() == 1,
+                "短文本只有一块");
+        java.util.List<String> bullet = com.forgottenmelody.mc.Translator.splitChunk(
+                "- one\n- two\n- three");
+        check(bullet.size() >= 1 && bullet.get(0).contains("one"),
+                "多行文本能被切开且保留内容");
+        check(com.forgottenmelody.mc.Translator.isMostlyChinese("这是一个中文简介，不需要翻译。"),
+                "中文简介不会被再翻译");
+        check(com.forgottenmelody.mc.Translator.toChinese("   ") == null, "空文本不翻译");
+
         System.out.println("\n全部通过：" + passed + " 项");
     }
 }

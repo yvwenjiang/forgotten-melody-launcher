@@ -44,6 +44,8 @@ public final class SettingsDialog extends JDialog {
     private final JLabel statusLabel = Theme.label(" ", 10.5f, Skin.MUTED);
     private final javax.swing.JCheckBox chineseBox =
             new javax.swing.JCheckBox("启动前把游戏语言设为简体中文（含强制 Unicode 字体）");
+    private final javax.swing.JButton clearTranslateButton =
+            Skin.button("清空翻译缓存", false);
     private final javax.swing.JCheckBox translateBox =
             new javax.swing.JCheckBox("自动把模组 / 整合包的英文简介翻译成中文");
     private final javax.swing.JTextField cfKeyField = Skin.field("");
@@ -415,6 +417,13 @@ public final class SettingsDialog extends JDialog {
         verifyRow.add(triageBox);
         verifyRow.add(sortBox);
         verifyRow.add(hardlinkBox);
+        verifyRow.add(clearTranslateButton);
+        clearTranslateButton.setToolTipText("下次查看简介会重新翻译（用于旧版「只翻一半」的缓存）");
+        clearTranslateButton.addActionListener(e -> {
+            int removed = com.forgottenmelody.mc.Translator.clearAllCache();
+            clearTranslateButton.setText("已清理 " + removed + " 条");
+            clearTranslateButton.setEnabled(false);
+        });
         sourceRow.add(verifyRow, BorderLayout.SOUTH);
         form.add(sourceRow, c);
         c.gridwidth = 1;

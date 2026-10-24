@@ -24,13 +24,6 @@ public final class Main {
         Thread thread = new Thread(new Runnable() {
             @Override
             public void run() {
-                if (config.getAutoTranslate()) {
-                    try {
-                        com.forgottenmelody.mc.Translator.toChinese("warmup");
-                    } catch (Exception ignored) {
-                        // 预热失败不影响启动
-                    }
-                }
                 try {
                     com.forgottenmelody.mc.Modrinth.gameVersions();
                 } catch (Exception ignored) {
