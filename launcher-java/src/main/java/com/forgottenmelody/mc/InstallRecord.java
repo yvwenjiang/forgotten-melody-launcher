@@ -37,6 +37,8 @@ public final class InstallRecord {
         public String path;
         public long size;
         public String sha1;
+        /** 下载地址（来自整合包索引）；用于缓存里没有、需要重新下载的文件。 */
+        public String url = "";
 
         Entry(String path, long size, String sha1) {
             this.path = path;
@@ -113,8 +115,10 @@ public final class InstallRecord {
                     }
                     String path = Json.str(f.get("path"), "");
                     if (!path.isEmpty()) {
-                        record.files.add(new Entry(path, Json.lng(f.get("size"), 0),
-                                Json.str(f.get("sha1"), "")));
+                        Entry entry = new Entry(path, Json.lng(f.get("size"), 0),
+                                Json.str(f.get("sha1"), ""));
+                        entry.url = Json.str(f.get("url"), "");
+                        record.files.add(entry);
                     }
                 }
             }
@@ -155,6 +159,9 @@ public final class InstallRecord {
             f.put("path", e.path);
             f.put("size", e.size);
             f.put("sha1", e.sha1);
+            if (e.url != null && !e.url.isEmpty()) {
+                f.put("url", e.url);
+            }
             list.add(f);
         }
         m.put("files", list);
@@ -178,6 +185,19 @@ public final class InstallRecord {
     }
 
     /** 追加一个文件条目（自动算 SHA-1，文件不存在则忽略）。 */
+    /** 记录文件的下载地址（整合包索引里的文件缺失时可重新下载）。 */
+    public void setFileUrl(String relativePath, String url) {
+        if (relativePath == null || url == null || url.isEmpty()) {
+            return;
+        }
+        for (Entry entry : files) {
+            if (entry.path.equals(relativePath)) {
+                entry.url = url;
+                return;
+            }
+        }
+    }
+
     public void addFile(File instanceDir, File file, String relativePath) {
         if (file == null || !file.isFile()) {
             return;

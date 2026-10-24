@@ -66,6 +66,9 @@ public final class Modpack {
         public File instanceDir;
         public int files;
         public long bytes;
+        /** 索引文件路径 -> 下载地址（修补时据此重新下载缺失文件）。 */
+        public final java.util.Map<String, String> fileUrls =
+                new java.util.LinkedHashMap<String, String>();
 
         public String summary() {
             return packName + " " + packVersion + "（" + format.label + " · " + mcVersion + " + "
@@ -179,11 +182,28 @@ public final class Modpack {
             if (result.instanceDir != null && result.instanceDir.isDirectory()) {
                 collectInstanceFiles(result.instanceDir, result.instanceDir, record, 0, l);
             }
+            // 索引里下载来的文件：记下地址，修补时可以重新下载（缓存里只有 overrides）
+            for (java.util.Map.Entry<String, String> e : result.fileUrls.entrySet()) {
+                record.setFileUrl(e.getKey(), e.getValue());
+            }
             record.save(gameDir);
             l.onLog("已写入安装记录：" + record.summary());
         } catch (Exception e) {
             l.onLog("安装记录写入失败（不影响安装）：" + e.getMessage());
         }
+    }
+
+    /** 相对路径（用 / 分隔），不在实例目录内返回 null。 */
+    private static String relativePath(File base, File file) {
+        if (base == null || file == null) {
+            return null;
+        }
+        String basePath = base.getAbsolutePath();
+        String filePath = file.getAbsolutePath();
+        if (!filePath.startsWith(basePath + File.separator)) {
+            return null;
+        }
+        return filePath.substring(basePath.length() + 1).replace(File.separatorChar, '/');
     }
 
     /** 递归收集实例文件（跳过 logs/saves/crash-reports 等运行期目录）。 */
@@ -290,8 +310,11 @@ public final class Modpack {
         for (String id : candidates) {
             File instanceDir = new File(instancesRoot, id);
             InstallRecord record = InstallRecord.read(gameDir, id);
+            // 没有记录（装到一半崩了）→ 继续；有记录且文件完好 → 也是同一个实例（重装幂等）；
+            // 有记录但文件缺失 → 继续。只有「用户明确装了另一个版本」才会得到新 ID。
             boolean resumable = record == null
-                    || (!record.files.isEmpty() && !record.damaged(instanceDir).isEmpty());
+                    || record.damaged(instanceDir).isEmpty()
+                    || !record.files.isEmpty();
             if (!resumable) {
                 continue;
             }
@@ -559,6 +582,12 @@ public final class Modpack {
             for (BulkDownload.Item item : items) {
                 result.files++;
                 result.bytes += item.dest.length();
+                if (item.url != null && !item.url.isEmpty() && item.dest != null) {
+                    String rel = relativePath(result.instanceDir, item.dest);
+                    if (rel != null) {
+                        result.fileUrls.put(rel, item.url);
+                    }
+                }
             }
         }
         result.files += extractPrefix(zip, "overrides/", result.instanceDir, l);
@@ -802,6 +831,12 @@ public final class Modpack {
             for (BulkDownload.Item item : items) {
                 result.files++;
                 result.bytes += item.dest.length();
+                if (item.url != null && !item.url.isEmpty() && item.dest != null) {
+                    String rel = relativePath(result.instanceDir, item.dest);
+                    if (rel != null) {
+                        result.fileUrls.put(rel, item.url);
+                    }
+                }
             }
         }
         String overrides = Json.str(manifest.get("overrides"), "overrides");

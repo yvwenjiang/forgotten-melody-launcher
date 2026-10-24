@@ -40,7 +40,7 @@ public final class InstanceImportDialog extends JDialog {
     /** 会从来源实例迁移的目录（相对游戏目录）。 */
     private static final String[] FOLDERS = {
             "mods", "config", "defaultconfigs", "kubejs", "scripts", "resourcepacks",
-            "shaderpacks", "datapacks", "patchouli_books", "global_packs"
+            "shaderpacks", "datapacks", "patchouli_books", "global_packs", "saves"
     };
     private static final String[] FILES = {"options.txt", "servers.dat", "emi.json"};
 

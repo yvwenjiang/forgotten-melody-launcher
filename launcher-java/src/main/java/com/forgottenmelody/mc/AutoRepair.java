@@ -459,13 +459,19 @@ public final class AutoRepair {
         }
         int restored = 0;
         int failed = 0;
+        List<InstallRecord.Entry> needDownload = new ArrayList<InstallRecord.Entry>();
         try (java.util.zip.ZipFile zip = new java.util.zip.ZipFile(packFile)) {
             for (InstallRecord.Entry entry : damaged) {
                 java.io.InputStream in = null;
                 try {
                     in = openEntry(zip, entry.path);
                     if (in == null) {
-                        failed++;
+                        // 索引里下载来的 mods 不在整合包缓存里，记下来走网络补
+                        if (entry.url != null && !entry.url.isEmpty()) {
+                            needDownload.add(entry);
+                        } else {
+                            failed++;
+                        }
                         continue;
                     }
                     File target = new File(instanceDir, entry.path.replace('/', File.separatorChar));
@@ -500,9 +506,50 @@ public final class AutoRepair {
             report.steps.add(new Step("整合包环境", false, brief(e.getMessage())));
             return;
         }
+        int downloaded = downloadMissing(needDownload, instanceDir, l);
+        restored += downloaded;
+        failed += needDownload.size() - downloaded;
         report.steps.add(new Step("整合包环境", failed == 0,
-                "已从缓存恢复 " + restored + " 个文件"
+                "已从缓存恢复 " + (restored - downloaded) + " 个文件"
+                        + (downloaded > 0 ? "，重新下载 " + downloaded + " 个" : "")
                         + (failed > 0 ? "，失败 " + failed + " 个" : "")));
+    }
+
+    /** 按安装记录里的地址重新下载缺失的索引文件（带 SHA-1 校验）。 */
+    private static int downloadMissing(List<InstallRecord.Entry> entries, File instanceDir,
+                                       Listener l) {
+        if (entries == null || entries.isEmpty()) {
+            return 0;
+        }
+        List<com.forgottenmelody.mc.BulkDownload.Item> items =
+                new ArrayList<com.forgottenmelody.mc.BulkDownload.Item>();
+        for (InstallRecord.Entry entry : entries) {
+            File dest = new File(instanceDir, entry.path.replace('/', File.separatorChar));
+            com.forgottenmelody.mc.BulkDownload.Item item =
+                    new com.forgottenmelody.mc.BulkDownload.Item(entry.url, dest, entry.size,
+                            entry.sha1);
+            item.label = entry.path;
+            items.add(item);
+        }
+        log(l, "从这里重新下载 " + items.size() + " 个缺失文件…");
+        int ok = 0;
+        try {
+            com.forgottenmelody.mc.BulkDownload.fetch(items, 8,
+                    new com.forgottenmelody.download.HttpUtil.ProgressCallback() {
+                        @Override
+                        public void onProgress(long done, long total) {
+                        }
+                    }, null);
+            for (com.forgottenmelody.mc.BulkDownload.Item item : items) {
+                if (item.dest != null && item.dest.isFile()
+                        && (item.size <= 0 || item.dest.length() == item.size)) {
+                    ok++;
+                }
+            }
+        } catch (Exception e) {
+            log(l, "重新下载失败：" + e.getMessage());
+        }
+        return ok;
     }
 
     /** 从整合包里按相对路径找条目（兼容 overrides/ 与 minecraft/ 前缀）。 */
