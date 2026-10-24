@@ -771,16 +771,20 @@ public final class ModLoaders {
         // 现代安装器（1.13+，含 NeoForge）自己也会下载库，但用的是"逐个串行"的方式。
         // 先按安装器内嵌的 version.json 用我们的并行下载器把库补齐，安装器随后只需
         // 运行 processors（本地 jar 处理），网络等待几乎消失。
+        // 1) version.json 的运行库 + 2) install_profile 的运行库/data 依赖，
+        // 合成「一批」并行预取：以前分两批串行，白等一轮网络。
+        List<BulkDownload.Item> prefetchItems = new ArrayList<BulkDownload.Item>();
         Map<String, Object> installerVersion = readVersionJson(installer);
         if (installerVersion != null) {
-            prefetchLibraries(gameDir, installerVersion, source, segments, l, cancel);
+            prefetchItems.addAll(libraryItems(gameDir, installerVersion, source));
         }
-        if (profile != null && profile.libraries != null && !profile.libraries.isEmpty()) {
-            // install_profile.json 顶层 libraries（processors 依赖）与 version.json 不是同一份，
-            // 之前漏了这部分：安装器随后会自己串行下载，慢且容易超时失败。
-            Map<String, Object> topLibraries = new java.util.LinkedHashMap<String, Object>();
-            topLibraries.put("libraries", profile.libraries);
-            prefetchLibraries(gameDir, topLibraries, source, segments, l, cancel);
+        prefetchItems.addAll(installerDataItems(gameDir, installer, mcVersion, source, l));
+        if (!prefetchItems.isEmpty()) {
+            try {
+                runPrefetch(gameDir, prefetchItems, source, segments, l, cancel);
+            } catch (Exception e) {
+                l.onLog("运行库预取未完成（" + brief(e.getMessage()) + "），交由安装器补齐");
+            }
         }
 
         // 官方安装器要求 launcher_profiles.json 存在；若原本没有，安装结束后删掉，
@@ -884,11 +888,25 @@ public final class ModLoaders {
         if (libraries == null || libraries.isEmpty()) {
             return;
         }
+        List<BulkDownload.Item> items = libraryItems(gameDir, versionInfo, source);
+        if (items.isEmpty()) {
+            return;
+        }
+        runPrefetch(gameDir, items, source, segments, l, cancel);
+    }
+
+    /** 把 libraries 数组转成下载任务（镜像候选 + rules 过滤）。 */
+    private static List<BulkDownload.Item> libraryItems(File gameDir, Map<String, Object> versionInfo,
+                                                        DownloadSource source) {
+        List<BulkDownload.Item> items = new ArrayList<BulkDownload.Item>();
+        List<Object> libraries = versionInfo == null ? null : Json.list(versionInfo.get("libraries"));
+        if (libraries == null || libraries.isEmpty()) {
+            return items;
+        }
         String osName = System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT);
         String os = osName.contains("win") ? "windows"
                 : osName.contains("mac") ? "osx" : "linux";
         File libDir = new File(gameDir, "libraries");
-        List<BulkDownload.Item> items = new ArrayList<BulkDownload.Item>();
         for (Object o : libraries) {
             Map<String, Object> lib = Json.obj(o);
             if (lib == null) {
@@ -948,31 +966,50 @@ public final class ModLoaders {
             preferMirror(item);
             items.add(item);
         }
-        if (items.isEmpty()) {
-            return;
-        }
+        return items;
+    }
+
+    /** 并行预取一批运行库，带文件级进度与耗时日志。 */
+    private static void runPrefetch(File gameDir, List<BulkDownload.Item> items,
+                                    DownloadSource source, int segments, Listener l,
+                                    HttpUtil.CancelCheck cancel) throws Exception {
         int pending = 0;
+        long pendingBytes = 0;
         for (BulkDownload.Item item : items) {
             if (!BulkDownload.isComplete(item)) {
                 pending++;
+                pendingBytes += Math.max(0, item.size);
             }
         }
         if (pending == 0) {
             l.onLog("加载器运行库已就绪（" + items.size() + " 个，无需下载）");
             return;
         }
-        l.onStatus("预取加载器运行库 " + pending + " 个（并行下载）…");
+        l.onStatus("预取加载器运行库 " + pending + "/" + items.size() + " 个（"
+                + humanBytes(pendingBytes) + "）…");
+        l.onLog("预取加载器运行库：" + pending + " 个待下载（共 " + items.size() + " 个，"
+                + humanBytes(pendingBytes) + "）");
         long start = System.currentTimeMillis();
         // 加载器运行库单文件不大，但镜像有速率限制（429）：8–12 路最稳。
         int threads = Math.max(6, Math.min(12, segments * 2));
-        BulkDownload.fetch(items, threads, new HttpUtil.ProgressCallback() {
+        java.util.List<String> failures = new java.util.ArrayList<String>();
+        int failed = BulkDownload.fetchTolerant(items, threads, new HttpUtil.ProgressCallback() {
             @Override
             public void onProgress(long done, long total) {
-                // 进度由上层统一显示
+                // 字节级进度由上层状态行显示
             }
-        }, cancel);
-        l.onLog("加载器运行库预取完成：" + pending + " 个文件，用时 "
-                + (System.currentTimeMillis() - start) / 1000.0 + "s");
+        }, cancel, new BulkDownload.FileListener() {
+            @Override
+            public void onFile(String name, long filesDone, long filesTotal) {
+                l.onStatus("运行库 " + filesDone + "/" + filesTotal + "：" + shortName(name));
+            }
+        }, failures);
+        l.onLog("运行库预取完成：" + (pending - failed) + "/" + pending + " 个，用时 "
+                + (System.currentTimeMillis() - start) / 1000.0 + "s"
+                + (failed > 0 ? "（" + failed + " 个未成功，交给安装器补齐）" : ""));
+        if (failed > 0 && !failures.isEmpty()) {
+            l.onLog("预取未成功示例：" + failures.get(0));
+        }
     }
 
     /**
@@ -1075,6 +1112,242 @@ public final class ModLoaders {
             dest.delete();
         }
         FileDownloader.download(url, dest, segments, pc, cancel);
+    }
+
+    /**
+     * 预取安装器运行 processors 所需的「数据依赖」。
+     *
+     * <p>Forge 安装器的 `data` 段里放的是 maven 坐标（mappings / mcp_config 等，单个几 MB）
+     * 以及 `net.minecraft:client:<mc>`（原版客户端 jar，23 MB）。安装器自己会用
+     * **串行 + 直连** 的方式去下，在慢网络上就是安装时间的大头。这里提前用并行下载器补齐：
+     * <ul>
+     *   <li>`[group:artifact:version[:classifier][@ext]]` → 按 maven 路径下载（镜像优先）；</li>
+     *   <li>`net.minecraft:client:<mc>` → 直接用本地 `versions/<mc>/<mc>.jar` 硬链接过去，
+     *       一个字节都不用下。</li>
+     * </ul>
+     */
+    private static List<BulkDownload.Item> installerDataItems(File gameDir, File installer,
+                                                              String mcVersion, DownloadSource source,
+                                                              Listener l) {
+        List<BulkDownload.Item> items = new ArrayList<BulkDownload.Item>();
+        try {
+            Map<String, Object> profile = readProfileRaw(installer);
+            if (profile == null) {
+                return items;
+            }
+            // 现代安装器（1.13+）没有 versionInfo/install，但同样有 libraries + data
+            List<Object> topLibraries = Json.list(profile.get("libraries"));
+            Map<String, Object> data = Json.obj(profile.get("data"));
+            if ((topLibraries == null || topLibraries.isEmpty())
+                    && (data == null || data.isEmpty())) {
+                return items;
+            }
+            if (topLibraries != null && !topLibraries.isEmpty()) {
+                Map<String, Object> wrapper = new java.util.LinkedHashMap<String, Object>();
+                wrapper.put("libraries", topLibraries);
+                items.addAll(libraryItems(gameDir, wrapper, source));
+            }
+            if (data != null) {
+                for (Object value : data.values()) {
+                    collectDataRefs(value, gameDir, mcVersion, items);
+                }
+            }
+            // 原版客户端 jar：安装器会以为需要从 piston-data 下 23 MB，其实本地就有
+            File clientTarget = new File(new File(gameDir, "libraries"),
+                    "net/minecraft/client/" + mcVersion + "/client-" + mcVersion + ".jar");
+            if (!clientTarget.isFile()) {
+                File localJar = new File(new File(new File(gameDir, "versions"), mcVersion),
+                        mcVersion + ".jar");
+                if (localJar.isFile()) {
+                    File parent = clientTarget.getParentFile();
+                    if (parent != null) {
+                        parent.mkdirs();
+                    }
+                    try {
+                        java.nio.file.Files.createLink(clientTarget.toPath(), localJar.toPath());
+                    } catch (Throwable linkFailed) {
+                        try {
+                            java.nio.file.Files.copy(localJar.toPath(), clientTarget.toPath(),
+                                    java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                        } catch (Exception ignored) {
+                            // 复制失败就让安装器自己下
+                        }
+                    }
+                    if (clientTarget.isFile()) {
+                        l.onLog("已复用本地客户端 jar：versions/" + mcVersion + "/" + mcVersion
+                                + ".jar → libraries/net/minecraft/client/…（省 20+ MB 下载）");
+                    }
+                }
+            }
+        } catch (Exception e) {
+            // 数据依赖解析失败不影响安装：安装器会自己下载
+            l.onLog("安装器数据依赖解析失败（" + brief(e.getMessage()) + "），交由安装器自行下载");
+        }
+        return items;
+    }
+
+    /** 读取 install_profile.json 的完整内容（现代/旧版都有）。 */
+    private static Map<String, Object> readProfileRaw(File installer) {
+        try (java.util.zip.ZipFile zip = new java.util.zip.ZipFile(installer)) {
+            java.util.zip.ZipEntry entry = zip.getEntry("install_profile.json");
+            if (entry == null) {
+                return null;
+            }
+            java.io.InputStream in = zip.getInputStream(entry);
+            java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+            try {
+                byte[] buf = new byte[8192];
+                int n;
+                while ((n = in.read(buf)) > 0) {
+                    out.write(buf, 0, n);
+                }
+            } finally {
+                in.close();
+            }
+            return Json.obj(Json.parse(new String(out.toByteArray(), "UTF-8")));
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /** 读取 install_profile.json 的 data 段。 */
+    private static Map<String, Object> readProfileData(File installer) {
+        try (java.util.zip.ZipFile zip = new java.util.zip.ZipFile(installer)) {
+            java.util.zip.ZipEntry entry = zip.getEntry("install_profile.json");
+            if (entry == null) {
+                return null;
+            }
+            java.io.InputStream in = zip.getInputStream(entry);
+            java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+            try {
+                byte[] buf = new byte[8192];
+                int n;
+                while ((n = in.read(buf)) > 0) {
+                    out.write(buf, 0, n);
+                }
+            } finally {
+                in.close();
+            }
+            Map<String, Object> profile = Json.obj(Json.parse(
+                    new String(out.toByteArray(), "UTF-8")));
+            return profile == null ? null : Json.obj(profile.get("data"));
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /** 从 data 值里提取 maven 坐标（`[...]`）并转成下载任务。 */
+    private static void collectDataRefs(Object value, File gameDir, String mcVersion,
+                                        List<BulkDownload.Item> items) {
+        if (value == null) {
+            return;
+        }
+        if (value instanceof Map) {
+            for (Object nested : ((Map<?, ?>) value).values()) {
+                collectDataRefs(nested, gameDir, mcVersion, items);
+            }
+            return;
+        }
+        String text = String.valueOf(value).trim();
+        int open = text.indexOf('[');
+        if (open < 0) {
+            return;
+        }
+        int close = text.indexOf(']', open);
+        String coord = close > open ? text.substring(open + 1, close) : text.substring(open + 1);
+        coord = coord.replace("'", "").replace("\"", "").trim();
+        if (coord.isEmpty()) {
+            return;
+        }
+        // group:artifact:version[:classifier][@ext]
+        String ext = "jar";
+        int at = coord.indexOf('@');
+        if (at > 0) {
+            ext = coord.substring(at + 1).trim();
+            coord = coord.substring(0, at);
+        }
+        String[] parts = coord.split(":");
+        if (parts.length < 3) {
+            return;
+        }
+        String group = parts[0].replace('.', '/');
+        String artifact = parts[1];
+        String version = parts[2];
+        String classifier = parts.length >= 4 ? parts[3] : "";
+        if (classifier.isEmpty() && "net.minecraft".equals(parts[0])
+                && "client".equals(artifact)) {
+            // 原版客户端 jar 已经在上面用本地文件补过
+            return;
+        }
+        if (("net.minecraftforge".equals(parts[0]) && "forge".equals(artifact))
+                || ("net.neoforged".equals(parts[0]) && "neoforge".equals(artifact))) {
+            return;   // 加载器自身的 @zip 并不存在，别浪费请求
+        }
+        if ("net.minecraft".equals(parts[0])
+                && ("client".equals(artifact) || "server".equals(artifact))) {
+            // 客户端 jar 已经在 prefetchInstallerData 里用本地文件链接好了，
+            // server / mappings 这类由安装器自己处理，别为了它们去试一堆 404。
+            return;
+        }
+        String zipName = artifact + "-" + version + ".zip";
+        if (!"jar".equals(ext) || !classifier.isEmpty()) {
+            // 形如 mcp_config:…:mappings@txt / net.minecraft:client:…:mappings@txt：
+            // 真正的可下载原件是 <artifact>-<version>.zip，安装器会自己从里面解出 txt。
+            // 预取这个 zip 就能让安装器的「下载」变成纯本地解压。
+            String zipPath = group + "/" + artifact + "/" + version + "/" + zipName;
+            File zipDest = new File(new File(gameDir, "libraries"), zipPath);
+            if (!BulkDownload.isComplete(new BulkDownload.Item("x", zipDest, 0, ""))) {
+                List<String> zipCandidates =
+                        Mirrors.candidates("https://maven.minecraftforge.net/" + zipPath);
+                BulkDownload.Item zipItem = new BulkDownload.Item(zipCandidates.get(0), zipDest, 0, "");
+                zipItem.fallbackUrl = "https://maven.minecraftforge.net/" + zipPath;
+                for (int i = 1; i < zipCandidates.size(); i++) {
+                    if (!zipCandidates.get(i).equals(zipItem.url)) {
+                        zipItem.candidates.add(zipCandidates.get(i));
+                    }
+                }
+                zipItem.label = zipName;
+                items.add(zipItem);
+            }
+            return;
+        }
+        String file = artifact + "-" + version + "." + ext;
+        String path = group + "/" + artifact + "/" + version + "/" + file;
+        File dest = new File(new File(gameDir, "libraries"), path);
+        if (BulkDownload.isComplete(new BulkDownload.Item("x", dest, 0, ""))) {
+            return;
+        }
+        List<String> candidates = Mirrors.candidates("https://maven.minecraftforge.net/" + path);
+        BulkDownload.Item item = new BulkDownload.Item(candidates.get(0), dest, 0, "");
+        item.fallbackUrl = "https://maven.minecraftforge.net/" + path;
+        for (int i = 1; i < candidates.size(); i++) {
+            if (!candidates.get(i).equals(item.url)) {
+                item.candidates.add(candidates.get(i));
+            }
+        }
+        item.label = file;
+        items.add(item);
+    }
+
+    private static String shortName(String name) {
+        if (name == null) {
+            return "";
+        }
+        String text = name.substring(name.lastIndexOf('/') + 1);
+        return text.length() > 48 ? text.substring(0, 48) + "…" : text;
+    }
+
+    /** 人类可读的字节数（日志/状态用）。 */
+    static String humanBytes(long bytes) {
+        if (bytes <= 0) {
+            return "大小未知";
+        }
+        double kb = bytes / 1024.0;
+        if (kb < 1024) {
+            return String.format("%.0f KB", kb);
+        }
+        double mb = kb / 1024.0;
+        return mb < 1024 ? String.format("%.1f MB", mb) : String.format("%.2f GB", mb / 1024.0);
     }
 
     /** 安装器可用的 Java 列表（去重）：用户指定 → 版本要求 → 当前 JVM。 */

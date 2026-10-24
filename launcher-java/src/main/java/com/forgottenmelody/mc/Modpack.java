@@ -347,7 +347,12 @@ public final class Modpack {
                 public void onProgress(long done, long total) {
                     progress(l, done, total);
                 }
-            }, cancel);
+            }, cancel, new BulkDownload.FileListener() {
+                @Override
+                public void onFile(String name, long filesDone, long filesTotal) {
+                    status(l, "下载整合包文件 " + filesDone + "/" + filesTotal + "：" + name);
+                }
+            });
             for (BulkDownload.Item item : items) {
                 result.files++;
                 result.bytes += item.dest.length();
@@ -577,7 +582,12 @@ public final class Modpack {
                 public void onProgress(long done2, long total2) {
                     progress(l, done2, total2);
                 }
-            }, cancel);
+            }, cancel, new BulkDownload.FileListener() {
+                @Override
+                public void onFile(String name, long filesDone, long filesTotal) {
+                    status(l, "下载整合包文件 " + filesDone + "/" + filesTotal + "：" + name);
+                }
+            });
             for (BulkDownload.Item item : items) {
                 result.files++;
                 result.bytes += item.dest.length();

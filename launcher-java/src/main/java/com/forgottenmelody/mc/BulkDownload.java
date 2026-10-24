@@ -63,9 +63,63 @@ public final class BulkDownload {
      * @param threads 并发数（会被限制在 1–16）
      * @return 实际写入/复用的文件数
      */
+    /**
+     * 容错批量下载：单个文件失败只记录、不中断整批。
+     *
+     * <p>用于「预取」场景（加载器运行库、安装器数据）：预取只是加速手段，
+     * 某个镜像 404 不应该让整个安装失败，缺失的交给安装器/启动流程兜底。
+     *
+     * @return 失败的文件数
+     */
+    public static int fetchTolerant(final List<Item> items, int threads,
+                                    final HttpUtil.ProgressCallback progress,
+                                    final HttpUtil.CancelCheck cancel,
+                                    final FileListener fileListener,
+                                    final java.util.List<String> failures) throws Exception {
+        if (items == null || items.isEmpty()) {
+            return 0;
+        }
+        java.util.List<String> collected = failures == null
+                ? new java.util.ArrayList<String>() : failures;
+        fetchImpl(items, threads, progress, cancel, fileListener, true, collected);
+        return collected.size();
+    }
+
+    private static String briefError(Exception e) {
+        String text = e.getMessage() == null ? e.toString() : e.getMessage();
+        int cut = text.indexOf("：http");
+        if (cut > 0) {
+            text = text.substring(0, cut);
+        }
+        return text.length() > 60 ? text.substring(0, 60) + "…" : text;
+    }
+
+    /** 文件级进度（用于显示「正在下载 xxx (12/318)」）。 */
+    public interface FileListener {
+        void onFile(String name, long filesDone, long filesTotal);
+    }
+
     public static int fetch(final List<Item> items, int threads,
                             final HttpUtil.ProgressCallback progress,
                             final HttpUtil.CancelCheck cancel) throws Exception {
+        return fetch(items, threads, progress, cancel, null);
+    }
+
+    public static int fetch(final List<Item> items, int threads,
+                            final HttpUtil.ProgressCallback progress,
+                            final HttpUtil.CancelCheck cancel,
+                            final FileListener fileListener) throws Exception {
+        return fetchImpl(items, threads, progress, cancel, fileListener, false,
+                new java.util.ArrayList<String>());
+    }
+
+    /** 真正的实现：{@code tolerant=true} 时单个文件失败只记录、不中断整批。 */
+    private static int fetchImpl(final List<Item> items, int threads,
+                                 final HttpUtil.ProgressCallback progress,
+                                 final HttpUtil.CancelCheck cancel,
+                                 final FileListener fileListener,
+                                 final boolean tolerant,
+                                 final java.util.List<String> failures) throws Exception {
         if (items == null || items.isEmpty()) {
             return 0;
         }
@@ -96,6 +150,7 @@ public final class BulkDownload {
                 try {
                     final long totalForProgress = totalBytes.get();
                     final long[] lastReported = {0};
+                    final String[] lastFile = {""};
                     final long start = System.currentTimeMillis();
                     final AtomicBoolean cancelled2 = new AtomicBoolean(false);
                     String result = com.forgottenmelody.download.NativeCore.downloadBatch(json,
@@ -105,6 +160,11 @@ public final class BulkDownload {
                                                           long filesTotal, String current) {
                                     if (progress != null) {
                                         progress.onProgress(done, total > 0 ? total : totalForProgress);
+                                    }
+                                    if (fileListener != null && current != null
+                                            && !current.isEmpty() && !current.equals(lastFile[0])) {
+                                        lastFile[0] = current;
+                                        fileListener.onFile(current, filesDone, filesTotal);
                                     }
                                     if (cancel != null && cancel.isCancelled()) {
                                         cancelled2.set(true);
@@ -170,6 +230,7 @@ public final class BulkDownload {
         final AtomicBoolean cancelled = new AtomicBoolean(false);
         final AtomicReference<Exception> failure = new AtomicReference<Exception>();
         final CountDownLatch latch = new CountDownLatch(pending.size());
+        final AtomicLong filesStarted = new AtomicLong(0);
         final long total = totalBytes.get();
 
         for (final Item item : pending) {
@@ -200,6 +261,10 @@ public final class BulkDownload {
                                 return cancelled.get() || (cancel != null && cancel.isCancelled());
                             }
                         };
+                        if (fileListener != null) {
+                            fileListener.onFile(item.label == null ? item.dest.getName() : item.label,
+                                    filesStarted.incrementAndGet(), items.size());
+                        }
                         File parent = item.dest.getParentFile();
                         // 多线程可能同时创建同一目录：mkdirs 返回 false 时再确认一次，
                         // 否则会把并发的正常情况误判成失败。
@@ -256,7 +321,12 @@ public final class BulkDownload {
                             throw new IOException("不是有效的 jar：" + item.dest.getName());
                         }
                     } catch (Exception e) {
-                        if (failure.compareAndSet(null, e)) {
+                        if (tolerant) {
+                            synchronized (failures) {
+                                failures.add((item.label == null ? item.dest.getName()
+                                        : item.label) + "：" + briefError(e));
+                            }
+                        } else if (failure.compareAndSet(null, e)) {
                             cancelled.set(true);
                         }
                     } finally {
@@ -277,7 +347,9 @@ public final class BulkDownload {
             if (cancel != null && cancel.isCancelled()) {
                 throw new IOException("已取消下载");
             }
-            throw error;
+            if (!tolerant) {
+                throw error;
+            }
         }
         if (cancel != null && cancel.isCancelled()) {
             throw new IOException("已取消下载");
