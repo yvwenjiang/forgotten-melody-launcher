@@ -63,8 +63,10 @@ public final class SettingsDialog extends JDialog {
             new javax.swing.JCheckBox("实验：自动替换下载源（失败/限速时自动切换源并重试）");
     private final javax.swing.JCheckBox triageBox =
             new javax.swing.JCheckBox("实验：日志辅助归类未知模组（读实例日志找 modid）");
+    private final javax.swing.JCheckBox sortBox =
+            new javax.swing.JCheckBox("实验：开隔离时按 MC 版本自动分流模组（共享 mods → 各版本）");
     private final javax.swing.JCheckBox hardlinkBox =
-            new javax.swing.JCheckBox("实验：复用文件时用硬链接（省磁盘，备份/压缩工具可能不兼容）");
+            new javax.swing.JCheckBox("实验：允许使用链接（硬链接 / 目录联接），默认一律复制");
     private final JSpinner segmentSpinner;
 
     private boolean saved;
@@ -127,7 +129,7 @@ public final class SettingsDialog extends JDialog {
         launchStrictBox.setSelected(config.getVerifyOnLaunch());
         strictLaunchBox = launchStrictBox;
         for (javax.swing.JCheckBox box : new javax.swing.JCheckBox[]{
-                multiProcessBox, autoSourceBox, triageBox, hardlinkBox}) {
+                multiProcessBox, autoSourceBox, triageBox, sortBox, hardlinkBox}) {
             box.setOpaque(false);
             box.setFont(Theme.font(Font.PLAIN, 10.5f));
             box.setForeground(Skin.MUTED);
@@ -137,11 +139,14 @@ public final class SettingsDialog extends JDialog {
         autoSourceBox.setToolTipText("下载失败或明显限速时，在官方源与 BMCLAPI 之间自动切换一次并重试");
         multiProcessBox.setSelected(config.getMultiProcess());
         autoSourceBox.setSelected(config.getAutoReplaceSource());
+        sortBox.setToolTipText("打开后，开启版本隔离时会读每个模组自己声明的 Minecraft 版本"
+                + "（fabric.mod.json / mods.toml / 文件名），把它放进对应版本的 mods/");
+        sortBox.setSelected(config.getModSort());
         triageBox.setToolTipText("模组中心 →「智能归类（实验）」：元数据缺失的 jar 会从 logs/ 与"
                 + " crash-reports/ 里找 modid，并可把未识别/崩溃嫌疑的文件挪进子目录");
         triageBox.setSelected(config.getModTriage());
-        hardlinkBox.setToolTipText("默认复制：改一个实例的模组不会影响另一个实例。"
-                + "打开后用硬链接复用（同一磁盘零拷贝），个别备份/压缩工具会把两者当成同一个文件");
+        hardlinkBox.setToolTipText("默认复制：改一个实例的模组/存档不会影响另一个实例。"
+                + "打开后会使用硬链接与目录联接（同一磁盘零拷贝），个别备份/压缩工具会把两者当成同一个文件");
         sourceCombo.addActionListener(e -> {
             Object picked = sourceCombo.getSelectedItem();
             boolean custom = picked instanceof DownloadSource
@@ -402,6 +407,7 @@ public final class SettingsDialog extends JDialog {
         verifyRow.add(multiProcessBox);
         verifyRow.add(autoSourceBox);
         verifyRow.add(triageBox);
+        verifyRow.add(sortBox);
         verifyRow.add(hardlinkBox);
         sourceRow.add(verifyRow, BorderLayout.SOUTH);
         form.add(sourceRow, c);
@@ -516,6 +522,7 @@ public final class SettingsDialog extends JDialog {
         config.setMultiProcess(multiProcessBox.isSelected());
         config.setAutoReplaceSource(autoSourceBox.isSelected());
         config.setModTriage(triageBox.isSelected());
+        config.setModSort(sortBox.isSelected());
         config.setHardlinkReuse(hardlinkBox.isSelected());
         com.forgottenmelody.mc.FileOps.setHardlink(hardlinkBox.isSelected());
         com.forgottenmelody.mc.BulkDownload.setMultiProcess(multiProcessBox.isSelected());

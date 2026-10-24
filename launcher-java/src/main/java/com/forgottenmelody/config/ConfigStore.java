@@ -254,6 +254,15 @@ public final class ConfigStore {
         put(SEC_LAUNCHER, "auto_replace_source", value ? "true" : "false");
     }
 
+    /** 实验室：开启隔离时按模组声明的 MC 版本自动分流到各版本目录（默认关闭）。 */
+    public boolean getModSort() {
+        return "true".equalsIgnoreCase(get(SEC_LAUNCHER, "mod_sort", "false"));
+    }
+
+    public void setModSort(boolean value) {
+        put(SEC_LAUNCHER, "mod_sort", value ? "true" : "false");
+    }
+
     /** 实验室：日志辅助识别并自动归类未知模组（默认关闭）。 */
     public boolean getModTriage() {
         return "true".equalsIgnoreCase(get(SEC_LAUNCHER, "mod_triage", "false"));

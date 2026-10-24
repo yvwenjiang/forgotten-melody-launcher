@@ -71,6 +71,11 @@ public final class InstanceLayout {
         if (gameDir == null || !gameDir.isDirectory()) {
             return problems;
         }
+        // 调用方没给实例路径时，用配置里记录的实例目录（重命名/整合包都会写这里）
+        if ((instancePath == null || instancePath.trim().isEmpty())
+                && versionId != null && !versionId.isEmpty()) {
+            instancePath = new ConfigStore().getInstanceDir(versionId);
+        }
         File active = activeDir(gameDir, versionId, mode, instancePath);
         String activePath = path(active);
         String rootPath = path(gameDir);
@@ -161,6 +166,36 @@ public final class InstanceLayout {
      */
     public static int organize(File gameDir, String versionId, String mode, String instancePath,
                                Listener log) {
+        return organize(gameDir, versionId, mode, instancePath,
+                new ConfigStore().getModSort(), log);
+    }
+
+    /**
+     * 一键整理。
+     *
+     * @param sortMods 是否先按模组声明的 MC 版本分流（实验室功能）
+     */
+    public static int organize(File gameDir, String versionId, String mode, String instancePath,
+                               boolean sortMods, Listener log) {
+        if (sortMods && !Isolation.OFF.equals(Isolation.normalize(mode))) {
+            // 共享 mods 里有不同版本的模组时，先各回各家，别一股脑塞进当前实例
+            List<ModSorter.Plan> plans = ModSorter.plan(gameDir, new File(gameDir, "mods"));
+            if (!plans.isEmpty()) {
+                if (log != null) {
+                    log.log("按版本分流模组：" + ModSorter.summary(plans));
+                }
+                int sorted = ModSorter.apply(gameDir, plans, log == null ? null
+                        : new ModSorter.Listener() {
+                            @Override
+                            public void log(String message) {
+                                log.log(message);
+                            }
+                        });
+                if (sorted > 0 && log != null) {
+                    log.log("已按版本分流 " + sorted + " 个模组");
+                }
+            }
+        }
         List<Problem> problems = analyze(gameDir, versionId, mode, instancePath);
         if (problems.isEmpty()) {
             if (log != null) {

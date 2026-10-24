@@ -22,8 +22,9 @@ import java.nio.file.Path;
  *
  * <p>整合包 / 加载器+OptiFine 组合版本有自己显式的实例目录，优先级高于隔离模式。
  *
- * <p>目录联接（Windows {@code mklink /J}、其他平台符号链接）失败时只记录日志，
- * 不影响启动（退化为不共享存档）。
+ * <p>默认**不使用任何链接**：模组隔离模式下第一次进版本时把根目录的
+ * {@code saves}/{@code screenshots} 复制一份到实例里；只有设置里的实验室开关
+ * 「允许链接（硬链接 / 目录联接）」打开时才会用 {@code mklink /J} / 符号链接共享。
  */
 public final class Isolation {
 
@@ -77,7 +78,15 @@ public final class Isolation {
         }
         if (VERSION.equals(normalize(mode))) {
             for (String name : SHARED) {
-                link(new File(dir, name), new File(gameDir, name));
+                File shared = new File(gameDir, name);
+                File local = new File(dir, name);
+                if (FileOps.isLinkAllowed()) {
+                    // 实验室：用目录联接共享存档（改一个实例，另一个也能看到）
+                    link(local, shared);
+                } else if (!local.exists() && shared.isDirectory()) {
+                    // 默认：复制一份（每个版本自己的存档，互不影响，也不是链接）
+                    FileOps.copyTree(shared, local);
+                }
             }
         }
         return dir;

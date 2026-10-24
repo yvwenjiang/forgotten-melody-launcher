@@ -310,11 +310,10 @@ public final class Modpack {
         for (String id : candidates) {
             File instanceDir = new File(instancesRoot, id);
             InstallRecord record = InstallRecord.read(gameDir, id);
-            // 没有记录（装到一半崩了）→ 继续；有记录且文件完好 → 也是同一个实例（重装幂等）；
-            // 有记录但文件缺失 → 继续。只有「用户明确装了另一个版本」才会得到新 ID。
+            // 只有「没装完」才续装：没有安装记录（装到一半崩了），或记录里有文件缺失/损坏。
+            // 已经装完整的实例再次安装 → 新建一份（文件从旧实例**复制**，不共享、不链接）。
             boolean resumable = record == null
-                    || record.damaged(instanceDir).isEmpty()
-                    || !record.files.isEmpty();
+                    || (!record.files.isEmpty() && !record.damaged(instanceDir).isEmpty());
             if (!resumable) {
                 continue;
             }
@@ -881,6 +880,9 @@ public final class Modpack {
 
     // ---------------------------------------------------------------- 公共步骤
 
+    /** 本次安装是否是「继续上次没装完的实例」（决定加载器复用还是复制一份新的）。 */
+    private static volatile boolean resumedInstall;
+
     private static void prepareInstance(File gameDir, Result result, String nameOverride, Listener l) {
         String chosenName = nameOverride;
         if (chosenName == null && instanceNameOverride != null) {
@@ -893,6 +895,7 @@ public final class Modpack {
         // 上次安装中断（没有安装记录 / 记录里的文件有缺失）时沿用同一个实例继续装，
         // 而不是每次重试都新建 100-days-2 / -3 / -4 … 一堆半成品。
         String resume = resumableInstance(gameDir, versionsDir, instancesRoot, baseId);
+        resumedInstall = resume != null;
         String unique;
         if (resume != null) {
             unique = resume;
@@ -958,7 +961,7 @@ public final class Modpack {
         }
         status(l, "正在安装 " + type.displayName + " " + loaderVersion + " …");
         // 重试整合包时不要每次都克隆加载器版本（否则版本列表会被 -2/-3 塞满）
-        ModLoaders.setReuseInstalled(true);
+        ModLoaders.setReuseInstalled(resumedInstall);
         try {
             return installLoaderOnce(type, loaderVersion, gameDir, javaPath, segments, source,
                     result, l, cancel);

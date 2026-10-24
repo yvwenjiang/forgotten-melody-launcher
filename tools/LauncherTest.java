@@ -611,6 +611,31 @@ public class LauncherTest {
                 "归类会把未识别 jar 挪进 mods/" + com.forgottenmelody.mc.ModLogTriage.UNKNOWN_DIR);
         deleteTree(triageRoot);
 
+        // ---- 按版本分流模组（实验） ----
+        check(com.forgottenmelody.mc.ModSorter.matchesMc("1.20.1-forge-47.4.10", "1.20.1"),
+                "1.20.1-forge-47.4.10 属于 1.20.1");
+        check(com.forgottenmelody.mc.ModSorter.matchesMc("fabric-loader-0.15.11-1.20.1", "1.20.1"),
+                "fabric-loader-…-1.20.1 属于 1.20.1");
+        check(!com.forgottenmelody.mc.ModSorter.matchesMc("1.20.10", "1.20.1"),
+                "1.20.10 不会被当成 1.20.1");
+        check("1.20.1".equals(com.forgottenmelody.mc.ModSorter.versionFromRange("[1.20.1,1.21)")),
+                "版本范围 [1.20.1,1.21) 解析为 1.20.1");
+        check("1.12.2".equals(com.forgottenmelody.mc.ModSorter.versionFromRange("(1.12.2)")),
+                "版本范围 (1.12.2) 解析为 1.12.2");
+        check("1.19.2".equals(com.forgottenmelody.mc.ModSorter.guessFromPath("1.19.2/x.jar", "x.jar")),
+                "mods/1.19.2/ 子目录能判断版本");
+        check("1.20.1".equals(com.forgottenmelody.mc.ModSorter.guessFromPath(
+                        "create-1.20.1-0.5.1.f.jar", "create-1.20.1-0.5.1.f.jar")),
+                "文件名里的 1.20.1 能判断版本");
+        check("1.20.1-forge-47.4.10".equals(com.forgottenmelody.mc.ModSorter.matchVersion(
+                        java.util.Arrays.asList("1.20.1", "1.20.1-forge-47.4.10"), "1.20.1", "forge",
+                        "x.jar")),
+                "forge 模组优先进入 forge 版本");
+        check("1.20.1".equals(com.forgottenmelody.mc.ModSorter.matchVersion(
+                        java.util.Arrays.asList("1.20.1", "1.20.1-forge-47.4.10"), "1.20.1", "fabric",
+                        "x.jar")),
+                "没有 fabric 版本时进入原版 1.20.1");
+
         System.out.println("\n全部通过：" + passed + " 项");
     }
 }

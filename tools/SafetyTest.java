@@ -2,10 +2,12 @@ import com.forgottenmelody.config.ConfigStore;
 import com.forgottenmelody.mc.BulkDownload;
 import com.forgottenmelody.mc.FileOps;
 import com.forgottenmelody.mc.InstallRecord;
+import com.forgottenmelody.mc.Isolation;
 import com.forgottenmelody.mc.Modpack;
 import com.forgottenmelody.mc.InstanceLayout;
 import com.forgottenmelody.mc.InstanceScanner;
 import com.forgottenmelody.mc.ModLogTriage;
+import com.forgottenmelody.mc.ModSorter;
 import com.forgottenmelody.mc.Mods;
 import com.forgottenmelody.util.Digest;
 
@@ -100,6 +102,17 @@ public final class SafetyTest {
         scenario("S11 安装后损坏文件自动修复（不碰玩家存档）", new Body() {
             public void run() throws Exception {
                 s11(config);
+            }
+        });
+
+        scenario("S13 未隔离的共享 mods 开启隔离后按版本分流（实验）", new Body() {
+            public void run() throws Exception {
+                s13(config);
+            }
+        });
+        scenario("S14 模组隔离模式：默认复制存档，实验室开关才建链接", new Body() {
+            public void run() throws Exception {
+                s14(config);
             }
         });
 
@@ -399,9 +412,10 @@ public final class SafetyTest {
         Map<String, String> before = snapshot(game);
         String levelHash = Digest.sha1(new File(game, "saves/我的世界/level.dat"));
 
+        String mapped = new ConfigStore().getInstanceDir("1.20.1");
         for (String mode : new String[]{"off", "version", "full", "off", "full"}) {
-            int done = InstanceLayout.organize(game, "1.20.1", mode, "", null);
-            File active = InstanceLayout.activeDir(game, "1.20.1", mode, "");
+            int done = InstanceLayout.organize(game, "1.20.1", mode, mapped, null);
+            File active = InstanceLayout.activeDir(game, "1.20.1", mode, mapped);
             boolean inInstance = new File(active, "saves/我的世界/level.dat").isFile();
             boolean atRoot = new File(game, "saves/我的世界/level.dat").isFile();
             check(inInstance || atRoot, "切到 " + mode + " 后存档仍可访问（整理 " + done + " 项）");
@@ -409,7 +423,8 @@ public final class SafetyTest {
         }
         File level = new File(game, "saves/我的世界/level.dat");
         if (!level.isFile()) {
-            level = new File(root, "s8/versions/1.20.1/saves/我的世界/level.dat");
+            level = new File(InstanceLayout.activeDir(game, "1.20.1", "full", mapped),
+                    "saves/我的世界/level.dat");
         }
         check(level.isFile() && levelHash != null && levelHash.equals(Digest.sha1(level)),
                 "存档 level.dat 内容全程未变");
@@ -720,12 +735,21 @@ public final class SafetyTest {
                     && "same".equals(sameAs(new File(game, "saves/我的世界/level.dat"), 20)),
                     "玩家自己的存档内容未变");
 
-            // 重装必须续用同一个实例（不产生 -2）
+            // 已完整安装过再装一次：必须是一份**新的、独立的副本**（不共享、不链接）
             Map<String, String> afterFirst = snapshot(result.instanceDir);
             Modpack.Result second = Modpack.install(pack, game, "", 4,
                     com.forgottenmelody.mc.DownloadSources.OFFICIAL, QUIET, null);
-            check(second.packId.equals(result.packId), "重装续用同一实例（" + second.packId + "）");
-            check(sameMap(afterFirst, snapshot(result.instanceDir)), "重装不改动已装好的文件");
+            check(!second.packId.equals(result.packId),
+                    "相同版本再装一次是新的实例（" + result.packId + " → " + second.packId + "）");
+            check(sameMap(afterFirst, snapshot(result.instanceDir)),
+                    "旧实例的文件一个都没被改动");
+            int secondMods = new File(second.instanceDir, "mods").list().length;
+            check(secondMods == 60, "新实例是完整副本（" + secondMods + " 个模组）");
+            check(!samePath(result.instanceDir, second.instanceDir),
+                    "两个实例是不同的目录");
+            check(stillCopied(new File(second.instanceDir, "mods"),
+                            new File(result.instanceDir, "mods")),
+                    "新实例的模组是独立副本（不是硬链接/符号链接）");
         } finally {
             if (server != null) {
                 server.stop(0);
@@ -841,6 +865,127 @@ public final class SafetyTest {
             }
         }
         return out;
+    }
+
+    /** S13：共享 mods 里有多个 MC 版本的模组，开隔离后各回各家。 */
+    private static void s13(ConfigStore config) throws Exception {
+        File game = makePlayedGame("s13");
+        for (String v : new String[]{"1.20.1", "1.20.1-forge-47.4.10", "1.19.2"}) {
+            write(new File(new File(game, "versions/" + v), v + ".json"), 64, 120);
+        }
+        File mods = new File(game, "mods");
+        makeModJar(new File(mods, "fabric-1201.jar"), "fabric.mod.json",
+                "{\"id\":\"foo\",\"depends\":{\"minecraft\":\"1.20.1\"}}");
+        makeModJar(new File(mods, "forge-1201.jar"), "META-INF/mods.toml",
+                "[[dependencies.foo]]\nmodId=\"minecraft\"\nversionRange=\"[1.20.1,1.21)\"\n");
+        makeModJar(new File(mods, "by-name-1.19.2-x.jar"), "readme.txt", "no meta");
+        makeModJar(new File(mods, "mystery.jar"), "readme.txt", "nothing");
+        Map<String, String> before = snapshotAll(game);
+        System.out.println("  分流计划：" + ModSorter.summary(ModSorter.plan(game, mods)));
+        int organized = InstanceLayout.organize(game, "1.20.1", "full", "", true, null);
+        // 1.20.1 可能被重命名过（S2 写过 [instance] 映射），所以按实际实例目录断言
+        File v1201 = ModSorter.targetDir(game, "1.20.1");
+        File vForge = ModSorter.targetDir(game, "1.20.1-forge-47.4.10");
+        File v1192 = ModSorter.targetDir(game, "1.19.2");
+        check(new File(v1201, "mods/fabric-1201.jar").isFile(),
+                "fabric 1.20.1 模组进 1.20.1（" + v1201.getName() + "）");
+        check(new File(vForge, "mods/forge-1201.jar").isFile(),
+                "forge 1.20.1 模组进 forge 版本");
+        check(new File(v1192, "mods/by-name-1.19.2-x.jar").isFile(),
+                "文件名带 1.19.2 的模组进 1.19.2");
+        check(new File(mods, "mystery.jar").isFile()
+                        || new File(v1201, "mods/mystery.jar").isFile(),
+                "无法判断的模组没有被乱搬（留在共享目录或当前实例）");
+        assertNoDataLoss("S13 分流", before, game);
+        check(new File(game, "versions/1.20.1/saves/我的世界/level.dat").isFile()
+                || new File(game, "saves/我的世界/level.dat").isFile(), "存档仍可访问");
+    }
+
+    /** S14：模组隔离模式默认复制存档；只有实验室开关才建链接。 */
+    private static void s14(ConfigStore config) throws Exception {
+        File game = makePlayedGame("s14");
+        write(new File(new File(game, "versions/1.20.1"), "1.20.1.json"), 64, 121);
+        FileOps.setHardlink(false);
+        File instance = Isolation.resolve(game, "1.20.1", "", "version");
+        File localSaves = new File(instance, "saves/我的世界/level.dat");
+        check(localSaves.isFile(), "模组隔离模式把存档复制进实例");
+        check(!isLink(new File(instance, "saves")), "默认不是符号链接/目录联接");
+        check("same".equals(sameAs(localSaves, 20)), "复制出来的存档内容一致");
+        check(new File(game, "saves/我的世界/level.dat").isFile(), "原存档还在");
+        assertNoDataLoss("S14 复制存档", snapshot(game), game);
+
+        // 实验室开关打开后才会用链接
+        File game2 = makePlayedGame("s14-link");
+        write(new File(new File(game2, "versions/1.20.1"), "1.20.1.json"), 64, 122);
+        FileOps.setHardlink(true);
+        File instance2 = Isolation.resolve(game2, "1.20.1", "", "version");
+        check(isLink(new File(instance2, "saves")), "实验室开关打开后才建立目录链接");
+        FileOps.setHardlink(false);
+    }
+
+    private static boolean isLink(File file) {
+        try {
+            return Files.isSymbolicLink(file.toPath())
+                    || Files.readAttributes(file.toPath(), java.nio.file.attribute.BasicFileAttributes.class)
+                    .isOther();
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private static boolean samePath(File a, File b) {
+        try {
+            return a.getCanonicalPath().equals(b.getCanonicalPath());
+        } catch (Exception e) {
+            return a.getAbsolutePath().equals(b.getAbsolutePath());
+        }
+    }
+
+    /** 两个目录里的同名文件是否是独立副本（不是硬链接/符号链接）。 */
+    private static boolean stillCopied(File modsA, File modsB) {
+        File[] files = modsA.listFiles();
+        if (files == null || files.length == 0) {
+            return false;
+        }
+        for (File file : files) {
+            File other = new File(modsB, file.getName());
+            if (!other.isFile()) {
+                continue;
+            }
+            try {
+                Object a = Files.getAttribute(file.toPath(), "unix:nlink");
+                Object b = Files.getAttribute(other.toPath(), "unix:nlink");
+                if (a != null && b != null && !String.valueOf(a).equals(String.valueOf(b))) {
+                    return false;
+                }
+                if (String.valueOf(a).equals("1") && String.valueOf(b).equals("1")) {
+                    return true;
+                }
+            } catch (Exception e) {
+                return !isLink(file);
+            }
+        }
+        return !isLink(files[0]);
+    }
+
+    /** 造一个带指定元数据条目的模组 jar。 */
+    private static void makeModJar(File jar, String entry, String content) throws Exception {
+        File parent = jar.getParentFile();
+        if (parent != null) {
+            parent.mkdirs();
+        }
+        java.util.zip.ZipOutputStream out = new java.util.zip.ZipOutputStream(
+                Files.newOutputStream(jar.toPath()));
+        try {
+            out.putNextEntry(new java.util.zip.ZipEntry(entry));
+            out.write(content.getBytes("UTF-8"));
+            out.closeEntry();
+            out.putNextEntry(new java.util.zip.ZipEntry("data.bin"));
+            out.write(new byte[256]);
+            out.closeEntry();
+        } finally {
+            out.close();
+        }
     }
 
     /** S12：真实 129 文件 Forge 整合包，验证「玩家数据零改动 + 可修复」。 */

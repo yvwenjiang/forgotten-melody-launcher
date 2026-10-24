@@ -43,6 +43,7 @@ public final class InstanceLayoutDialog extends JDialog {
     private final JButton fixButton = Skin.button("修复所选", true);
     private final JButton organizeButton = Skin.button("一键整理", false);
     private final JButton renameButton = Skin.button("重命名实例…", false);
+    private final JButton sortButton = Skin.button("按版本分流模组（实验）", false);
 
     /** 列表行：问题 + 勾选状态。 */
     private static final class Row {
@@ -106,6 +107,7 @@ public final class InstanceLayoutDialog extends JDialog {
         JPanel buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
         buttons.setOpaque(false);
         directoryShortcut(buttons);
+        buttons.add(sortButton);
         buttons.add(renameButton);
         buttons.add(organizeButton);
         buttons.add(fixButton);
@@ -125,6 +127,7 @@ public final class InstanceLayoutDialog extends JDialog {
         fixButton.addActionListener(e -> apply(false));
         organizeButton.addActionListener(e -> apply(true));
         renameButton.addActionListener(e -> renameInstance());
+        sortButton.addActionListener(e -> sortMods());
         refresh();
     }
 
@@ -216,6 +219,52 @@ public final class InstanceLayoutDialog extends JDialog {
                 });
             }
         }, "layout-fix").start();
+    }
+
+    /** 按模组声明的 MC 版本分流（实验室功能，先预览再动手）。 */
+    private void sortMods() {
+        if (!config.getModSort()) {
+            new MessageDialog(this, "实验功能未开启",
+                    "请先在「启动设置 → 实验室」里打开「按 MC 版本自动分流模组」。\n"
+                            + "分流会把共享 mods 里的模组按各自声明的 Minecraft 版本放进对应版本目录，"
+                            + "无法判断的留在原地。", true).setVisible(true);
+            return;
+        }
+        final java.util.List<com.forgottenmelody.mc.ModSorter.Plan> plans =
+                com.forgottenmelody.mc.ModSorter.plan(gameDir, new File(gameDir, "mods"));
+        if (plans.isEmpty()) {
+            status.setText("共享 mods 目录里没有可分流的模组");
+            return;
+        }
+        StringBuilder text = new StringBuilder(com.forgottenmelody.mc.ModSorter.summary(plans));
+        text.append("\n\n");
+        int shown = 0;
+        for (com.forgottenmelody.mc.ModSorter.Plan plan : plans) {
+            if (plan.targetId.isEmpty() || shown >= 15) {
+                continue;
+            }
+            text.append("· ").append(plan.label()).append('\n');
+            shown++;
+        }
+        if (!ConfirmDialog.ask(this, "按版本分流模组", text.toString(), "开始分流")) {
+            return;
+        }
+        sortButton.setEnabled(false);
+        final int moved = com.forgottenmelody.mc.ModSorter.apply(gameDir, plans,
+                new com.forgottenmelody.mc.ModSorter.Listener() {
+                    @Override
+                    public void log(final String message) {
+                        SwingUtilities.invokeLater(new Runnable() {
+                            @Override
+                            public void run() {
+                                status.setText(message);
+                            }
+                        });
+                    }
+                });
+        status.setText("分流完成：移动 " + moved + " 个模组（无法判断的仍留在原地）");
+        sortButton.setEnabled(true);
+        refresh();
     }
 
     private void renameInstance() {

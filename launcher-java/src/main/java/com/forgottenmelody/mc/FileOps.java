@@ -18,18 +18,27 @@ import java.io.OutputStream;
  */
 public final class FileOps {
 
-    /** 实验室开关：优先硬链接（默认关闭 = 一律复制）。 */
-    private static volatile boolean hardlink;
+    /**
+     * 实验室开关：允许使用链接（硬链接 / 目录联接）。
+     *
+     * <p>默认关闭 = **一律复制**：每个实例都有自己的文件，改一个不会影响另一个。
+     */
+    private static volatile boolean links;
 
     private FileOps() {
     }
 
     public static void setHardlink(boolean enabled) {
-        hardlink = enabled;
+        links = enabled;
     }
 
     public static boolean isHardlink() {
-        return hardlink;
+        return links;
+    }
+
+    /** 是否允许使用链接（硬链接 / 目录联接）；false 表示一切复制。 */
+    public static boolean isLinkAllowed() {
+        return links;
     }
 
     /**
@@ -48,7 +57,7 @@ public final class FileOps {
         if (parent != null && !parent.isDirectory() && !parent.mkdirs()) {
             return false;
         }
-        if (hardlink) {
+        if (links) {
             try {
                 java.nio.file.Files.createLink(target.toPath(), source.toPath());
                 return true;
