@@ -499,7 +499,22 @@ public final class MinecraftLauncher {
         return autoReplaceSource;
     }
 
+    /**
+     * 自测用的「离线快通路」开关：{@code -Dmclauncher.selftest.offline=true}。
+     *
+     * <p>打开后 {@link #prepare} 只写一个版本桩文件就返回，不下载客户端 / 运行库 / 资源。
+     * 自动化测试关心的是「整合包装完之后文件布局对不对、存档有没有被碰」，
+     * 而不是真的把 300 MB 游戏拖下来；省掉这一步，整套安全测试从 15 分钟降到 1 分钟。
+     * 正常启动（玩家双击 exe）永远不开这个开关。
+     */
+    public static boolean offlinePrepare() {
+        return Boolean.getBoolean("mclauncher.selftest.offline");
+    }
+
     public static Prepared prepare(Config cfg, Listener listener, HttpUtil.CancelCheck cancel) throws Exception {
+        if (offlinePrepare() && cfg != null && cfg.gameDir != null) {
+            return prepareStub(cfg, listener);
+        }
         try {
             return prepareOnce(cfg, listener, cancel);
         } catch (Exception failure) {
@@ -526,6 +541,22 @@ public final class MinecraftLauncher {
                 cfg.source = original;
             }
         }
+    }
+
+    /** 离线快通路：写最小版本桩，不联网。 */
+    private static Prepared prepareStub(Config cfg, Listener listener) throws Exception {
+        File versionDir = new File(cfg.gameDir, "versions/" + cfg.versionId);
+        versionDir.mkdirs();
+        File json = new File(versionDir, cfg.versionId + ".json");
+        if (!json.isFile()) {
+            listener.onLog("自测离线模式：写入版本桩 " + json.getName() + "（不下载游戏本体）");
+            com.forgottenmelody.util.Text.write(json,
+                    "{\"id\":\"" + cfg.versionId + "\",\"type\":\"release\","
+                            + "\"mainClass\":\"net.minecraft.client.main.Main\"}");
+        }
+        File assets = new File(cfg.gameDir, "assets");
+        assets.mkdirs();
+        return new Prepared(cfg.versionId, new ArrayList<String>(), null, assets);
     }
 
     private static String briefFailure(Exception e) {

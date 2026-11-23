@@ -127,9 +127,8 @@ public final class SafetyTest {
         }
 
         System.out.println("\n==== 结果：通过 " + pass + " 项，失败 " + fail + " 项 ====");
-        if (fail > 0) {
-            System.exit(1);
-        }
+        // 场景里起过本地 HTTP 服务（非守护线程池），不显式退出 JVM 会一直挂着
+        System.exit(fail > 0 ? 1 : 0);
     }
 
     interface Body {
@@ -137,13 +136,21 @@ public final class SafetyTest {
     }
 
     private static void scenario(String name, Body body) {
+        String only = System.getenv("SAFETY_ONLY");
+        if (only != null && !only.isEmpty() && !name.contains(only)) {
+            System.out.println("\n--- " + name + " （已跳过，SAFETY_ONLY=" + only + "）");
+            return;
+        }
         System.out.println("\n--- " + name + " ---");
+        long start = System.currentTimeMillis();
         try {
             body.run();
         } catch (Throwable t) {
             fail++;
             System.out.println("  FAIL 异常：" + t);
             t.printStackTrace(System.out);
+        } finally {
+            System.out.println("  （耗时 " + (System.currentTimeMillis() - start) + " ms）");
         }
     }
 

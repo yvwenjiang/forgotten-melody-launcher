@@ -335,6 +335,15 @@ Java（含启动器下载的），可一键设默认或打开安装目录。2014
   微软雅黑等中文字体没有这个字形；改为 `RetroFrame` 里用 Java2D 画两条圆头线。
   同类风险符号一并替换：`✖/⚠/✔/✘` → `[X]/[!]/[OK]`、列表里的 `⚠` → 「（未完成）」前缀。
 
+**v10.0.0.0-beta.7：测试提速（15 分钟 → 33 秒）**
+
+见上面「一条命令跑完全部测试」。核心三处：
+- `-Dmclauncher.selftest.offline=true` → 整合包安装不再下 300 MB 游戏本体；
+- 安全测试结尾显式退出，不再被本地 HTTP 服务的非守护线程拖 10 分钟；
+- 4 个界面渲染程序并行 + 主类编译按时间戳复用。
+
+断言一条没删（190 + 20 + 98 项），`FULL=1` 仍能跑联网与真实整合包。
+
 **v10.0.0.0-beta.6：CurseForge 下载源换成 MCIM 镜像 + 提取 HMCL 的公共 Key**
 
 ### 1) 下载源：MCIM 文件镜像（国内直连）
@@ -1522,8 +1531,8 @@ WINDOWS_JRE=/path/to/win-jre ./scripts/wine-smoke.sh 1.5   # 150% 缩放（1366�
 
 | 发行形态 | 实测体积 |
 | --- | --- |
-| 单文件 EXE（内嵌 JAR + DLL） | **772,664 B（755 KB）**** |
-| Linux（jar + `.so.deflate` + run.sh） | **705,774 B（689 KB）**** |
+| 单文件 EXE（内嵌 JAR + DLL） | **772,889 B（755 KB）**** |
+| Linux（jar + `.so.deflate` + run.sh） | **706,000 B（690 KB）**** |
 两种都在 1 MB 预算内（白皮书硬性目标）。
 
 > 说明：v4.6–v4.7 曾提供「自带 JRE」与「GraalVM 原生」两种发行版，实测体积/构建成本都不划算
@@ -1534,6 +1543,45 @@ Rust release profile 已启用 `opt-level="z"`、`lto=true`、`codegen-units=1`�
 `panic="abort"`、`strip=true`。
 
 ## 测试清单（对应白皮书 6.2）
+
+### 一条命令跑完全部测试（≈ 30 秒）
+
+```bash
+./scripts/test-all.sh              # 日常：单元 + Rust + 打包 + 界面渲染 + 安全沙盘
+SKIP_SHOTS=1 ./scripts/test-all.sh # 再省 10 秒（跳过界面截图）
+FULL=1 ./scripts/test-all.sh       # 发布前：额外跑联网 / 真实整合包场景
+./scripts/safety-test.sh           # 只跑安全沙盘（≈ 6 秒）
+SAFETY_ONLY=S10 ./scripts/safety-test.sh   # 只跑单个场景
+```
+
+| 步骤 | 内容 | 耗时 |
+| --- | --- | --- |
+| selftest 1 | `javac --release 8` 编译 100 个类 | ~7 s |
+| selftest 2 | `LauncherTest` 190 项单元测试 | ~6 s |
+| selftest 3 | Rust `cargo test` 20 项 | ~2 s（已编译时） |
+| selftest 4-5 | 打包 JAR + 完整性校验（类定义 / 原生库） | ~3 s |
+| selftest 6 | 4 个界面离屏渲染（**并行**） | ~10 s |
+| selftest 7 | C ABI / ctypes 冒烟 | ~0.3 s |
+| safety | 安全沙盘 S1–S14，98 项校验 | ~6 s |
+| **合计** | | **~33 s** |
+
+**为什么以前要 15 分钟**：安全测试里的整合包安装会真的把 300 MB 原版游戏
+（客户端 jar + 运行库 + 资源）下下来，而且本地 HTTP 测试服务的线程池不是守护线程，
+跑完 JVM 还会挂在那儿 10 分钟不退出。现在：
+
+1. 新增自测专用开关 `-Dmclauncher.selftest.offline=true`
+   （`MinecraftLauncher.offlinePrepare()`）：只写版本桩，不下载游戏本体。
+   玩家正常启动永远不开，代码里就一个 `Boolean.getBoolean` 判断；
+2. 安全测试结尾显式 `System.exit`，不再被非守护线程拖住；
+3. 4 个界面渲染程序改成并行启动；
+4. 主类编译结果按时间戳复用，安全测试不再重复编译。
+
+> 首次运行（或刚跑过 `build.sh`）Rust 测试要重新编译，会多花 30–60 秒；
+> 之后都是秒级。
+
+**没有降低覆盖**：190 + 20 + 98 项断言一条没删，
+`FULL=1` 依然能跑联网下载与真实整合包（Zombie Invade 100 Days）的完整链路。
+
 
 已在本机完成端到端验证：
 
