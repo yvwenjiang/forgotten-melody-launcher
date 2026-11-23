@@ -349,6 +349,76 @@ public final class ConfigStore {
     }
 
     /** CurseForge 加速地址（可选）：如 {@code https://cf-api.example/v1}，留空用官方。 */
+    // ---------------------------------------------------------------- 核心服务 / 插件系统
+    //
+    // 两项都是「附加模块」开关（白皮书第 6 章），默认关闭，玩家在设置里手动打开。
+
+    /** 本地无头服务（JSON-RPC over 127.0.0.1），供非 JVM 语言调用核心。 */
+    public boolean getCoreServiceEnabled() {
+        return "true".equals(get(SEC_LAUNCHER, "core_service_enabled", "false"));
+    }
+
+    public void setCoreServiceEnabled(boolean value) {
+        put(SEC_LAUNCHER, "core_service_enabled", value ? "true" : "false");
+    }
+
+    /** 服务端口：0 = 自动分配。 */
+    public int getCoreServicePort() {
+        try {
+            return Integer.parseInt(get(SEC_LAUNCHER, "core_service_port", "0").trim());
+        } catch (Exception e) {
+            return 0;
+        }
+    }
+
+    public void setCoreServicePort(int port) {
+        put(SEC_LAUNCHER, "core_service_port", String.valueOf(port));
+    }
+
+    public String getCoreServiceBind() {
+        return get(SEC_LAUNCHER, "core_service_bind", "127.0.0.1");
+    }
+
+    public void setCoreServiceBind(String bind) {
+        put(SEC_LAUNCHER, "core_service_bind", bind == null ? "127.0.0.1" : bind.trim());
+    }
+
+    /** 访问令牌：空 = 本机免认证（仍然只监听回环地址）。 */
+    public String getCoreServiceToken() {
+        return get(SEC_LAUNCHER, "core_service_token", "");
+    }
+
+    public void setCoreServiceToken(String token) {
+        put(SEC_LAUNCHER, "core_service_token", token == null ? "" : token.trim());
+    }
+
+    /** Python 插件系统。 */
+    public boolean getPluginSystemEnabled() {
+        return "true".equals(get(SEC_LAUNCHER, "plugin_system_enabled", "false"));
+    }
+
+    public void setPluginSystemEnabled(boolean value) {
+        put(SEC_LAUNCHER, "plugin_system_enabled", value ? "true" : "false");
+    }
+
+    /** 插件目录（相对启动器数据目录）。 */
+    public String getPluginDir() {
+        return get(SEC_LAUNCHER, "plugin_system_dir", "plugins");
+    }
+
+    public void setPluginDir(String dir) {
+        put(SEC_LAUNCHER, "plugin_system_dir", dir == null || dir.trim().isEmpty() ? "plugins" : dir.trim());
+    }
+
+    /** Python 解释器；空 = 自动探测 python3 / python。 */
+    public String getPythonPath() {
+        return get(SEC_LAUNCHER, "plugin_system_python", "");
+    }
+
+    public void setPythonPath(String path) {
+        put(SEC_LAUNCHER, "plugin_system_python", path == null ? "" : path.trim());
+    }
+
     public String getCurseForgeBase() {
         return get(SEC_LAUNCHER, "curseforge_base", "");
     }

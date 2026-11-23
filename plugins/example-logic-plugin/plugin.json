@@ -1,0 +1,10 @@
+{
+  "id": "example-logic",
+  "name": "示例：启动提醒",
+  "version": "1.0.0",
+  "core_api_version": ">=1.0.0 <2.0.0",
+  "capabilities": ["launch.execute", "instance.read", "plugin.data", "event.read"],
+  "entry": "main.py",
+  "ui": {"type": "none"},
+  "description": "纯逻辑插件示例：订阅启动事件，统计启动次数并写进插件数据目录"
+}

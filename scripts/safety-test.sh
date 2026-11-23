@@ -8,11 +8,14 @@
 #
 # 所有场景都在 $TMPDIR/safety-work 与临时 user.home 下进行，不会碰真实的 .minecraft。
 set -euo pipefail
-cd "$(dirname "$0")/.."
 
-CLASSES="${SAFETY_CLASSES:-build/selftest-classes}"
-NATIVE="${SAFETY_NATIVE:-native-rust/target/release}"
-TOOLS="${SAFETY_TOOLS:-/tmp/tools}"
+
+# 注意：编译时脚本会 cd 到源码目录，路径必须转成绝对路径
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$ROOT"
+CLASSES="${SAFETY_CLASSES:-$ROOT/build/selftest-classes}"
+NATIVE="${SAFETY_NATIVE:-$ROOT/native-rust/target/release}"
+TOOLS="${SAFETY_TOOLS:-$ROOT/build/safety-tools}"
 HOMEDIR="${SAFETY_HOME:-$(mktemp -d /tmp/safety-home.XXXXXX)}"
 
 echo "== 编译主程序（已是最新则跳过）=="

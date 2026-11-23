@@ -1,0 +1,516 @@
+# 忘却的旋律启动器：插件系统与扩展模块实施白皮书
+
+**版本：v1.1（基于现有可运行版本的增量扩展）**
+
+---
+
+## 摘要
+
+你的启动器已具备稳定的核心（100 Java 类 + 11 Rust 文件）。本白皮书描述如何**在不改动现有代码的前提下**，通过附加模块的方式引入：
+
+1. **Python 插件系统**（主要新增）
+2. **本地无头服务**（支持非 JVM 语言调用）
+3. **核心契约的显式化**（为插件系统提供稳定接口）
+
+核心原则：**现有代码零侵入，所有新能力以 JAR 附加模块形式挂载。**
+
+---
+
+## 1. 现有架构回顾
+
+```
+忘却的旋律.exe (Launch4j)
+│
+├─ Boot            自解压/加载原生库
+├─ Main            配置、开关、皮肤选择
+│
+├─ ui/ (42)        Swing + Java2D，两套皮肤
+├─ mc/ (40)        业务核心（版本/启动/实例/内容源/整合包/维护）
+├─ download/ (7)   下载（JNI 隔离在 NativeBridge/NativeCore）
+├─ auth/ (5)       微软设备码 + 离线账号
+├─ config/ (1)     ConfigStore
+└─ util/ (3)       Json/Text/Digest
+
+native-rust/ (11)  cdylib，可降级
+```
+
+**关键事实**：`mc/` 不依赖 `ui/`，已经是事实上的无头核心。
+
+---
+
+## 2. 新增模块总览
+
+```
+忘却的旋律.exe
+│
+├─ [现有模块，零改动]
+│   ├─ Boot / Main
+│   ├─ ui/
+│   ├─ mc/ / download/ / auth/ / config/ / util/
+│   └─ native-rust/
+│
+└─ [新增附加模块]
+    ├─ plugin-system.jar      → Python 插件系统
+    ├─ core-service.jar       → 本地无头服务（JSON-RPC）
+    └─ core-contract.jar      → 契约接口定义（提取自 mc/）
+```
+
+---
+
+## 3. 核心契约模块（core-contract.jar）
+
+### 3.1 目的
+
+将 `mc/` 的公共 API 显式定义为接口，供插件系统和第三方使用。
+
+### 3.2 提取的接口
+
+```java
+// 从现有类提取，不改动实现
+package com.forgetmelody.core.contract;
+
+public interface CoreEngine {
+    InstanceManager instances();
+    VersionService versions();
+    LaunchService launcher();
+    ContentService content();
+    AuthService auth();
+    EventBus events();
+    PluginDataStore pluginData();
+}
+
+// 子接口（对应现有 mc/ 包）
+public interface InstanceManager {
+    // 来自 InstanceScanner / InstanceLayout
+    List<InstanceInfo> scan(InstanceScanRequest req);
+    InstanceLayoutResult layout(InstanceLayoutRequest req);
+}
+
+public interface VersionService {
+    // 来自 VersionManifest / VersionIntegrity / AutoRepair
+    InstallResult install(InstallRequest req);
+    VerifyReport verify(InstanceId id);
+    RepairResult repair(InstanceId id, VerifyReport report);
+}
+
+public interface LaunchService {
+    // 来自 MinecraftLauncher / LaunchScript
+    LaunchHandle launch(LaunchRequest req);
+    StopResult stop(LaunchHandle handle);
+    LaunchStatus status(LaunchHandle handle);
+}
+
+public interface ContentService {
+    // 来自 Modrinth / CurseForge / Modpack
+    SearchResult<Mod> searchMods(SearchRequest req);
+    InstallResult installMod(InstanceId id, ModId modId);
+    InstallResult installModpack(InstanceId id, ModpackSource source);
+}
+
+public interface AuthService {
+    // 来自 auth/ 包
+    DeviceCodeFlow startDeviceFlow();
+    AuthSession pollDeviceFlow(FlowId flowId);
+    List<AccountInfo> listAccounts();
+}
+
+public interface EventBus {
+    Subscription subscribe(EventType type, EventHandler handler);
+    void publish(CoreEvent event);
+}
+
+public interface PluginDataStore {
+    // 插件专属数据目录
+    Path dataDir(PluginId id);
+    JsonNode read(PluginId id, String key);
+    void write(PluginId id, String key, JsonNode value);
+}
+```
+
+### 3.3 实现适配器
+
+```java
+// 在 core-service.jar 中，将现有 mc/ 类适配为契约接口
+public class CoreEngineAdapter implements CoreEngine {
+    private final InstanceScanner scanner;      // 现有类
+    private final MinecraftLauncher launcher;   // 现有类
+    private final VersionManifest manifest;     // 现有类
+    // ...
+    
+    @Override
+    public InstanceManager instances() {
+        return new InstanceManagerAdapter(scanner);
+    }
+    
+    // ...
+}
+```
+
+---
+
+## 4. 本地无头服务（core-service.jar）
+
+### 4.1 目的
+
+让 Python、Rust、Node.js 等语言的启动器能调用核心能力。
+
+### 4.2 协议
+
+```
+帧格式：4字节小端长度前缀 + JSON-RPC 2.0
+传输：本地 Socket (127.0.0.1:<port>) 或命名管道
+```
+
+### 4.3 方法命名空间
+
+| 命名空间 | 方法 | 对应契约 |
+| --- | --- | --- |
+| `instance.*` | `scan`, `layout`, `create`, `delete` | `InstanceManager` |
+| `version.*` | `install`, `verify`, `repair`, `list` | `VersionService` |
+| `launch.*` | `plan`, `launch`, `stop`, `status` | `LaunchService` |
+| `content.*` | `searchMods`, `installMod`, `installModpack` | `ContentService` |
+| `auth.*` | `startDeviceFlow`, `pollDeviceFlow`, `listAccounts` | `AuthService` |
+| `event.*` | `subscribe`, `unsubscribe` | `EventBus` |
+
+### 4.4 事件推送
+
+```json
+// 服务端 → 客户端
+{
+  "jsonrpc": "2.0",
+  "method": "event.emit",
+  "params": {
+    "type": "install.progress",
+    "data": {
+      "instanceId": "xxx",
+      "file": "minecraft.jar",
+      "progress": 0.65,
+      "speed": "12.3 MB/s"
+    }
+  }
+}
+```
+
+### 4.5 多客户端支持
+
+- 你的 Swing UI 是一个客户端（嵌入式调用）
+- 插件系统的 Broker 是另一个客户端（本地服务调用）
+- 第三方启动器可以是更多客户端
+
+**并发控制**：同一实例的 `install`/`launch` 操作需串行化，返回 `instance_locked` 或排队。
+
+---
+
+## 5. Python 插件系统（plugin-system.jar）
+
+### 5.1 架构
+
+```
+┌─────────────────────────────────────────┐
+│ 宿主进程（你的启动器）                    │
+│  ├── 现有核心（mc/download/auth/...）    │
+│  ├── core-service.jar（本地服务）        │
+│  └── plugin-system.jar                  │
+│       │                                 │
+│       ▼ IPC (JSON-RPC over pipe)        │
+│  ┌─────────────────────────────────┐    │
+│  │ Python 插件进程（独立）          │    │
+│  │  ├── PySide6/PyQt6 窗口（可选）  │    │
+│  │  └── 纯逻辑（无 UI）             │    │
+│  └─────────────────────────────────┘    │
+└─────────────────────────────────────────┘
+```
+
+### 5.2 插件清单（plugin.json）
+
+```json
+{
+  "id": "mod-browser",
+  "name": "模组浏览器",
+  "version": "1.0.0",
+  "core_api_version": ">=1.0.0 <2.0.0",
+  "capabilities": ["content.search", "content.install", "instance.read"],
+  "entry": "main.py",
+  "ui": {
+    "type": "native",  // "native" | "h5" | "none"
+    "window_title": "模组浏览器"
+  },
+  "dependencies": {
+    "python": ">=3.9",
+    "pip": ["PySide6>=6.5"]
+  }
+}
+```
+
+### 5.3 能力白名单
+
+| 能力 | 允许的方法 |
+| --- | --- |
+| `instance.read` | `instance.scan`, `instance.layout` |
+| `instance.write` | `instance.create`, `instance.delete` |
+| `version.install` | `version.install`, `version.repair` |
+| `launch.execute` | `launch.plan`, `launch.launch`, `launch.stop` |
+| `content.search` | `content.searchMods`, `content.searchModpacks` |
+| `content.install` | `content.installMod`, `content.installModpack` |
+| `auth.read` | `auth.listAccounts` |
+| `auth.write` | `auth.startDeviceFlow`, `auth.pollDeviceFlow` |
+| `plugin.data` | `plugin.data.read`, `plugin.data.write` |
+
+未声明的能力 → 返回 `capability_denied`。
+
+### 5.4 插件生命周期
+
+```
+plugin-system.jar
+    │
+    ├─ 1. 扫描 plugins/ 目录，读取 plugin.json
+    ├─ 2. 校验 core_api_version 兼容性
+    ├─ 3. 拉起 Python 进程，建立 IPC 管道
+    ├─ 4. 发送 initialize（包含能力令牌）
+    ├─ 5. 插件运行，通过 IPC 调用核心
+    ├─ 6. 宿主关闭时，发送 shutdown，等待优雅退出
+    └─ 7. 超时后强制终止
+```
+
+### 5.5 插件示例
+
+**纯逻辑插件**（无 UI）：
+
+```python
+# plugins/auto-updater/main.py
+import json
+import sys
+
+class AutoUpdaterPlugin:
+    def __init__(self, ipc):
+        self.ipc = ipc
+        self.capabilities = ipc.capabilities  # 从 initialize 获得
+    
+    def on_instance_launched(self, event):
+        """订阅 launch.status 事件"""
+        instance_id = event["data"]["instanceId"]
+        
+        # 检查更新
+        if "content.search" in self.capabilities:
+            result = self.ipc.call("content.searchMods", {
+                "query": "performance",
+                "instanceId": instance_id
+            })
+            # 自动安装推荐模组...
+    
+    def run(self):
+        self.ipc.subscribe("launch.status", self.on_instance_launched)
+        self.ipc.loop()  # 保持运行
+
+if __name__ == "__main__":
+    ipc = PluginIPC()  # 由插件系统注入
+    plugin = AutoUpdaterPlugin(ipc)
+    plugin.run()
+```
+
+**原生窗口插件**（PySide6）：
+
+```python
+# plugins/mod-browser/main.py
+from PySide6.QtWidgets import QApplication, QMainWindow, QTreeWidget
+from PySide6.QtCore import QThread, Signal
+
+class ModBrowserWindow(QMainWindow):
+    def __init__(self, ipc):
+        super().__init__()
+        self.ipc = ipc
+        self.setWindowTitle("模组浏览器")
+        
+        self.tree = QTreeWidget()
+        self.tree.setHeaderLabels(["名称", "版本", "下载量"])
+        self.setCentralWidget(self.tree)
+        
+        # 异步搜索
+        self.search_thread = SearchThread(ipc)
+        self.search_thread.result.connect(self.on_results)
+        self.search_thread.start()
+    
+    def on_results(self, mods):
+        for mod in mods:
+            item = QTreeWidgetItem([mod["name"], mod["version"], str(mod["downloads"])])
+            self.tree.addTopLevelItem(item)
+
+class SearchThread(QThread):
+    result = Signal(list)
+    
+    def __init__(self, ipc):
+        super().__init__()
+        self.ipc = ipc
+    
+    def run(self):
+        result = self.ipc.call("content.searchMods", {"query": "popular"})
+        self.result.emit(result["items"])
+
+if __name__ == "__main__":
+    app = QApplication([])
+    ipc = PluginIPC()
+    
+    window = ModBrowserWindow(ipc)
+    window.show()
+    
+    app.exec()
+```
+
+---
+
+## 6. 启动引导扩展
+
+### 6.1 修改 Boot.java（最小改动）
+
+```java
+public class Boot {
+    public static void main(String[] args) {
+        // 现有逻辑：加载 Rust 库
+        try {
+            NativeBridge.load();
+        } catch (LinkageError e) {
+            // 降级纯 Java
+        }
+        
+        // 新增：启动核心服务（可选）
+        CoreService service = null;
+        if (ConfigStore.getBoolean("core.service.enabled", false)) {
+            service = CoreService.start(CoreEngineAdapter.create());
+        }
+        
+        // 新增：加载插件系统（可选）
+        PluginSystem plugins = null;
+        if (ConfigStore.getBoolean("plugin.system.enabled", false)) {
+            plugins = PluginSystem.load(
+                Paths.get("plugins"),
+                service != null ? service.getEndpoint() : null
+            );
+            plugins.startAll();
+        }
+        
+        // 现有逻辑：启动 UI
+        Main.start(args);
+        
+        // 关闭钩子
+        Runtime.getRuntime().addShutdownHook(new Thread(() -> {
+            if (plugins != null) plugins.shutdown();
+            if (service != null) service.stop();
+        }));
+    }
+}
+```
+
+### 6.2 配置扩展（config/ConfigStore 新增键）
+
+```properties
+# 核心服务
+core.service.enabled=false
+core.service.port=0  # 0 = 自动分配
+core.service.bind=127.0.0.1
+
+# 插件系统
+plugin.system.enabled=false
+plugin.system.dir=plugins
+plugin.system.timeout.initialize=30s
+plugin.system.timeout.shutdown=10s
+```
+
+---
+
+## 7. 事件总线集成
+
+### 7.1 现有事件源
+
+| 事件类型 | 来源 | 数据 |
+| --- | --- | --- |
+| `install.progress` | `BulkDownload` / `FileDownloader` | 文件、进度、速度 |
+| `install.completed` | `VersionIntegrity` | 实例 ID、结果 |
+| `launch.status` | `MinecraftLauncher` | 实例 ID、状态、PID |
+| `process.exited` | `LaunchHandle` | 退出码 |
+| `auth.completed` | `AuthService` | 账号信息（脱敏） |
+
+### 7.2 事件桥接
+
+```java
+// core-service.jar 中
+public class EventBridge implements EventHandler {
+    private final List<ClientConnection> clients = new CopyOnWriteArrayList<>();
+    
+    @Override
+    public void onEvent(CoreEvent event) {
+        // 推送到所有订阅的客户端
+        for (ClientConnection client : clients) {
+            if (client.isSubscribedTo(event.getType())) {
+                client.sendNotification("event.emit", event.toJson());
+            }
+        }
+    }
+}
+```
+
+---
+
+## 8. 安全与稳定性
+
+| 方面 | 策略 |
+| --- | --- |
+| **进程隔离** | Python 插件崩溃不影响核心（OS 进程边界） |
+| **能力限制** | 白名单机制，未声明的能力返回 `capability_denied` |
+| **网络安全** | 核心服务只监听 `127.0.0.1`，不对外暴露 |
+| **令牌安全** | 认证令牌不通过 IPC 明文传输，使用句柄引用 |
+| **超时控制** | 插件初始化 30s，UI 请求 10s，长操作通过进度事件感知 |
+| **文件安全** | 插件数据目录隔离，不能访问其他插件数据 |
+
+---
+
+## 9. 实施路线图
+
+### Week 1-2：核心契约提取
+
+1. 创建 `core-contract.jar`，定义接口
+2. 创建 `CoreEngineAdapter`，将现有 `mc/` 类适配为接口
+3. 单元测试：确保适配器与现有行为一致
+
+### Week 3-4：本地服务实现
+
+1. 创建 `core-service.jar`，实现 JSON-RPC over Socket
+2. 实现事件推送机制
+3. 多客户端并发测试
+
+### Week 5-6：插件系统核心
+
+1. 创建 `plugin-system.jar`
+2. 实现插件扫描、校验、进程管理
+3. 实现 IPC 桥接（Java ↔ Python）
+
+### Week 7-8：插件 SDK 与示例
+
+1. 编写 Python 插件 SDK（`plugin_ipc.py`）
+2. 创建示例插件：纯逻辑 + PySide6 窗口
+3. 文档：插件开发指南
+
+### Week 9-10：集成与测试
+
+1. 修改 `Boot.java`，支持插件系统加载
+2. 端到端测试：插件调用核心安装模组
+3. 性能测试：IPC 开销测量
+
+---
+
+## 10. 交付物清单
+
+| 交付物 | 类型 | 说明 |
+| --- | --- | --- |
+| `core-contract.jar` | JAR | 契约接口定义 |
+| `core-service.jar` | JAR | 本地无头服务实现 |
+| `plugin-system.jar` | JAR | 插件系统宿主端 |
+| `plugin_ipc.py` | Python 库 | 插件 SDK |
+| `example-logic-plugin/` | 示例 | 纯逻辑插件 |
+| `example-ui-plugin/` | 示例 | PySide6 窗口插件 |
+| `插件开发指南.md` | 文档 | 第三方插件开发文档 |
+
+---
+
+## 结语
+
+本方案的核心优势：**现有代码零侵入，所有新能力以附加模块形式挂载。** 你可以逐步实施，每一步都保持现有功能完整可用。

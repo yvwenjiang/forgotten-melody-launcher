@@ -1,0 +1,390 @@
+package com.forgottenmelody.plugin;
+
+import com.forgottenmelody.core.Capabilities;
+import com.forgottenmelody.core.Dispatcher;
+import com.forgottenmelody.core.Engine;
+import com.forgottenmelody.core.Frames;
+import com.forgottenmelody.core.PluginStore;
+import com.forgottenmelody.util.Json;
+
+import java.io.BufferedInputStream;
+import java.io.BufferedOutputStream;
+import java.io.File;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
+
+/**
+ * 一个 Python 插件进程（白皮书 5.4）。
+ *
+ * <p>宿主把它当子进程拉起来，双向都用 {@link Frames} 通信（stdin/stdout）：
+ * <ul>
+ *   <li>宿主 → 插件：{@code plugin.initialize}、{@code plugin.shutdown}、{@code event.emit}</li>
+ *   <li>插件 → 宿主：任意被能力白名单允许的方法（{@code content.searchMods} 等），
+ *       以及 {@code plugin.log} 日志</li>
+ * </ul>
+ *
+ * <p>进程隔离带来的是「插件崩了启动器不会跟着崩」：reader 线程读到 EOF 就把状态置为 STOPPED。
+ */
+public final class PluginProcess {
+
+    /** 插件状态。 */
+    public enum State {
+        /** 还没启动。 */
+        IDLE,
+        STARTING,
+        RUNNING,
+        STOPPED,
+        /** 启动失败 / 崩溃。 */
+        FAILED
+    }
+
+    private static final int LOG_LIMIT = 200;
+
+    private final PluginManifest manifest;
+    private final File dir;
+    private final PluginStore store;
+    private final Dispatcher dispatcher;
+    private final List<String> log = java.util.Collections.synchronizedList(new ArrayList<String>());
+    private final AtomicLong requestId = new AtomicLong(1);
+    private final CountDownLatch initialized = new CountDownLatch(1);
+    private volatile Engine engineRef;
+    private volatile Process process;
+    private volatile OutputStream out;
+    private volatile State state = State.IDLE;
+    private volatile String error = "";
+    private volatile boolean stopping;
+    /** 事件推送器（注册到 Engine，停止时摘掉）。 */
+    private final Engine.Pusher pusher = new Engine.Pusher() {
+        public void push(Dispatcher target, String frame) {
+            if (target == dispatcher) {
+                send(frame);
+            }
+        }
+    };
+
+    public PluginProcess(PluginManifest manifest, File dir) {
+        this.manifest = manifest;
+        this.dir = dir;
+        this.store = new PluginStore(manifest.id);
+        this.dispatcher = new Dispatcher(manifest.id, manifest.capabilities);
+    }
+
+    public PluginManifest manifest() {
+        return manifest;
+    }
+
+    public File dir() {
+        return dir;
+    }
+
+    public PluginStore store() {
+        return store;
+    }
+
+    public State state() {
+        return state;
+    }
+
+    public String error() {
+        return error;
+    }
+
+    public boolean running() {
+        return state == State.RUNNING;
+    }
+
+    /** 最近若干条日志（UI 展示）。 */
+    public List<String> logLines() {
+        synchronized (log) {
+            return new ArrayList<String>(log);
+        }
+    }
+
+    public void log(String line) {
+        if (line == null) {
+            return;
+        }
+        synchronized (log) {
+            log.add(line);
+            while (log.size() > LOG_LIMIT) {
+                log.remove(0);
+            }
+        }
+    }
+
+    /**
+     * 启动插件。
+     *
+     * @param python   Python 解释器路径
+     * @param endpoint 核心服务端点（{@code 127.0.0.1:port}），可能为空
+     */
+    public void start(final Engine engine, String python, String endpoint) {
+        if (state == State.RUNNING || state == State.STARTING) {
+            return;
+        }
+        state = State.STARTING;
+        error = "";
+        engineRef = engine;
+        try {
+            ProcessBuilder builder = new ProcessBuilder(python, manifest.entry);
+            builder.directory(dir);
+            Map<String, String> env = builder.environment();
+            env.put("MELODY_PLUGIN_ID", manifest.id);
+            env.put("MELODY_PLUGIN_DIR", dir.getAbsolutePath());
+            env.put("MELODY_DATA_DIR", store.dir().getAbsolutePath());
+            env.put("MELODY_CAPABILITIES", join(manifest.capabilities));
+            env.put("MELODY_ENDPOINT", endpoint == null ? "" : endpoint);
+            env.put("MELODY_CORE_API", PluginManifest.CORE_API);
+            env.put("PYTHONUNBUFFERED", "1");
+            env.put("PYTHONIOENCODING", "utf-8");
+            process = builder.start();
+            InputStream stdout = new BufferedInputStream(process.getInputStream());
+            InputStream stderr = new BufferedInputStream(process.getErrorStream());
+            out = new BufferedOutputStream(process.getOutputStream());
+
+            engine.registerOn(dispatcher, store);
+            engine.addListener(dispatcher);
+            engine.addPusher(pusher);
+
+            Thread reader = new Thread(new Reader(stdout, engine), "plugin-reader-" + manifest.id);
+            reader.setDaemon(true);
+            reader.start();
+            Thread errors = new Thread(new ErrorReader(stderr), "plugin-stderr-" + manifest.id);
+            errors.setDaemon(true);
+            errors.start();
+
+            sendRequest("plugin.initialize", initializeParams(endpoint));
+            if (!initialized.await(30, TimeUnit.SECONDS)) {
+                fail("初始化超时（30 秒）");
+                return;
+            }
+            if (state == State.STARTING) {
+                state = State.RUNNING;
+            }
+            log("已启动（PID " + pid() + "）");
+        } catch (Exception e) {
+            fail("启动失败：" + e.getMessage());
+        }
+    }
+
+    private Map<String, Object> initializeParams(String endpoint) {
+        Map<String, Object> params = new LinkedHashMap<String, Object>();
+        params.put("pluginId", manifest.id);
+        params.put("name", manifest.name);
+        params.put("coreApi", PluginManifest.CORE_API);
+        params.put("capabilities", new ArrayList<String>(manifest.capabilities));
+        params.put("methods", Capabilities.expand(manifest.capabilities));
+        params.put("dataDir", store.dir().getAbsolutePath());
+        params.put("endpoint", endpoint == null ? "" : endpoint);
+        params.put("uiType", manifest.uiType);
+        return params;
+    }
+
+    private void fail(String message) {
+        state = State.FAILED;
+        error = message;
+        log("错误：" + message);
+        stop(1000);
+    }
+
+    /** 优雅关闭：发 shutdown，等 10 秒，再强杀。 */
+    public void stop(long timeoutMs) {
+        stopping = true;
+        try {
+            if (process != null && process.isAlive()) {
+                try {
+                    sendRequestNoWait("plugin.shutdown", new LinkedHashMap<String, Object>());
+                } catch (Exception ignored) {
+                    // 管道已经断了
+                }
+                if (!process.waitFor(Math.max(200, timeoutMs), TimeUnit.MILLISECONDS)) {
+                    process.destroy();
+                    if (!process.waitFor(1500, TimeUnit.MILLISECONDS)) {
+                        process.destroyForcibly();
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+            // 进程早就没了
+        } finally {
+            closeQuietly();
+            if (state != State.FAILED) {
+                state = State.STOPPED;
+            }
+            initialized.countDown();
+            engineRef.removePusher(pusher);
+            log("已停止");
+        }
+    }
+
+    private void closeQuietly() {
+        try {
+            if (out != null) {
+                out.close();
+            }
+        } catch (Exception ignored) {
+            // 忽略
+        }
+        out = null;
+    }
+
+    /** 子进程 PID：Java 9+ 走 {@code Process.pid()}，Java 8 反射读实现类的 pid 字段。 */
+    long pid() {
+        Process target = process;
+        if (target == null) {
+            return -1;
+        }
+        try {
+            // Java 9+：Process.toHandle() → ProcessHandle.pid()（都是 public 接口方法）
+            Class<?> handleType = Class.forName("java.lang.ProcessHandle");
+            Object handle = Process.class.getMethod("toHandle").invoke(target);
+            return ((Number) handleType.getMethod("pid").invoke(handle)).longValue();
+        } catch (Throwable ignored) {
+            // Java 8：退到字段
+        }
+        try {
+            java.lang.reflect.Field field = target.getClass().getDeclaredField("pid");
+            field.setAccessible(true);
+            return ((Number) field.get(target)).longValue();
+        } catch (Throwable ignored) {
+            return -1;
+        }
+    }
+
+    // ---------------------------------------------------------------- 收发
+
+    private void send(String frame) {
+        OutputStream stream = out;
+        if (stream == null) {
+            return;
+        }
+        try {
+            Frames.write(stream, frame);
+        } catch (IOException e) {
+            if (!stopping) {
+                fail("写入插件失败：" + e.getMessage());
+            }
+        }
+    }
+
+    private void sendRequestNoWait(String method, Map<String, Object> params) {
+        Map<String, Object> request = new LinkedHashMap<String, Object>();
+        request.put("jsonrpc", "2.0");
+        request.put("id", requestId.getAndIncrement());
+        request.put("method", method);
+        request.put("params", params);
+        send(Json.stringify(request));
+    }
+
+    private Object sendRequest(String method, Map<String, Object> params) {
+        sendRequestNoWait(method, params);
+        return null;
+    }
+
+    /** 插件 → 宿主：请求（有 id + method）或日志（无 id）。 */
+    private String handleFromPlugin(String frame, Engine engine) {
+        Map<String, Object> request;
+        try {
+            request = Json.obj(Json.parse(frame));
+        } catch (Exception e) {
+            return Dispatcher.error(null, -32700, "parse_error");
+        }
+        if (request == null) {
+            return Dispatcher.error(null, -32700, "parse_error");
+        }
+        Object id = request.get("id");
+        String method = Json.str(request.get("method"), "");
+        if ("plugin.log".equals(method)) {
+            Map<String, Object> params = Json.obj(request.get("params"));
+            log(params == null ? "" : Json.str(params.get("message"), ""));
+            return null;
+        }
+        if (id != null && method.isEmpty()) {
+            // 插件对宿主请求的响应（initialize / shutdown）
+            initialized.countDown();
+            return null;
+        }
+        if (!"event.emit".equals(method)) {
+            log("调用 " + method);
+        }
+        return dispatcher.handle(frame);
+    }
+
+    private final class Reader implements Runnable {
+        private final InputStream in;
+        private final Engine engine;
+
+        Reader(InputStream in, Engine engine) {
+            this.in = in;
+            this.engine = engine;
+        }
+
+        public void run() {
+            try {
+                while (!stopping) {
+                    String frame = Frames.read(in);
+                    if (frame == null) {
+                        break;
+                    }
+                    String response = handleFromPlugin(frame, engine);
+                    if (response != null) {
+                        send(response);
+                    }
+                }
+            } catch (IOException ignored) {
+                // 进程退出 / 管道关闭
+            } finally {
+                if (!stopping) {
+                    state = State.FAILED;
+                    error = "插件进程已退出";
+                    log("进程退出（" + error + "）");
+                }
+                initialized.countDown();
+            }
+        }
+    }
+
+    private final class ErrorReader implements Runnable {
+        private final InputStream in;
+
+        ErrorReader(InputStream in) {
+            this.in = in;
+        }
+
+        public void run() {
+            try {
+                byte[] buffer = new byte[4096];
+                int read;
+                while ((read = in.read(buffer)) > 0) {
+                    String text = new String(buffer, 0, read, "UTF-8").trim();
+                    if (!text.isEmpty()) {
+                        for (String line : text.split("\n")) {
+                            log("stderr: " + line);
+                        }
+                    }
+                }
+            } catch (IOException ignored) {
+                // 进程退出
+            }
+        }
+    }
+
+    private static String join(java.util.Set<String> values) {
+        StringBuilder sb = new StringBuilder();
+        for (String value : values) {
+            if (sb.length() > 0) {
+                sb.append(',');
+            }
+            sb.append(value);
+        }
+        return sb.toString();
+    }
+}

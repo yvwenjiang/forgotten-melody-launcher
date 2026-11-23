@@ -149,8 +149,15 @@ fi
 PACK_SRC="${OBFUSCATED:-$CLASSES}"
 
 echo "== [3/5] 打包 JAR（classes.bin + 资源） =="
-python3 "$ROOT/scripts/packjar.py" "$PACK_SRC" \
-    "$ROOT/launcher-java/src/main/resources" "$DIST/linux/launcher.jar"
+# 资源目录 = 图片等静态资源 + plugins/ 示例（首次运行时释放到数据目录）
+RES="$BUILD/resources"
+rm -rf "$RES" && mkdir -p "$RES"
+cp -r "$ROOT/launcher-java/src/main/resources/." "$RES/" 2>/dev/null || true
+if [[ -d "$ROOT/plugins" ]]; then
+    mkdir -p "$RES/plugins"
+    cp -r "$ROOT/plugins/." "$RES/plugins/"
+fi
+python3 "$ROOT/scripts/packjar.py" "$PACK_SRC" "$RES" "$DIST/linux/launcher.jar"
 WIN_NATIVE="$BUILD/native-windows"
 mkdir -p "$WIN_NATIVE"
 if [[ -f "$DIST/windows/mc_download.dll" ]]; then
@@ -181,8 +188,7 @@ if [[ "$DO_EXE" -eq 1 ]]; then
         fi
     fi
     if [[ -f "$WIN_NATIVE/mc_download.dll" ]]; then
-        python3 "$ROOT/scripts/packjar.py" "$PACK_SRC" \
-            "$ROOT/launcher-java/src/main/resources" "$BUILD/launcher.exe.jar" \
+        python3 "$ROOT/scripts/packjar.py" "$PACK_SRC" "$RES" "$BUILD/launcher.exe.jar" \
             --native="$WIN_NATIVE/mc_download.dll"
         "$ROOT/scripts/get-launch4j.sh"
         L4J="$BUILD/launch4j"

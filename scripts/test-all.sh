@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # 一键跑完所有测试（默认离线快通路，整套 ≈ 30 秒）。
 #
-#   ./scripts/test-all.sh                  # 日常：单元 + Rust + 打包 + 界面 + 安全沙盘
+#   ./scripts/test-all.sh                  # 日常：单元 + Rust + 打包 + 界面 + 安全沙盘 + 附加模块
 #   FULL=1 ./scripts/test-all.sh           # 发布前：额外跑联网/真实整合包场景
 #   SKIP_SHOTS=1 ./scripts/test-all.sh     # 跳过界面截图（再省 10 秒，CI 常用）
 #
@@ -17,6 +17,7 @@ fi
 
 ./scripts/selftest.sh "$@"
 ./scripts/safety-test.sh
+./scripts/plugin-test.sh
 
 echo
 echo "全部测试通过 ✓（总耗时 ${SECONDS}s）"

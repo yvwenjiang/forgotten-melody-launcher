@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+# 附加模块测试：本地 JSON-RPC 服务 + Python 插件系统（都应离线，几秒内跑完）。
+#
+#   ./scripts/plugin-test.sh            # 两个都跑（没有 python3 时跳过插件部分）
+#   ./scripts/plugin-test.sh core       # 只测本地服务
+#   ./scripts/plugin-test.sh plugin     # 只测插件
+set -euo pipefail
+SECONDS=0
+cd "$(dirname "$0")/.."
+
+# 注意：编译时脚本会 cd 到源码目录，路径必须转成绝对路径
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+CLASSES="${PLUGIN_TEST_CLASSES:-$ROOT/build/selftest-classes}"
+TOOLS="${PLUGIN_TEST_TOOLS:-$ROOT/build/plugin-test}"
+WHAT="${1:-all}"
+
+NEWEST=$(find launcher-java/src/main/java -name '*.java' -newer "$CLASSES" -print -quit 2>/dev/null || true)
+if [[ -z "$NEWEST" && -f "$CLASSES/com/forgottenmelody/core/Engine.class" ]]; then
+    echo "复用已编译的类：$CLASSES"
+else
+    echo "编译主程序…"
+    rm -rf "$CLASSES" && mkdir -p "$CLASSES"
+    ( cd launcher-java/src/main/java && javac --release 8 -g:none -encoding UTF-8 -d "$CLASSES" \
+        $(find . -name '*.java') )
+fi
+mkdir -p "$TOOLS"
+javac --release 8 -nowarn -encoding UTF-8 -cp "$CLASSES" -d "$TOOLS" \
+    tools/CoreServiceTest.java tools/PluginSystemTest.java
+
+if [[ "$WHAT" == "all" || "$WHAT" == "core" ]]; then
+    rm -rf /tmp/plugin-test-home-core /tmp/plugin-test-home-plugin
+echo "== 本地 JSON-RPC 服务 =="
+    java -Duser.home=/tmp/plugin-test-home-core -cp "$CLASSES:$TOOLS" CoreServiceTest
+fi
+
+if [[ "$WHAT" == "all" || "$WHAT" == "plugin" ]]; then
+    echo "== Python 插件系统 =="
+    if command -v python3 >/dev/null 2>&1 || command -v python >/dev/null 2>&1; then
+        java -Duser.home=/tmp/plugin-test-home-plugin -Dmelody.plugins="$(pwd)/plugins" \
+             -cp "$CLASSES:$TOOLS" PluginSystemTest
+    else
+        echo "     没有 Python，跳过（插件本身不影响启动器运行）"
+    fi
+fi
+
+echo
+echo "附加模块测试通过 ✓（耗时 ${SECONDS}s）"

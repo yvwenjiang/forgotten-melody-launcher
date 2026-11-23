@@ -335,6 +335,78 @@ Java（含启动器下载的），可一键设默认或打开安装目录。2014
   微软雅黑等中文字体没有这个字形；改为 `RetroFrame` 里用 Java2D 画两条圆头线。
   同类风险符号一并替换：`✖/⚠/✔/✘` → `[X]/[!]/[OK]`、列表里的 `⚠` → 「（未完成）」前缀。
 
+**v10.0.0.0-beta.8：附加模块 —— Python 插件系统 + 本地无头服务**
+
+按《插件系统与扩展模块实施白皮书》实现，**现有 148 个类一行没改**（只给 `Main` 加了一行
+`Bootstrap.start(config)`、给 `Boot` 加了一个 `--core-service` 分支）。
+
+```
+忘却的旋律.exe
+├─ [原有] Boot / Main / ui(42) / mc(40) / download(7) / auth(5) / config / util / native-rust
+└─ [新增]
+   ├─ core/  Frames      4 字节小端长度 + UTF-8 JSON 帧（服务与插件共用）
+   │         Dispatcher  JSON-RPC 2.0 分发 + 能力白名单 + 错误码
+   │         Capabilities 能力 → 方法 映射表
+   │         Engine      契约适配器：把 mc/ 的 public 方法映射成 JSON 方法
+   │         CoreService 本地 Socket 服务（只绑 127.0.0.1）+ 事件推送
+   │         PluginStore  插件私有数据目录（原子写，key 清洗）
+   │         Bootstrap   启动/关闭附加模块（两个开关默认关闭）
+   └─ plugin/ PluginManifest 清单解析 + core_api_version 区间校验
+              PluginProcess  拉 Python 子进程、stdio IPC、30s/10s 超时、强杀
+              PluginSystem   扫描 plugins/、批量启停、Python 探测
+```
+
+**本地服务**（设置 → 附加模块 → 启用本地服务）
+
+```json
+// ~/.forgotten-melody/core-service.json
+{"endpoint": "127.0.0.1:41234", "port": 41234, "token": "", "pid": 1234}
+```
+- 方法：`core.ping/info`、`instance.scan/layout/get`、`version.list/verify`、
+  `launch.plan/status/stop`、`content.searchMods/searchModpacks/installMod/installModpack`、
+  `auth.listAccounts/selected`、`event.subscribe/unsubscribe`、`plugin.data.*`；
+- 事件：`install.progress`、`install.completed`、`launch.status`（订阅后主动推送）；
+- 只监听回环地址；可选令牌（非空时首个请求必须 `core.authenticate`）；
+- 同一实例的安装串行化，并发拿到 `instance_locked`；
+- 无头模式：`忘却的旋律.exe --core-service`（不开窗口）。
+
+**Python 插件**（设置 → 附加模块 → 启用 Python 插件系统）
+
+```
+~/.forgotten-melody/plugins/
+├── plugin_ipc.py            ← 官方 SDK（首次自动释放）
+├── example-logic-plugin/    ← 纯逻辑示例（订阅启动事件、写自己的数据）
+└── example-ui-plugin/       ← PySide6 窗口示例（没装依赖自动退回文本模式）
+```
+- 每个插件一个 `plugin.json`：`id / version / core_api_version / capabilities / entry / ui`；
+- 能力白名单：`instance.read|write`、`version.install`、`launch.execute`、
+  `content.search|install`、`auth.read|write`、`plugin.data`、`event.read`；
+  没声明的调用一律 `capability_denied (-32010)`；
+- 进程隔离：插件崩了启动器照常跑；初始化 30 秒、关闭 10 秒，超时强杀；
+- 插件数据目录独立（`plugins/<id>/data/`），key 会被清洗，读写不了别人目录；
+- 认证令牌不通过 IPC 明文传输；内置 HMCL Key 也不发给任何镜像。
+
+**界面**：设置页新增「启用本地服务 / 启用 Python 插件系统」+「插件与本地服务…」窗口
+（插件状态、能力、最近 200 行日志含 stderr、端点与连接数、重启/停止/打开目录）。
+
+**验证**
+
+```
+build/selftest-classes + 打包 jar 内示例释放   ✓（plugin_ipc.py / 两个示例）
+本地服务 E2E（真实 Socket）                    11 项 ✓：ping/info/scan/version/layout/get/
+                                                accounts/data 读写/事件推送/错误码
+Python 插件 E2E（真实子进程）                  6 项 ✓：扫描→启动→initialize→订阅→
+                                                事件→数据落盘→优雅关闭
+LauncherTest                                   210 项 ✓（新增 20 项：帧协议、能力表、
+                                                版本区间、key 清洗、JSON-RPC 错误码）
+```
+
+`./scripts/plugin-test.sh` 单独跑附加模块（4 秒）；已并入 `./scripts/test-all.sh`（41 秒）。
+
+体积：**EXE 818,311 B（799 KB）**、Linux 751,421 B（734 KB），仍在 1 MB 预算内。
+
+开发文档见 `docs/插件开发指南.md`。
+
 **v10.0.0.0-beta.7：测试提速（15 分钟 → 33 秒）**
 
 见上面「一条命令跑完全部测试」。核心三处：
@@ -1531,8 +1603,8 @@ WINDOWS_JRE=/path/to/win-jre ./scripts/wine-smoke.sh 1.5   # 150% 缩放（1366�
 
 | 发行形态 | 实测体积 |
 | --- | --- |
-| 单文件 EXE（内嵌 JAR + DLL） | **772,889 B（755 KB）**** |
-| Linux（jar + `.so.deflate` + run.sh） | **706,000 B（690 KB）**** |
+| 单文件 EXE（内嵌 JAR + DLL） | **818,311 B（799 KB）**** |
+| Linux（jar + `.so.deflate` + run.sh） | **751,421 B（734 KB）**** |
 两种都在 1 MB 预算内（白皮书硬性目标）。
 
 > 说明：v4.6–v4.7 曾提供「自带 JRE」与「GraalVM 原生」两种发行版，实测体积/构建成本都不划算

@@ -40,6 +40,14 @@ public final class Boot {
                     .invoke(null, (Object) new String[]{args[1]});
             return;
         }
+        // 无头模式：boot --core-service，只开本地 JSON-RPC 服务，不建窗口
+        if (args.length >= 1 && "--core-service".equals(args[0])) {
+            Class<?> headless = Class.forName("com.forgottenmelody.core.CoreService", true, effective);
+            Class<?> storeClass = Class.forName("com.forgottenmelody.config.ConfigStore", true, effective);
+            Object store = storeClass.getConstructor().newInstance();
+            headless.getMethod("headless", storeClass).invoke(null, store);
+            return;
+        }
         Class<?> main = Class.forName("com.forgottenmelody.Main", true, effective);
         main.getMethod("main", String[].class).invoke(null, (Object) args);
     }

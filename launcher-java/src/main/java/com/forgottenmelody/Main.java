@@ -47,6 +47,8 @@ public final class Main {
         com.forgottenmelody.mc.CurseForge.setApiBase(config.getCurseForgeBase());
         installLookAndFeel();
         Skin.installDefaults();
+        // 附加模块（白皮书第 6 章）：本地服务 / Python 插件，两个开关默认都关闭
+        com.forgottenmelody.core.Bootstrap.start(config);
         warmup(config);
         SwingUtilities.invokeLater(new Runnable() {
             @Override

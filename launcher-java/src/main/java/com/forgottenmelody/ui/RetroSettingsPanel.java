@@ -60,6 +60,10 @@ final class RetroSettingsPanel extends JPanel {
             new String[]{"自动", "100%", "125%", "150%", "175%", "200%"});
     private final JTextField cfKeyField;
     private JTextField cfBaseField;
+    private final javax.swing.JCheckBox serviceBox =
+            new javax.swing.JCheckBox("启用本地服务（JSON-RPC）");
+    private final javax.swing.JCheckBox pluginBox =
+            new javax.swing.JCheckBox("启用 Python 插件系统");
     private final DefaultListModel<Account> accountModel = new DefaultListModel<Account>();
     private final JList<Account> accountList = new JList<Account>(accountModel);
 
@@ -131,6 +135,21 @@ final class RetroSettingsPanel extends JPanel {
         row = addRow(form, row, "界面缩放", scaleCombo, null);
         row = addRow(form, row, "CurseForge Key", cfKeyField, null);
         row = addRow(form, row, "CF 加速地址", cfBaseField, null);
+
+        // 附加模块（白皮书第 6 章）：默认关闭，勾选后即时生效
+        serviceBox.setOpaque(false);
+        serviceBox.setFont(com.forgottenmelody.ui.Theme.font(java.awt.Font.PLAIN, 10.5f));
+        serviceBox.setSelected(config.getCoreServiceEnabled());
+        serviceBox.setToolTipText("127.0.0.1 上的 JSON-RPC 服务，供 Python/Node 调用核心");
+        pluginBox.setOpaque(false);
+        pluginBox.setFont(com.forgottenmelody.ui.Theme.font(java.awt.Font.PLAIN, 10.5f));
+        pluginBox.setSelected(config.getPluginSystemEnabled());
+        pluginBox.setToolTipText("plugins/ 目录下的 Python 插件（独立进程运行）");
+        JPanel modules = new JPanel(new java.awt.GridLayout(0, 1, 0, 2));
+        modules.setOpaque(false);
+        modules.add(serviceBox);
+        modules.add(pluginBox);
+        row = addRow(form, row, "附加模块", modules, null);
 
         JPanel accounts = buildAccounts();
         JPanel center = new JPanel(new BorderLayout(0, 10));
@@ -324,6 +343,17 @@ final class RetroSettingsPanel extends JPanel {
                 : isolation.startsWith("模组隔离") ? Isolation.VERSION : Isolation.FULL);
         config.setUiScale(scaleValue(String.valueOf(scaleCombo.getSelectedItem())));
         config.setCurseForgeKey(cfKeyField.getText().trim());
+        boolean serviceBefore = config.getCoreServiceEnabled();
+        config.setCoreServiceEnabled(serviceBox.isSelected());
+        config.setPluginSystemEnabled(pluginBox.isSelected());
+        if (serviceBefore != serviceBox.isSelected()) {
+            com.forgottenmelody.core.Bootstrap.toggleService(config, serviceBox.isSelected());
+        }
+        if (pluginBox.isSelected()) {
+            com.forgottenmelody.core.Bootstrap.reloadPlugins(config, null);
+        } else {
+            com.forgottenmelody.core.Bootstrap.stopPlugins();
+        }
         if (cfBaseField != null) {
             config.setCurseForgeBase(cfBaseField.getText().trim());
             com.forgottenmelody.mc.CurseForge.setApiBase(cfBaseField.getText().trim());

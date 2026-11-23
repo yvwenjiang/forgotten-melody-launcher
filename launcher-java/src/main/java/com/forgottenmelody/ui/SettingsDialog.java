@@ -68,6 +68,11 @@ public final class SettingsDialog extends JDialog {
             new javax.swing.JCheckBox("实验：日志辅助归类未知模组（读实例日志找 modid）");
     private final javax.swing.JCheckBox sortBox =
             new javax.swing.JCheckBox("实验：开隔离时按 MC 版本自动分流模组（共享 mods → 各版本）");
+    /** 附加模块：本地服务 / Python 插件（白皮书第 6 章）。 */
+    private final javax.swing.JCheckBox serviceBox =
+            new javax.swing.JCheckBox("启用本地服务（JSON-RPC，127.0.0.1，供第三方程序调用核心）");
+    private final javax.swing.JCheckBox pluginBox =
+            new javax.swing.JCheckBox("启用 Python 插件系统（plugins/ 目录）");
     private final javax.swing.JCheckBox hardlinkBox =
             new javax.swing.JCheckBox("实验：允许使用链接（硬链接 / 目录联接），默认一律复制");
     private final JSpinner segmentSpinner;
@@ -132,7 +137,8 @@ public final class SettingsDialog extends JDialog {
         launchStrictBox.setSelected(config.getVerifyOnLaunch());
         strictLaunchBox = launchStrictBox;
         for (javax.swing.JCheckBox box : new javax.swing.JCheckBox[]{
-                multiProcessBox, autoSourceBox, triageBox, sortBox, hardlinkBox}) {
+                multiProcessBox, autoSourceBox, triageBox, sortBox, hardlinkBox,
+                serviceBox, pluginBox}) {
             box.setOpaque(false);
             box.setFont(Theme.font(Font.PLAIN, 10.5f));
             box.setForeground(Skin.MUTED);
@@ -328,6 +334,12 @@ public final class SettingsDialog extends JDialog {
         translateBox.setFont(Theme.font(java.awt.Font.PLAIN, 11.5f));
         translateBox.setForeground(Skin.TEXT);
         translateBox.setSelected(config.getAutoTranslate());
+        serviceBox.setSelected(config.getCoreServiceEnabled());
+        pluginBox.setSelected(config.getPluginSystemEnabled());
+        serviceBox.setToolTipText("在 127.0.0.1 开一个 JSON-RPC 服务，Python/Node 等程序可直接调用"
+                + "扫描实例、安装模组、启动游戏；端点与令牌写在 core-service.json");
+        pluginBox.setToolTipText("扫描 plugins/ 下每个含 plugin.json 的子目录，"
+                + "以独立 Python 进程运行；需要本机有 Python 3.9+");
         form.add(translateBox, c);
         c.gridwidth = 1;
 
@@ -420,6 +432,12 @@ public final class SettingsDialog extends JDialog {
         verifyRow.add(triageBox);
         verifyRow.add(sortBox);
         verifyRow.add(hardlinkBox);
+        verifyRow.add(serviceBox);
+        verifyRow.add(pluginBox);
+        javax.swing.JButton pluginsButton = Skin.button("插件与本地服务…", false);
+        pluginsButton.setToolTipText("查看已安装插件、插件日志、本地服务端点与连接数");
+        pluginsButton.addActionListener(e -> new PluginsDialog(this, config).setVisible(true));
+        verifyRow.add(pluginsButton);
         verifyRow.add(clearTranslateButton);
         clearTranslateButton.setToolTipText("下次查看简介会重新翻译（用于旧版「只翻一半」的缓存）");
         clearTranslateButton.addActionListener(e -> {
@@ -541,11 +559,29 @@ public final class SettingsDialog extends JDialog {
         config.setAutoReplaceSource(autoSourceBox.isSelected());
         config.setModTriage(triageBox.isSelected());
         config.setModSort(sortBox.isSelected());
+        boolean serviceBefore = config.getCoreServiceEnabled();
+        boolean pluginBefore = config.getPluginSystemEnabled();
+        config.setCoreServiceEnabled(serviceBox.isSelected());
+        config.setPluginSystemEnabled(pluginBox.isSelected());
         config.setHardlinkReuse(hardlinkBox.isSelected());
         com.forgottenmelody.mc.FileOps.setHardlink(hardlinkBox.isSelected());
         com.forgottenmelody.mc.BulkDownload.setMultiProcess(multiProcessBox.isSelected());
         com.forgottenmelody.mc.MinecraftLauncher.setAutoReplaceSource(autoSourceBox.isSelected());
         com.forgottenmelody.mc.ModLoaders.setAutoReplaceSource(autoSourceBox.isSelected());
+        // 附加模块开关即时生效（不用重启启动器）
+        if (serviceBefore != serviceBox.isSelected()) {
+            com.forgottenmelody.core.Bootstrap.toggleService(config, serviceBox.isSelected());
+        }
+        if (pluginBox.isSelected() && (!pluginBefore
+                || com.forgottenmelody.core.Bootstrap.plugins() == null)) {
+            new Thread(new Runnable() {
+                public void run() {
+                    com.forgottenmelody.core.Bootstrap.reloadPlugins(config, null);
+                }
+            }, "plugins-start").start();
+        } else if (!pluginBox.isSelected() && pluginBefore) {
+            com.forgottenmelody.core.Bootstrap.stopPlugins();
+        }
         if (strictLaunchBox != null) {
             config.setVerifyOnLaunch(strictLaunchBox.isSelected());
         }

@@ -858,6 +858,86 @@ public class LauncherTest {
                         com.forgottenmelody.mc.CurseForge.HMCL_KEY),
                 "内置 Key 只发给官方 API");
 
+        // ---- 附加模块：帧协议 / 能力白名单 / 插件清单 / JSON-RPC 分发 ----
+        java.io.ByteArrayOutputStream buffer = new java.io.ByteArrayOutputStream();
+        com.forgottenmelody.core.Frames.write(buffer, "{\"jsonrpc\":\"2.0\",\"id\":1}");
+        String frame = com.forgottenmelody.core.Frames.read(
+                new java.io.ByteArrayInputStream(buffer.toByteArray()));
+        check(frame != null && frame.contains("jsonrpc"),
+                "帧协议：4 字节长度前缀 + JSON 往返一致");
+        check(com.forgottenmelody.core.Frames.read(
+                        new java.io.ByteArrayInputStream(new byte[0])) == null,
+                "帧协议：空流返回 null（插件进程正常退出）");
+        java.io.ByteArrayOutputStream huge = new java.io.ByteArrayOutputStream();
+        huge.write(0xFF); huge.write(0xFF); huge.write(0xFF); huge.write(0x7F);
+        boolean rejected = false;
+        try {
+            com.forgottenmelody.core.Frames.read(new java.io.ByteArrayInputStream(huge.toByteArray()));
+        } catch (java.io.IOException e) {
+            rejected = true;
+        }
+        check(rejected, "帧协议：超过 16 MB 的帧被拒绝");
+
+        java.util.Set<String> caps = new java.util.HashSet<String>();
+        caps.add("content.search");
+        check(com.forgottenmelody.core.Capabilities.allows(caps, "content.searchMods"),
+                "能力白名单：content.search 允许搜索");
+        check(!com.forgottenmelody.core.Capabilities.allows(caps, "content.installMod"),
+                "能力白名单：未声明 content.install 时禁止安装");
+        check(com.forgottenmelody.core.Capabilities.methodsOf("instance.read").contains("instance.scan"),
+                "能力白名单：instance.read 含 instance.scan");
+        check(com.forgottenmelody.core.Capabilities.expand(caps).contains("content.searchModpacks"),
+                "能力白名单：展开后包含同能力的方法");
+
+        check(com.forgottenmelody.plugin.PluginManifest.matches(">=1.0.0 <2.0.0", "1.0.0"),
+                "插件清单：区间 >=1.0.0 <2.0.0 接受 1.0.0");
+        check(!com.forgottenmelody.plugin.PluginManifest.matches(">=1.0.0 <2.0.0", "2.1.0"),
+                "插件清单：2.1.0 不满足区间");
+        check(com.forgottenmelody.plugin.PluginManifest.matches("^1.2.0", "1.9.9"),
+                "插件清单：^1.2.0 接受 1.9.9");
+        check(!com.forgottenmelody.plugin.PluginManifest.matches("^1.2.0", "2.0.0"),
+                "插件清单：^1.2.0 拒绝 2.0.0");
+        check(com.forgottenmelody.plugin.PluginManifest.matches("~1.2.0", "1.2.7"),
+                "插件清单：~1.2.0 接受 1.2.7");
+        check(!com.forgottenmelody.plugin.PluginManifest.matches("~1.2.0", "1.3.0"),
+                "插件清单：~1.2.0 拒绝 1.3.0");
+
+        check(com.forgottenmelody.core.PluginStore.safe("../../etc/passwd")
+                        .indexOf('/') < 0, "插件数据：key 不能跳出数据目录");
+        check(com.forgottenmelody.core.PluginStore.safe("settings").equals("settings"),
+                "插件数据：正常 key 保持原样");
+
+        com.forgottenmelody.core.Dispatcher dispatcher =
+                new com.forgottenmelody.core.Dispatcher("test", caps);
+        dispatcher.register("content.searchMods", new com.forgottenmelody.core.Dispatcher.Method() {
+            public Object call(java.util.Map<String, Object> params) {
+                return params;
+            }
+        });
+        String ok = dispatcher.handle("{\"jsonrpc\":\"2.0\",\"id\":3,"
+                + "\"method\":\"content.searchMods\",\"params\":{\"query\":\"jei\"}}");
+        check(ok != null && ok.contains("\"id\":3") && ok.contains("jei"),
+                "JSON-RPC：调用成功并原样返回 id");
+        String denied = dispatcher.handle("{\"jsonrpc\":\"2.0\",\"id\":4,"
+                + "\"method\":\"launch.launch\"}");
+        check(denied.contains("-32010"), "JSON-RPC：越权调用回 capability_denied");
+        String restricted = dispatcher.handle("{\"jsonrpc\":\"2.0\",\"id\":6,"
+                + "\"method\":\"nope\"}");
+        check(restricted.contains("-32010"), "JSON-RPC：受限会话连未知方法也只回 capability_denied");
+        com.forgottenmelody.core.Dispatcher full =
+                new com.forgottenmelody.core.Dispatcher("ui", null);
+        full.register("core.ping", new com.forgottenmelody.core.Dispatcher.Method() {
+            public Object call(java.util.Map<String, Object> params) {
+                return java.util.Collections.singletonMap("pong", true);
+            }
+        });
+        String missing = full.handle("{\"jsonrpc\":\"2.0\",\"id\":5,"
+                + "\"method\":\"nope\"}");
+        check(missing.contains("-32601"), "JSON-RPC：全权会话里未知方法回 method_not_found");
+        String notify = dispatcher.handle("{\"jsonrpc\":\"2.0\","
+                + "\"method\":\"content.searchMods\"}");
+        check(notify == null, "JSON-RPC：通知（无 id）不回响应");
+
         System.out.println("\n全部通过：" + passed + " 项");
     }
 }

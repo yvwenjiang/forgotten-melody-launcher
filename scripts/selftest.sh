@@ -24,10 +24,14 @@ echo "== [3/7] Rust 核心测试 =="
 (cd "$ROOT/native-rust" && cargo test --offline --quiet)
 
 echo "== [4/7] 打包 JAR（classes.bin + 资源） =="
-python3 "$ROOT/scripts/packjar.py" "$CLASSES" "$ROOT/launcher-java/src/main/resources" \
+SELFTEST_RES="$ROOT/build/selftest-resources"
+rm -rf "$SELFTEST_RES" && mkdir -p "$SELFTEST_RES"
+cp -r "$ROOT/launcher-java/src/main/resources/." "$SELFTEST_RES/" 2>/dev/null || true
+[[ -d "$ROOT/plugins" ]] && { mkdir -p "$SELFTEST_RES/plugins"; cp -r "$ROOT/plugins/." "$SELFTEST_RES/plugins/"; }
+python3 "$ROOT/scripts/packjar.py" "$CLASSES" "$SELFTEST_RES" \
     "$ROOT/build/selftest.jar"
 cp "$ROOT/build/selftest.jar" "$STAGE/"
-cp "$ROOT/launcher-java/src/main/resources/"* "$STAGE/" 2>/dev/null || true
+cp "$SELFTEST_RES/"* "$STAGE/" 2>/dev/null || true
 
 echo "== [5/7] 打包 JAR 完整性（类定义 / 原生库） =="
 if [[ -f "$ROOT/dist/linux/libmc_download.so" ]]; then

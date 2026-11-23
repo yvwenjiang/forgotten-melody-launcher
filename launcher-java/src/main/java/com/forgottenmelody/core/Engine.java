@@ -1,0 +1,629 @@
+package com.forgottenmelody.core;
+
+import com.forgottenmelody.auth.Account;
+import com.forgottenmelody.auth.AccountStore;
+import com.forgottenmelody.config.ConfigStore;
+import com.forgottenmelody.download.HttpUtil;
+import com.forgottenmelody.mc.CurseForge;
+import com.forgottenmelody.mc.DownloadSources;
+import com.forgottenmelody.mc.FileOps;
+import com.forgottenmelody.mc.InstallRecord;
+import com.forgottenmelody.mc.InstanceLayout;
+import com.forgottenmelody.mc.InstanceScanner;
+import com.forgottenmelody.mc.Isolation;
+import com.forgottenmelody.mc.MinecraftLauncher;
+import com.forgottenmelody.mc.Modpack;
+import com.forgottenmelody.mc.Modrinth;
+import com.forgottenmelody.mc.Mods;
+import com.forgottenmelody.mc.Paths;
+import com.forgottenmelody.mc.VersionIntegrity;
+import com.forgottenmelody.util.Json;
+
+import java.io.File;
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+/**
+ * 核心引擎：把现有 {@code mc/} 能力适配成 JSON-RPC 方法（白皮书 3.3 的 CoreEngineAdapter）。
+ *
+ * <p><b>零侵入</b>：这里只调用现有类的 public 方法，不改它们一行代码；
+ * 现有 UI 仍然直接调用 {@code mc/}，插件与第三方客户端走这套适配层。
+ *
+ * <p>所有方法都是「拿 Map 进、还 Map 出」，参数与返回值都天然是 JSON，
+ * 这样 Python / Node 客户端不需要任何序列化约定。
+ */
+public final class Engine {
+
+    private final ConfigStore config;
+    private final AccountStore accounts;
+    /** 正在运行的游戏进程（launch.status 用）。 */
+    private volatile MinecraftLauncher.LaunchHandle running;
+    private volatile String runningVersion;
+    /** 事件订阅者（本地服务连接 / 插件进程）。 */
+    private final List<Dispatcher> listeners =
+            java.util.Collections.synchronizedList(new ArrayList<Dispatcher>());
+    /** 同一实例的安装 / 启动串行化。 */
+    private final Set<String> locks =
+            java.util.Collections.synchronizedSet(new java.util.HashSet<String>());
+
+    public Engine(ConfigStore config) {
+        this.config = config;
+        this.accounts = new AccountStore();
+    }
+
+    public ConfigStore config() {
+        return config;
+    }
+
+    // ---------------------------------------------------------------- 事件
+
+    public void addListener(Dispatcher dispatcher) {
+        if (dispatcher != null && !listeners.contains(dispatcher)) {
+            listeners.add(dispatcher);
+        }
+    }
+
+    public void removeListener(Dispatcher dispatcher) {
+        listeners.remove(dispatcher);
+    }
+
+    /** 广播事件给所有订阅了该类型的会话。 */
+    public void emit(String type, Object data) {
+        String frame = Dispatcher.notification(type, data == null ? new LinkedHashMap<String, Object>() : data);
+        List<Dispatcher> snapshot;
+        synchronized (listeners) {
+            snapshot = new ArrayList<Dispatcher>(listeners);
+        }
+        for (Dispatcher dispatcher : snapshot) {
+            if (dispatcher.subscriptions().contains(type)
+                    || dispatcher.subscriptions().contains("*")) {
+                pushTo(dispatcher, frame);
+            }
+        }
+    }
+
+    /** 由具体传输层覆盖：把一帧推给会话。 */
+    public interface Pusher {
+        void push(Dispatcher dispatcher, String frame);
+    }
+
+    /** 多个传输层（本地服务 / 每个插件进程）各自注册一个推送器。 */
+    private final List<Pusher> pushers =
+            java.util.Collections.synchronizedList(new ArrayList<Pusher>());
+
+    public void addPusher(Pusher pusher) {
+        if (pusher != null && !pushers.contains(pusher)) {
+            pushers.add(pusher);
+        }
+    }
+
+    public void removePusher(Pusher pusher) {
+        pushers.remove(pusher);
+    }
+
+    private void pushTo(Dispatcher dispatcher, String frame) {
+        List<Pusher> snapshot;
+        synchronized (pushers) {
+            snapshot = new ArrayList<Pusher>(pushers);
+        }
+        for (Pusher pusher : snapshot) {
+            try {
+                pusher.push(dispatcher, frame);
+            } catch (Exception ignored) {
+                // 某个连接断了不影响其它订阅者
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- 方法注册
+
+    /** 把所有方法注册到一个会话上（能力白名单由 {@link Dispatcher} 把关）。 */
+    public void registerOn(final Dispatcher dispatcher) {
+        registerOn(dispatcher, new PluginStore("_service"));
+    }
+
+    public void registerOn(final Dispatcher dispatcher, final PluginStore store) {
+        dispatcher.register("core.ping", new Dispatcher.Method() {
+            public Object call(Map<String, Object> params) {
+                Map<String, Object> out = new LinkedHashMap<String, Object>();
+                out.put("pong", true);
+                out.put("time", System.currentTimeMillis());
+                out.put("version", MinecraftLauncher.LAUNCHER_VERSION);
+                out.put("uiVersion", MinecraftLauncher.LAUNCHER_UI_VERSION);
+                out.put("java", System.getProperty("java.version"));
+                out.put("os", System.getProperty("os.name"));
+                return out;
+            }
+        });
+        dispatcher.register("core.info", new Dispatcher.Method() {
+            public Object call(Map<String, Object> params) {
+                Map<String, Object> out = new LinkedHashMap<String, Object>();
+                out.put("version", MinecraftLauncher.LAUNCHER_VERSION);
+                out.put("channel", MinecraftLauncher.LAUNCHER_CHANNEL);
+                out.put("gameDir", config.getGameDir());
+                out.put("versionId", config.getVersion());
+                out.put("isolation", config.getIsolation());
+                out.put("accounts", accounts.all().size());
+                out.put("running", running != null && running.isRunning());
+                out.put("cacheDir", Paths.cache().getAbsolutePath());
+                out.put("pluginsDir", pluginDir().getAbsolutePath());
+                return out;
+            }
+        });
+
+        // ---- instance.* ----
+        dispatcher.register("instance.scan", new Dispatcher.Method() {
+            public Object call(Map<String, Object> params) throws Exception {
+                long budget = (long) Json.num(params.get("budgetMs"), 8000);
+                List<InstanceScanner.Found> found =
+                        InstanceScanner.scan(budget, null);
+                List<Object> items = new ArrayList<Object>();
+                for (InstanceScanner.Found f : found) {
+                    Map<String, Object> item = new LinkedHashMap<String, Object>();
+                    item.put("dir", f.dir.getAbsolutePath());
+                    item.put("name", f.name);
+                    item.put("source", f.source);
+                    item.put("mcVersion", f.mcVersion);
+                    item.put("loader", f.loader);
+                    item.put("loaderVersion", f.loaderVersion);
+                    item.put("mods", f.mods);
+                    item.put("files", f.files);
+                    item.put("incomplete", f.incomplete);
+                    item.put("label", f.label());
+                    items.add(item);
+                }
+                Map<String, Object> out = new LinkedHashMap<String, Object>();
+                out.put("items", items);
+                out.put("count", items.size());
+                return out;
+            }
+        });
+        dispatcher.register("instance.layout", new Dispatcher.Method() {
+            public Object call(Map<String, Object> params) throws Exception {
+                File gameDir = new File(Json.str(params.get("gameDir"), config.getGameDir()));
+                String versionId = Json.str(params.get("versionId"), config.getVersion());
+                String mode = Json.str(params.get("isolation"), config.getIsolation());
+                String instancePath = Json.str(params.get("instancePath"), "");
+                List<InstanceLayout.Problem> problems =
+                        InstanceLayout.analyze(gameDir, versionId, mode, instancePath);
+                List<Object> items = new ArrayList<Object>();
+                for (InstanceLayout.Problem p : problems) {
+                    Map<String, Object> item = new LinkedHashMap<String, Object>();
+                    item.put("title", p.title);
+                    item.put("detail", p.detail);
+                    item.put("from", p.from == null ? "" : p.from.getAbsolutePath());
+                    item.put("to", p.to == null ? "" : p.to.getAbsolutePath());
+                    items.add(item);
+                }
+                Map<String, Object> out = new LinkedHashMap<String, Object>();
+                out.put("activeDir", InstanceLayout.activeDir(gameDir, versionId, mode, instancePath)
+                        .getAbsolutePath());
+                out.put("problems", items);
+                out.put("count", items.size());
+                return out;
+            }
+        });
+        dispatcher.register("instance.get", new Dispatcher.Method() {
+            public Object call(Map<String, Object> params) throws Exception {
+                String versionId = Json.str(params.get("versionId"), config.getVersion());
+                File gameDir = new File(config.getGameDir());
+                File active = InstanceLayout.activeDir(gameDir, versionId, config.getIsolation(), "");
+                Map<String, Object> out = new LinkedHashMap<String, Object>();
+                out.put("versionId", versionId);
+                out.put("gameDir", gameDir.getAbsolutePath());
+                out.put("instanceDir", active.getAbsolutePath());
+                out.put("exists", active.isDirectory());
+                File[] mods = new File(active, "mods").listFiles();
+                out.put("mods", mods == null ? 0 : mods.length);
+                InstallRecord record = InstallRecord.read(gameDir, versionId);
+                out.put("recorded", record != null);
+                out.put("damaged", record == null ? -1 : record.damaged(active).size());
+                return out;
+            }
+        });
+
+        // ---- version.* ----
+        dispatcher.register("version.list", new Dispatcher.Method() {
+            public Object call(Map<String, Object> params) {
+                File gameDir = new File(config.getGameDir());
+                List<Object> items = new ArrayList<Object>();
+                for (String id : Paths.versionIds(gameDir)) {
+                    Map<String, Object> item = new LinkedHashMap<String, Object>();
+                    item.put("id", id);
+                    File dir = new File(new File(gameDir, "versions"), id);
+                    item.put("hasJson", new File(dir, id + ".json").isFile());
+                    item.put("hasJar", new File(dir, id + ".jar").isFile());
+                    String[] meta = Paths.readVersionMeta(gameDir, id);
+                    if (meta != null) {
+                        item.put("kind", meta[0]);
+                        item.put("mcVersion", meta[1]);
+                    }
+                    items.add(item);
+                }
+                Map<String, Object> out = new LinkedHashMap<String, Object>();
+                out.put("items", items);
+                out.put("count", items.size());
+                return out;
+            }
+        });
+        dispatcher.register("version.verify", new Dispatcher.Method() {
+            public Object call(Map<String, Object> params) throws Exception {
+                String versionId = Json.str(params.get("versionId"), config.getVersion());
+                boolean deep = Json.bool(params.get("deep"), false);
+                VersionIntegrity.Report report = VersionIntegrity.check(
+                        new File(config.getGameDir()), versionId, deep, null);
+                List<Object> items = new ArrayList<Object>();
+                for (VersionIntegrity.Problem p : report.problems) {
+                    Map<String, Object> item = new LinkedHashMap<String, Object>();
+                    item.put("kind", p.kind);
+                    item.put("file", p.file == null ? "" : p.file.getAbsolutePath());
+                    item.put("detail", p.detail);
+                    item.put("repairable", p.repairable);
+                    items.add(item);
+                }
+                Map<String, Object> out = new LinkedHashMap<String, Object>();
+                out.put("versionId", versionId);
+                out.put("ok", report.isHealthy());
+                out.put("checked", report.checked);
+                out.put("problems", items);
+                out.put("repairable", report.repairable.size());
+                out.put("deep", deep);
+                return out;
+            }
+        });
+
+        // ---- launch.* ----
+        dispatcher.register("launch.plan", new Dispatcher.Method() {
+            public Object call(Map<String, Object> params) {
+                String versionId = Json.str(params.get("versionId"), config.getVersion());
+                int memory = (int) Json.num(params.get("memoryMB"), config.getMemoryMb());
+                MinecraftLauncher.Config cfg = plan(versionId, memory);
+                Map<String, Object> out = new LinkedHashMap<String, Object>();
+                out.put("versionId", cfg.versionId);
+                out.put("gameDir", cfg.gameDir.getAbsolutePath());
+                out.put("instanceDir", cfg.instanceDir == null ? cfg.gameDir.getAbsolutePath()
+                        : cfg.instanceDir.getAbsolutePath());
+                out.put("javaPath", cfg.javaPath);
+                out.put("memoryMB", cfg.memoryMB);
+                out.put("segments", cfg.segments);
+                out.put("username", cfg.auth == null ? "" : cfg.auth.playerName);
+                out.put("uuid", cfg.auth == null ? "" : cfg.auth.uuid);
+                return out;
+            }
+        });
+        dispatcher.register("launch.status", new Dispatcher.Method() {
+            public Object call(Map<String, Object> params) {
+                Map<String, Object> out = new LinkedHashMap<String, Object>();
+                MinecraftLauncher.LaunchHandle handle = running;
+                out.put("running", handle != null && handle.isRunning());
+                out.put("versionId", runningVersion == null ? "" : runningVersion);
+                if (handle != null && !handle.isRunning()) {
+                    out.put("exitCode", handle.exitCode());
+                }
+                return out;
+            }
+        });
+        dispatcher.register("launch.stop", new Dispatcher.Method() {
+            public Object call(Map<String, Object> params) {
+                MinecraftLauncher.LaunchHandle handle = running;
+                boolean stopped = false;
+                if (handle != null && handle.isRunning()) {
+                    handle.stop();
+                    stopped = true;
+                }
+                Map<String, Object> out = new LinkedHashMap<String, Object>();
+                out.put("stopped", stopped);
+                return out;
+            }
+        });
+
+        // ---- content.* ----
+        dispatcher.register("content.searchMods", new Dispatcher.Method() {
+            public Object call(Map<String, Object> params) throws Exception {
+                return search(Json.str(params.get("projectType"), "mod"), params);
+            }
+        });
+        dispatcher.register("content.searchModpacks", new Dispatcher.Method() {
+            public Object call(Map<String, Object> params) throws Exception {
+                return search("modpack", params);
+            }
+        });
+        dispatcher.register("content.search", new Dispatcher.Method() {
+            public Object call(Map<String, Object> params) throws Exception {
+                return search(Json.str(params.get("projectType"), "mod"), params);
+            }
+        });
+        dispatcher.register("content.installMod", new Dispatcher.Method() {
+            public Object call(Map<String, Object> params) throws Exception {
+                final String versionId = Json.str(params.get("versionId"), config.getVersion());
+                final String source = Json.str(params.get("source"), "modrinth");
+                final long projectId = (long) Json.num(params.get("projectId"), 0);
+                final long cfFileId = (long) Json.num(params.get("fileId"), 0);
+                lock(versionId);
+                try {
+                    File modsDir = modsDir(versionId);
+                    File jar;
+                    String label;
+                    if ("curseforge".equalsIgnoreCase(source)) {
+                        if (projectId <= 0 || cfFileId <= 0) {
+                            throw new Dispatcher.CapabilityException(Dispatcher.NOT_FOUND,
+                                    "CurseForge 需要 projectId 与 fileId");
+                        }
+                        CurseForge.FileRef ref = CurseForge.resolve("", projectId, cfFileId);
+                        jar = CurseForge.download("", projectId, cfFileId, ref.fileName, ref.size,
+                                modsDir, null, null);
+                        label = ref.fileName;
+                    } else {
+                        String projectSlug = Json.str(params.get("projectId"), "");
+                        String fileVersion = Json.str(params.get("fileId"), "");
+                        List<Modrinth.Version> versions = Modrinth.versions(projectSlug, null, null);
+                        Modrinth.Version target = null;
+                        for (Modrinth.Version v : versions) {
+                            if (fileVersion.isEmpty() || fileVersion.equals(v.id)) {
+                                target = v;
+                                break;
+                            }
+                        }
+                        if (target == null) {
+                            throw new Dispatcher.CapabilityException(Dispatcher.NOT_FOUND,
+                                    "找不到该版本：" + fileVersion);
+                        }
+                        jar = downloadModrinth(target, modsDir);
+                        label = target.fileName;
+                    }
+                    emit("install.completed", map("versionId", versionId, "file", label));
+                    Map<String, Object> out = new LinkedHashMap<String, Object>();
+                    out.put("file", jar.getAbsolutePath());
+                    out.put("size", jar.length());
+                    out.put("versionId", versionId);
+                    return out;
+                } finally {
+                    unlock(versionId);
+                }
+            }
+        });
+        dispatcher.register("content.installModpack", new Dispatcher.Method() {
+            public Object call(Map<String, Object> params) throws Exception {
+                String path = Json.str(params.get("path"), "");
+                File pack = new File(path);
+                if (!pack.isFile()) {
+                    throw new Dispatcher.CapabilityException(Dispatcher.NOT_FOUND, "整合包不存在：" + path);
+                }
+                final String versionId = Json.str(params.get("versionId"), config.getVersion());
+                lock(versionId);
+                try {
+                    Modpack.Result result = Modpack.install(pack, new File(config.getGameDir()),
+                            config.getJavaPath(), config.getSegmentCount(),
+                            DownloadSources.OFFICIAL, config.getCurseForgeKey(), versionId,
+                            new Modpack.Listener() {
+                                public void onLog(String line) {
+                                    emit("install.progress", map("versionId", versionId, "log", line));
+                                }
+
+                                public void onStatus(String status) {
+                                    emit("install.progress", map("versionId", versionId, "status", status));
+                                }
+
+                                public void onProgress(long done, long total) {
+                                    emit("install.progress", map("versionId", versionId,
+                                            "done", done, "total", total));
+                                }
+                            }, null);
+                    Map<String, Object> out = new LinkedHashMap<String, Object>();
+                    out.put("packId", result.packId);
+                    out.put("packName", result.packName);
+                    out.put("instanceDir", result.instanceDir.getAbsolutePath());
+                    out.put("files", result.files);
+                    out.put("bytes", result.bytes);
+                    emit("install.completed", map("versionId", result.packId,
+                            "instanceDir", result.instanceDir.getAbsolutePath()));
+                    return out;
+                } finally {
+                    unlock(versionId);
+                }
+            }
+        });
+
+        // ---- auth.* ----
+        dispatcher.register("auth.listAccounts", new Dispatcher.Method() {
+            public Object call(Map<String, Object> params) {
+                List<Object> items = new ArrayList<Object>();
+                for (Account account : accounts.all()) {
+                    items.add(accountInfo(account));
+                }
+                Map<String, Object> out = new LinkedHashMap<String, Object>();
+                out.put("items", items);
+                out.put("count", items.size());
+                return out;
+            }
+        });
+        dispatcher.register("auth.selected", new Dispatcher.Method() {
+            public Object call(Map<String, Object> params) {
+                Account account = accounts.selected();
+                Map<String, Object> out = new LinkedHashMap<String, Object>();
+                out.put("account", account == null ? null : accountInfo(account));
+                return out;
+            }
+        });
+
+        // ---- event.* ----
+        dispatcher.register("event.subscribe", new Dispatcher.Method() {
+            public Object call(Map<String, Object> params) {
+                Object raw = params.get("type");
+                if (raw instanceof List) {
+                    for (Object item : Json.list(raw)) {
+                        dispatcher.subscribe(String.valueOf(item));
+                    }
+                } else if (raw == null) {
+                    dispatcher.subscribe("*");
+                } else {
+                    dispatcher.subscribe(String.valueOf(raw));
+                }
+                Map<String, Object> out = new LinkedHashMap<String, Object>();
+                out.put("subscribed", new ArrayList<String>(dispatcher.subscriptions()));
+                return out;
+            }
+        });
+        dispatcher.register("event.unsubscribe", new Dispatcher.Method() {
+            public Object call(Map<String, Object> params) {
+                Object raw = params.get("type");
+                if (raw instanceof List) {
+                    for (Object item : Json.list(raw)) {
+                        dispatcher.unsubscribe(String.valueOf(item));
+                    }
+                } else if (raw != null) {
+                    dispatcher.unsubscribe(String.valueOf(raw));
+                }
+                Map<String, Object> out = new LinkedHashMap<String, Object>();
+                out.put("subscribed", new ArrayList<String>(dispatcher.subscriptions()));
+                return out;
+            }
+        });
+
+        // ---- plugin.data.* ----
+        dispatcher.register("plugin.data.read", new Dispatcher.Method() {
+            public Object call(Map<String, Object> params) throws Exception {
+                Map<String, Object> out = new LinkedHashMap<String, Object>();
+                out.put("value", store.read(Json.str(params.get("key"), "")));
+                return out;
+            }
+        });
+        dispatcher.register("plugin.data.write", new Dispatcher.Method() {
+            public Object call(Map<String, Object> params) throws Exception {
+                store.write(Json.str(params.get("key"), ""), params.get("value"));
+                Map<String, Object> out = new LinkedHashMap<String, Object>();
+                out.put("ok", true);
+                return out;
+            }
+        });
+        dispatcher.register("plugin.data.list", new Dispatcher.Method() {
+            public Object call(Map<String, Object> params) {
+                Map<String, Object> out = new LinkedHashMap<String, Object>();
+                out.put("items", store.list());
+                return out;
+            }
+        });
+    }
+
+    // ---------------------------------------------------------------- 内部
+
+    private Map<String, Object> search(String projectType, Map<String, Object> params)
+            throws Exception {
+        String query = Json.str(params.get("query"), "");
+        String loader = Json.str(params.get("loader"), "");
+        String mcVersion = Json.str(params.get("mcVersion"), "");
+        int limit = (int) Json.num(params.get("limit"), 20);
+        int offset = (int) Json.num(params.get("offset"), 0);
+        String source = Json.str(params.get("source"), "modrinth");
+        List<Modrinth.Project> projects;
+        if ("curseforge".equalsIgnoreCase(source)) {
+            projects = CurseForge.search("", query, loader, mcVersion, "relevance", offset, limit);
+            for (Modrinth.Project p : projects) {
+                p.projectType = projectType;
+            }
+        } else {
+            projects = Modrinth.searchType(projectType, query, loader, mcVersion,
+                    Modrinth.Sort.RELEVANCE, limit, offset);
+        }
+        List<Object> items = new ArrayList<Object>();
+        for (Modrinth.Project p : projects) {
+            Map<String, Object> item = new LinkedHashMap<String, Object>();
+            item.put("source", p.source);
+            item.put("id", p.id);
+            item.put("cfId", p.cfId);
+            item.put("slug", p.slug);
+            item.put("title", p.title);
+            item.put("description", p.description);
+            item.put("downloads", p.downloads);
+            item.put("iconUrl", p.iconUrl);
+            item.put("projectType", p.projectType);
+            items.add(item);
+        }
+        Map<String, Object> out = new LinkedHashMap<String, Object>();
+        out.put("items", items);
+        out.put("count", items.size());
+        out.put("offset", offset);
+        out.put("limit", limit);
+        return out;
+    }
+
+    private File modsDir(String versionId) {
+        File gameDir = new File(config.getGameDir());
+        File active = InstanceLayout.activeDir(gameDir, versionId, config.getIsolation(), "");
+        File mods = new File(active, "mods");
+        mods.mkdirs();
+        return mods;
+    }
+
+    private File downloadModrinth(Modrinth.Version version, File modsDir) throws IOException {
+        if (version.fileUrl == null || version.fileUrl.isEmpty()) {
+            throw new IOException("该版本没有下载地址");
+        }
+        File dest = new File(modsDir, Modrinth.sanitize(version.fileName));
+        HttpUtil.downloadToFile(version.fileUrl, dest, null, null);
+        if (version.sha1 != null && !version.sha1.isEmpty()) {
+            String actual = com.forgottenmelody.util.Digest.sha1(dest);
+            if (!version.sha1.equalsIgnoreCase(actual)) {
+                dest.delete();
+                throw new IOException("SHA-1 不一致：" + dest.getName());
+            }
+        }
+        return dest;
+    }
+
+    private MinecraftLauncher.Config plan(String versionId, int memory) {
+        MinecraftLauncher.Config cfg = new MinecraftLauncher.Config();
+        cfg.gameDir = new File(config.getGameDir());
+        cfg.versionId = versionId;
+        cfg.versionType = config.getVersionType();
+        cfg.memoryMB = memory;
+        cfg.segments = config.getSegmentCount();
+        cfg.javaPath = config.getJavaPath();
+        cfg.source = DownloadSources.byId(config.getDownloadSource());
+        Account account = accounts.selected();
+        if (account != null) {
+            cfg.auth = account.toAuthResult();
+        }
+        cfg.instanceDir = InstanceLayout.activeDir(cfg.gameDir, versionId, config.getIsolation(), "");
+        return cfg;
+    }
+
+    private static Map<String, Object> accountInfo(Account account) {
+        Map<String, Object> item = new LinkedHashMap<String, Object>();
+        item.put("name", account.name);
+        item.put("uuid", account.uuid);
+        item.put("type", account.type == null ? "" : account.type.name().toLowerCase(java.util.Locale.ROOT));
+        return item;
+    }
+
+    /** 同一实例的写操作排队（第二个请求得到 instance_locked）。 */
+    private void lock(String versionId) throws Dispatcher.CapabilityException {
+        if (!locks.add(versionId)) {
+            throw new Dispatcher.CapabilityException(Dispatcher.INSTANCE_LOCKED,
+                    "instance_locked：" + versionId + " 正在被其它会话操作");
+        }
+    }
+
+    private void unlock(String versionId) {
+        locks.remove(versionId);
+    }
+
+    /** 插件数据 / 插件目录。 */
+    public File pluginDir() {
+        File dir = new File(Paths.root(), "plugins");
+        dir.mkdirs();
+        return dir;
+    }
+
+    static Map<String, Object> map(Object... kv) {
+        Map<String, Object> out = new LinkedHashMap<String, Object>();
+        for (int i = 0; i + 1 < kv.length; i += 2) {
+            out.put(String.valueOf(kv[i]), kv[i + 1]);
+        }
+        return out;
+    }
+}

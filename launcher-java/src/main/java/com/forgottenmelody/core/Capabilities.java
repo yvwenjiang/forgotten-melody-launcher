@@ -1,0 +1,91 @@
+package com.forgottenmelody.core;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+/**
+ * 能力白名单（白皮书 5.3）。
+ *
+ * <p>插件在 {@code plugin.json} 里只声明它需要的能力，宿主按表换算成允许调用的方法；
+ * 没声明的方法一律回 {@code capability_denied}，插件拿不到「顺手装个模组」之外的权力。
+ *
+ * <p>表本身是纯静态数据，方便单元测试。
+ */
+public final class Capabilities {
+
+    /** 能力 → 允许的方法（前缀匹配，{@code *} 表示该命名空间全部）。 */
+    private static final Map<String, String[]> TABLE = new LinkedHashMap<String, String[]>();
+
+    static {
+        TABLE.put("instance.read", new String[]{"instance.scan", "instance.layout", "instance.get"});
+        TABLE.put("instance.write", new String[]{"instance.create", "instance.delete", "instance.rename"});
+        TABLE.put("version.install", new String[]{"version.install", "version.repair", "version.verify"});
+        TABLE.put("launch.execute", new String[]{"launch.plan", "launch.launch", "launch.stop",
+                "launch.status"});
+        TABLE.put("content.search", new String[]{"content.searchMods", "content.searchModpacks",
+                "content.search"});
+        TABLE.put("content.install", new String[]{"content.installMod", "content.installModpack"});
+        TABLE.put("auth.read", new String[]{"auth.listAccounts", "auth.selected"});
+        TABLE.put("auth.write", new String[]{"auth.startDeviceFlow", "auth.pollDeviceFlow"});
+        TABLE.put("plugin.data", new String[]{"plugin.data.read", "plugin.data.write",
+                "plugin.data.list"});
+        TABLE.put("event.read", new String[]{"event.subscribe", "event.unsubscribe", "event.poll"});
+    }
+
+    private Capabilities() {
+    }
+
+    /** 全部已知能力。 */
+    public static Set<String> known() {
+        return new LinkedHashSet<String>(TABLE.keySet());
+    }
+
+    /** 一个能力允许的方法列表。 */
+    public static List<String> methodsOf(String capability) {
+        String[] methods = TABLE.get(capability);
+        List<String> out = new ArrayList<String>();
+        if (methods != null) {
+            for (String method : methods) {
+                out.add(method);
+            }
+        }
+        return out;
+    }
+
+    /** 这组能力是否允许调用该方法。 */
+    public static boolean allows(Set<String> capabilities, String method) {
+        if (method == null) {
+            return false;
+        }
+        for (String capability : capabilities) {
+            String[] methods = TABLE.get(capability);
+            if (methods == null) {
+                continue;
+            }
+            for (String allowed : methods) {
+                if (allowed.equals(method)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /** 把这组能力展开成方法清单（写进 initialize 报文，插件自己也能看到）。 */
+    public static List<String> expand(Set<String> capabilities) {
+        List<String> out = new ArrayList<String>();
+        for (String capability : capabilities) {
+            for (String method : methodsOf(capability)) {
+                if (!out.contains(method)) {
+                    out.add(method);
+                }
+            }
+        }
+        java.util.Collections.sort(out);
+        return out;
+    }
+}

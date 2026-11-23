@@ -33,6 +33,12 @@
 -keep class com.forgottenmelody.download.BatchWorker { *; }
 -keep class com.forgottenmelody.download.BatchWorker$* { *; }
 
+# 3.6) 附加模块：JSON-RPC 方法名、插件清单字段、能力表都是「按字符串」约定的，
+#      混淆后字符串常量不受影响，但反射入口（--core-service 无头模式）要保留原名
+-keep class com.forgottenmelody.core.CoreService { *; }
+-keep class com.forgottenmelody.core.Frames { *; }
+-keep class com.forgottenmelody.plugin.PluginManifest { *; }
+
 # 4) OptiFine 安装器：以子进程 `java -cp launcher.jar com.forgottenmelody.mc.OptiFineHeadless` 启动
 -keep class com.forgottenmelody.mc.OptiFineHeadless { *; }
 

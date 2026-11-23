@@ -1,0 +1,10 @@
+{
+  "id": "example-ui",
+  "name": "示例：模组浏览窗口",
+  "version": "1.0.0",
+  "core_api_version": ">=1.0.0 <2.0.0",
+  "capabilities": ["content.search", "instance.read", "plugin.data"],
+  "entry": "main.py",
+  "ui": {"type": "native", "window_title": "模组浏览（示例）"},
+  "description": "PySide6 窗口插件示例；没装 PySide6 时自动退回纯文本模式"
+}
