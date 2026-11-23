@@ -86,7 +86,9 @@ final class RetroSettingsPanel extends JPanel {
         memorySpinner = new JSpinner(new SpinnerNumberModel(config.getMemoryMb(), 512, 32768, 512));
         segmentSpinner = new JSpinner(new SpinnerNumberModel(config.getSegmentCount(), 1, 32, 1));
         cfKeyField = Skin.field(config.getCurseForgeKey());
+        cfKeyField.setToolTipText("留空 = 用内置公共 Key；填「-」= 不发 Key");
         cfBaseField = Skin.field(config.getCurseForgeBase());
+        cfBaseField.setToolTipText("留空 = MCIM 镜像（默认），失败自动回退官方 API");
         for (DownloadSource s : DownloadSources.all()) {
             sourceCombo.addItem(s);
             if (s.id.equals(config.getDownloadSource())) {

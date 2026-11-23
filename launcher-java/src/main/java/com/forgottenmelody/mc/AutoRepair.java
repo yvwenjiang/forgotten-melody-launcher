@@ -529,6 +529,13 @@ public final class AutoRepair {
                     new com.forgottenmelody.mc.BulkDownload.Item(entry.url, dest, entry.size,
                             entry.sha1);
             item.label = entry.path;
+            // 老记录里可能是 edge.forgecdn.net（国内连不上）：补上 MCIM 镜像候选
+            for (String candidate : com.forgottenmelody.mc.CurseForge
+                    .candidatesForStoredUrl(entry.url)) {
+                if (!candidate.equals(item.url)) {
+                    item.candidates.add(candidate);
+                }
+            }
             items.add(item);
         }
         log(l, "从这里重新下载 " + items.size() + " 个缺失文件…");

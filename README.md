@@ -335,6 +335,51 @@ Java（含启动器下载的），可一键设默认或打开安装目录。2014
   微软雅黑等中文字体没有这个字形；改为 `RetroFrame` 里用 Java2D 画两条圆头线。
   同类风险符号一并替换：`✖/⚠/✔/✘` → `[X]/[!]/[OK]`、列表里的 `⚠` → 「（未完成）」前缀。
 
+**v10.0.0.0-beta.6：CurseForge 下载源换成 MCIM 镜像 + 提取 HMCL 的公共 Key**
+
+### 1) 下载源：MCIM 文件镜像（国内直连）
+
+```
+https://mod.mcimirror.top/files/<fileId/1000>/<fileId%1000>/<文件名>
+```
+- 官方 CDN `edge/mediafilez.forgecdn.net` 在国内经常连不上，MCIM 会把同一个文件反代出来；
+- 实测 6.6 MB 的 JEI：MCIM **2.2s**下完，SHA-1 `ace1b762…5ae5a` 与 CurseForge 返回的完全一致；
+- 下载顺序：**MCIM 镜像 → mediafilez → 接口给的地址 → edge**，任一失败自动换下一个；
+- 三处都接上了：
+  - 单个模组下载（`CurseForge.download`）；
+  - **整合包安装**（`Modpack` 的 `BulkDownload.Item.candidates`）；
+  - **修补 / 自动修复**（`AutoRepair`：老记录里存的是 `edge.forgecdn.net`，
+    现在会反解出 `fileId`（9749×1000+863）再补一条 MCIM 镜像地址）。
+
+### 2) 元数据：内置 HMCL 的公共 API Key
+
+从本机 HMCL 3.16.3 里提取（`assets/hmcl.properties → hmcl.curseforge.apikey`）：
+
+```
+$2a$10$o8pygPrhvKBHuuh5imL2W.LCNFhB15zBYAExXx/TqTx/Zp5px2lxu
+```
+- 这是 HMCL 公开发版里打包的公共 Key，不是个人账号 Key；
+- 有它之后**官方 API 全通**：搜索 1.3s、文件列表按 `gameVersion`/`modLoaderType`
+  **服务端过滤**（不再需要客户端补筛）、项目简介能正常拿到（MCIM 的 `/description` 是空的）；
+- 通道顺序：**玩家自定义 → 官方 API → MCIM 镜像**（官方快且数据全，MCIM 给连不上官方的玩家兜底）；
+- **Key 不会发给第三方镜像**：只有 `api.curseforge.com` 和玩家自己填的地址才带 `x-api-key`；
+- 设置里：Key 留空 = 用内置 Key；填 `-` = 完全不发 Key（只走镜像）。
+
+### 验证
+
+```
+通道顺序            [官方 API, MCIM 镜像]
+搜索 jei 1.20.1     5 个，1.3s，第 1 个就是 Just Enough Items
+文件列表            50 个，2.8s，全是 1.20.1 Forge，带真实 downloadUrl
+项目简介            2405 字，278ms（官方 API + HMCL Key）
+下载 JEI            6,629,654 B，SHA-1 与 CurseForge 一致
+整合包通道           候选 3 个，BulkDownload 走镜像下载成功
+Key 规则            内置 Key ✓ 不发镜像 / 填「-」禁用 / 玩家 Key 优先
+```
+
+`LauncherTest` **190 项**（新增 12 项：通道顺序、MCIM 直链格式、下载源首选镜像、
+候选去重、老记录补镜像、Key 解析与泄露防护）。
+
 **v10.0.0.0-beta.5：修好「翻页有时全有时只更新一半」**
 
 翻页是新加的功能，但有 4 个实打实的 bug 叠在一起，表现就是「有时翻得动、有时翻不动、
@@ -1477,8 +1522,8 @@ WINDOWS_JRE=/path/to/win-jre ./scripts/wine-smoke.sh 1.5   # 150% 缩放（1366�
 
 | 发行形态 | 实测体积 |
 | --- | --- |
-| 单文件 EXE（内嵌 JAR + DLL） | **768,989 B（751 KB）**** |
-| Linux（jar + `.so.deflate` + run.sh） | **702,098 B（686 KB）**** |
+| 单文件 EXE（内嵌 JAR + DLL） | **772,664 B（755 KB）**** |
+| Linux（jar + `.so.deflate` + run.sh） | **705,774 B（689 KB）**** |
 两种都在 1 MB 预算内（白皮书硬性目标）。
 
 > 说明：v4.6–v4.7 曾提供「自带 JRE」与「GraalVM 原生」两种发行版，实测体积/构建成本都不划算

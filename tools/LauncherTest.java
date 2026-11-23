@@ -821,6 +821,43 @@ public class LauncherTest {
         check(!pager.recoverFromEmpty(), "已经在第 1 页时不会继续退回");
         check(pager.label().equals("第 1 页"), "页码文案正确");
 
+        // ---- CurseForge 通道：MCIM 镜像 + HMCL 公共 Key ----
+        java.util.List<String> bases = com.forgottenmelody.mc.CurseForge.bases("");
+        check(bases.get(0).contains("api.curseforge.com"),
+                "CF 元数据首选官方 API（快且能拿简介）");
+        check(bases.contains(com.forgottenmelody.mc.CurseForge.MCIM),
+                "CF 通道里包含 MCIM 镜像");
+        check(com.forgottenmelody.mc.CurseForge.mcimFileUrl(9749863L, "jei.jar")
+                        .equals("https://mod.mcimirror.top/files/9749/863/jei.jar"),
+                "MCIM 文件镜像直链格式：/files/<id/1000>/<id%1000>/<名字>");
+        java.util.List<String> cand = com.forgottenmelody.mc.CurseForge
+                .downloadCandidates(9749863L, "jei.jar", "https://edge.forgecdn.net/files/9749/863/jei.jar");
+        check(cand.get(0).startsWith("https://mod.mcimirror.top/files/"),
+                "下载源首选 MCIM 镜像（国内直连）");
+        check(cand.contains("https://mediafilez.forgecdn.net/files/9749/863/jei.jar"),
+                "候选里保留 forgecdn 直链");
+        check(com.forgottenmelody.mc.CurseForge.downloadCandidates(9749863L, "jei.jar", null).size() == 3,
+                "同名地址自动去重（MCIM + mediafilez + edge）");
+        java.util.List<String> legacyUrls = com.forgottenmelody.mc.CurseForge.candidatesForStoredUrl(
+                "https://edge.forgecdn.net/files/9749/863/jei.jar");
+        check(legacyUrls.contains("https://mod.mcimirror.top/files/9749/863/jei.jar"),
+                "老安装记录（edge 地址）修补时自动补 MCIM 镜像");
+        check(com.forgottenmelody.mc.CurseForge.effectiveKey("").equals(
+                        com.forgottenmelody.mc.CurseForge.HMCL_KEY),
+                "未配置时使用内置 HMCL 公共 Key");
+        check(com.forgottenmelody.mc.CurseForge.effectiveKey("-").isEmpty(),
+                "设置里填「-」可禁用内置 Key");
+        check(com.forgottenmelody.mc.CurseForge.effectiveKey("my-key").equals("my-key"),
+                "玩家自己的 Key 优先");
+        check(!com.forgottenmelody.mc.CurseForge.keyAllowed(
+                        com.forgottenmelody.mc.CurseForge.MCIM,
+                        com.forgottenmelody.mc.CurseForge.HMCL_KEY),
+                "内置 Key 不发给第三方镜像");
+        check(com.forgottenmelody.mc.CurseForge.keyAllowed(
+                        com.forgottenmelody.mc.CurseForge.API,
+                        com.forgottenmelody.mc.CurseForge.HMCL_KEY),
+                "内置 Key 只发给官方 API");
+
         System.out.println("\n全部通过：" + passed + " 项");
     }
 }

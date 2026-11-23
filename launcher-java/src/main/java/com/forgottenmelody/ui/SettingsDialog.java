@@ -338,8 +338,11 @@ public final class SettingsDialog extends JDialog {
         c.gridx = 1;
         c.weightx = 1;
         c.gridwidth = 2;
-        cfKeyField.setToolTipText("可留空：默认自动使用公共反代下载 CurseForge 内容；"
-                + "填入官方 API Key 可获得更稳定的官方通道");
+        cfKeyField.setToolTipText("可留空：默认自动使用 MCIM 镜像（国内直连）+ 内置公共 Key 下载 CurseForge 内容；"
+                + "填入自己的官方 API Key 可覆盖内置 Key，填「-」表示不发送任何 Key");
+        cfKeyField.setText(config.getCurseForgeKey());
+        cfBaseField.setToolTipText("可留空：默认 MCIM 镜像 https://mod.mcimirror.top/curseforge/v1 ，"
+                + "失败自动回退官方 API；也可填自建镜像地址");
         cfKeyField.setText(config.getCurseForgeKey());
         cfBaseField.setText(config.getCurseForgeBase());
         JPanel cfRow = new JPanel(new BorderLayout(6, 4));

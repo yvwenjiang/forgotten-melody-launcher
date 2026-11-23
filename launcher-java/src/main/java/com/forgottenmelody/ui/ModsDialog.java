@@ -1176,7 +1176,7 @@ public final class ModsDialog extends JDialog {
                 } catch (Exception e) {
                     found = new ArrayList<Modrinth.Project>();
                     error = brief(e.getMessage());
-                    if (cf && requireCurseForgeKey().isEmpty()) {
+                    if (cf && (requireCurseForgeKey().isEmpty() || CurseForge.isAuthError(e))) {
                         // CF 搜索没有 Key 不可用：自动改用 Modrinth，别让用户卡住
                         try {
                             found = Modrinth.search(text, loader, mc, sort, 20, offset);
@@ -1246,7 +1246,8 @@ public final class ModsDialog extends JDialog {
                         nextPageButton.setEnabled(pager.canNext());
                         if (fallback) {
                             sourceCombo.setSelectedIndex(0);
-                            appendPack("CurseForge 搜索需要 API Key（设置里可填），已自动改用 Modrinth 搜索");
+                            appendPack("CurseForge 搜索通道暂时不可用（MCIM 镜像 + 内置 Key 都失败），"
+                                    + "已自动改用 Modrinth 搜索");
                         }
                         installButton.setEnabled(false);
                         setBusy(false, resultIndex.isEmpty()

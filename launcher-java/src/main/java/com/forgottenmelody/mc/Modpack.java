@@ -805,11 +805,12 @@ public final class Modpack {
                 BulkDownload.Item item = new BulkDownload.Item(ref.url, dest, ref.size, null);
                 item.label = ref.fileName;
                 item.checkJar = true;
-                // mediafilez 不通时换 edge CDN 再试
+                // 候选顺序：MCIM 文件镜像 → mediafilez → 接口地址 → edge
                 long ids0 = wanted.get(i)[1];
-                String edge = CurseForge.cdnUrlEdge(ids0, ref.fileName);
-                if (edge != null && !edge.equals(ref.url)) {
-                    item.candidates.add(edge);
+                for (String candidate : CurseForge.downloadCandidates(ids0, ref.fileName, ref.url)) {
+                    if (!candidate.equals(item.url)) {
+                        item.candidates.add(candidate);
+                    }
                 }
                 items.add(item);
             }
