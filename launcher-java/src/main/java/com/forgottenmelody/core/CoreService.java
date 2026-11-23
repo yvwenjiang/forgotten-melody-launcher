@@ -300,6 +300,17 @@ public final class CoreService {
         }
     }
 
+    /**
+     * 无头模式入口：{@code 忘却的旋律.exe --core-service}。
+     *
+     * <p>注意这里必须自己 new {@link ConfigStore}，不能让 Boot 用
+     * {@code Class.forName("...ConfigStore")} 反射拿——混淆后类名会变。
+     * Boot 只按名字找得到本类（proguard.pro 里有 keep）。
+     */
+    public static void main(String[] args) throws Exception {
+        headless(new ConfigStore());
+    }
+
     /** 无头模式最小入口：{@code boot --core-service} 用。 */
     public static void headless(ConfigStore config) throws Exception {
         Engine engine = new Engine(config);

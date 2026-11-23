@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>忘却的旋律 · H5 面板</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="aurora"></div>
+
+<header class="topbar">
+  <div class="brand">
+    <div class="logo">♪</div>
+    <div>
+      <h1>忘却的旋律</h1>
+      <p id="version-line">启动器版本读取中…</p>
+    </div>
+  </div>
+  <div class="top-actions">
+    <span class="pill" id="service-pill">核心：连接中</span>
+    <button class="ghost" id="refresh">刷新</button>
+    <button class="ghost" id="close-page">关闭面板</button>
+  </div>
+</header>
+
+<main class="layout">
+  <section class="card hero">
+    <div class="hero-left">
+      <p class="eyebrow">当前实例</p>
+      <h2 id="instance-title">选择一个版本</h2>
+      <p class="muted" id="instance-sub">实例目录与模组数量会显示在这里</p>
+      <div class="chips" id="instance-chips"></div>
+    </div>
+    <div class="hero-right">
+      <button class="primary" id="play">启动游戏</button>
+      <button class="secondary" id="verify">检查文件</button>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="card-head">
+      <h3>游戏版本</h3>
+      <span class="muted" id="version-count"></span>
+    </div>
+    <ul class="version-list" id="versions"></ul>
+  </section>
+
+  <section class="card">
+    <div class="card-head">
+      <h3>模组搜索</h3>
+      <span class="muted">按回车搜索（Modrinth）</span>
+    </div>
+    <div class="search-row">
+      <input id="query" placeholder="sodium / jei / create …" autocomplete="off">
+      <button class="secondary" id="search">搜索</button>
+    </div>
+    <ul class="mod-list" id="mods"></ul>
+  </section>
+
+  <section class="card">
+    <div class="card-head">
+      <h3>事件</h3>
+      <span class="muted">来自启动器核心</span>
+    </div>
+    <ul class="event-list" id="events"></ul>
+  </section>
+</main>
+
+<footer class="statusbar">
+  <span id="status">就绪</span>
+  <span class="dot" id="dot"></span>
+</footer>
+
+<script src="app.js"></script>
+</body>
+</html>

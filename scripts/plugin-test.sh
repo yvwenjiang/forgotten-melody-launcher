@@ -25,7 +25,7 @@ else
 fi
 mkdir -p "$TOOLS"
 javac --release 8 -nowarn -encoding UTF-8 -cp "$CLASSES" -d "$TOOLS" \
-    tools/CoreServiceTest.java tools/PluginSystemTest.java
+    tools/CoreServiceTest.java tools/PluginSystemTest.java tools/H5PluginTest.java
 
 if [[ "$WHAT" == "all" || "$WHAT" == "core" ]]; then
     rm -rf /tmp/plugin-test-home-core /tmp/plugin-test-home-plugin
@@ -36,8 +36,12 @@ fi
 if [[ "$WHAT" == "all" || "$WHAT" == "plugin" ]]; then
     echo "== Python 插件系统 =="
     if command -v python3 >/dev/null 2>&1 || command -v python >/dev/null 2>&1; then
-        java -Duser.home=/tmp/plugin-test-home-plugin -Dmelody.plugins="$(pwd)/plugins" \
+        java -Duser.home=/tmp/plugin-test-home-plugin -Dmelody.plugins="$ROOT/plugins" \
              -cp "$CLASSES:$TOOLS" PluginSystemTest
+        echo "== H5 插件（本地 HTTP 面板） =="
+        rm -rf /tmp/h5-plugin-home
+        java -Duser.home=/tmp/h5-plugin-home -Dmelody.plugins="$ROOT/plugins" \
+             -cp "$CLASSES:$TOOLS" H5PluginTest
     else
         echo "     没有 Python，跳过（插件本身不影响启动器运行）"
     fi

@@ -85,6 +85,8 @@ public final class MainFrame extends JFrame {
             new SurfaceButton("版本管理", "正在读取版本…", Glyphs.VERSIONS, false, true);
     private final SurfaceButton settingsButton =
             new SurfaceButton("启动设置", "Java、内存与下载", Glyphs.SETTINGS, false, true);
+    private final SurfaceButton pluginsButton =
+            new SurfaceButton("插件管理", "扩展与本地服务", Glyphs.GRID, false, true);
 
     private final javax.swing.JComboBox<String> versionCombo = new javax.swing.JComboBox<String>();
 
@@ -317,11 +319,12 @@ public final class MainFrame extends JFrame {
         launchRow.setOpaque(false);
         launchRow.add(launchButton, BorderLayout.CENTER);
 
-        JPanel utilities = new JPanel(new java.awt.GridLayout(2, 1, 0, 6));
+        JPanel utilities = new JPanel(new java.awt.GridLayout(3, 1, 0, 6));
         utilities.setOpaque(false);
-        utilities.setPreferredSize(new Dimension(152, 78));
+        utilities.setPreferredSize(new Dimension(152, 116));
         utilities.add(versionsButton);
         utilities.add(settingsButton);
+        utilities.add(pluginsButton);
         launchRow.add(utilities, BorderLayout.EAST);
 
         JPanel versionRow = new JPanel(new BorderLayout(10, 0));
@@ -351,6 +354,7 @@ public final class MainFrame extends JFrame {
         launchButton.addActionListener(e -> doLaunch());
         versionsButton.addActionListener(e -> openVersions());
         settingsButton.addActionListener(e -> openSettings());
+        pluginsButton.addActionListener(e -> new PluginsDialog(this, config).setVisible(true));
         accountChip.setOnManage(this::openAccounts);
         return deck;
     }

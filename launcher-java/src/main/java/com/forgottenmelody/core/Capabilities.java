@@ -21,9 +21,12 @@ public final class Capabilities {
     private static final Map<String, String[]> TABLE = new LinkedHashMap<String, String[]>();
 
     static {
-        TABLE.put("instance.read", new String[]{"instance.scan", "instance.layout", "instance.get"});
+        // instance.read 同时允许读「核心信息 / 版本列表」：都是只读、不含令牌
+        TABLE.put("instance.read", new String[]{"instance.scan", "instance.layout", "instance.get",
+                "version.list", "core.ping", "core.info"});
         TABLE.put("instance.write", new String[]{"instance.create", "instance.delete", "instance.rename"});
-        TABLE.put("version.install", new String[]{"version.install", "version.repair", "version.verify"});
+        TABLE.put("version.install", new String[]{"version.install", "version.repair",
+                "version.verify"});
         TABLE.put("launch.execute", new String[]{"launch.plan", "launch.launch", "launch.stop",
                 "launch.status"});
         TABLE.put("content.search", new String[]{"content.searchMods", "content.searchModpacks",
@@ -34,6 +37,7 @@ public final class Capabilities {
         TABLE.put("plugin.data", new String[]{"plugin.data.read", "plugin.data.write",
                 "plugin.data.list"});
         TABLE.put("event.read", new String[]{"event.subscribe", "event.unsubscribe", "event.poll"});
+        TABLE.put("plugin.ui", new String[]{"plugin.ui.open", "plugin.ui.close"});
     }
 
     private Capabilities() {

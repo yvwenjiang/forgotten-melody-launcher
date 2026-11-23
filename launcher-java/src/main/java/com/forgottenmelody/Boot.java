@@ -42,10 +42,9 @@ public final class Boot {
         }
         // 无头模式：boot --core-service，只开本地 JSON-RPC 服务，不建窗口
         if (args.length >= 1 && "--core-service".equals(args[0])) {
+            // 只按名字找 CoreService（proguard.pro 有 keep）；它自己 new ConfigStore
             Class<?> headless = Class.forName("com.forgottenmelody.core.CoreService", true, effective);
-            Class<?> storeClass = Class.forName("com.forgottenmelody.config.ConfigStore", true, effective);
-            Object store = storeClass.getConstructor().newInstance();
-            headless.getMethod("headless", storeClass).invoke(null, store);
+            headless.getMethod("main", String[].class).invoke(null, (Object) new String[0]);
             return;
         }
         Class<?> main = Class.forName("com.forgottenmelody.Main", true, effective);

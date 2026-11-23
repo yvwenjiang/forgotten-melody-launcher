@@ -24,6 +24,11 @@ import zipfile
 import zlib
 
 # 可选：zopfli 比 zlib -9 再多压 3–5%。构建机没装时自动退回 zlib（结果稍大但一致）。
+# 优先用 scripts/get-zopfli.sh 装到 build/py 的副本（不改动系统 Python）。
+import glob as _glob
+for _lib in _glob.glob(os.path.join(os.path.dirname(os.path.dirname(
+        os.path.abspath(__file__))), "build", "py", "lib", "python*", "site-packages")):
+    sys.path.insert(0, _lib)
 try:
     from zopfli import zlib as _zopfli_zlib
 except Exception:                                    # pragma: no cover

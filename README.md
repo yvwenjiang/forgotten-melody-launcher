@@ -335,6 +335,70 @@ Java（含启动器下载的），可一键设默认或打开安装目录。2014
   微软雅黑等中文字体没有这个字形；改为 `RetroFrame` 里用 Java2D 画两条圆头线。
   同类风险符号一并替换：`✖/⚠/✔/✘` → `[X]/[!]/[OK]`、列表里的 `⚠` → 「（未完成）」前缀。
 
+**v10.0.0.0-beta.9：体积优化 + 插件管理页 + H5 插件示例 + 完整开发文档**
+
+### 1) 体积：EXE 818 KB → 763 KB
+
+| 手段 | 效果 |
+| --- | --- |
+| ProGuard 开启**收缩**（保留反射入口） | ~10 KB |
+| `classes.bin` 改用 **zopfli** 压缩（`scripts/get-zopfli.sh`，装不上自动退回 zlib） | ~28 KB（507 KB → 479 KB） |
+| 背景图重新编码（ffmpeg q8，640×400） | ~18 KB（35.9 KB → 18.3 KB） |
+| 顺手清掉误入资源目录的临时文件 | 防止再涨 60 KB |
+
+`proguard.pro` 里补了 keep 规则：`CoreService` / `Frames` / `PluginManifest`
+（`--core-service` 与清单解析靠类名/字段名），并修掉一个 **混淆后才暴露的 bug**：
+无头模式原本用 `Class.forName("...ConfigStore")` 反射，混淆后类名变了会
+`ClassNotFoundException`，现在由 `CoreService.main` 自己 new。
+
+**已用发行版 jar 实测**：`java -jar dist/linux/launcher.jar --core-service` →
+Python 客户端连上，`core.ping`、`instance.scan`、`event.subscribe`、
+`content.searchMods`（真实搜到 Sodium）全部正常。
+
+### 2) 插件管理页（主界面新增「插件管理」按钮）
+
+- 列表显示状态（运行中/已停止/失败）、版本、界面类型；
+- **启用 / 禁用**（写 `plugins/disabled.json`）、**安装插件**（文件夹或 `.zip`，自动压平多套一层的包）、**删除**（只删插件目录）；
+- 启动 / 停止 / 重新扫描，**每 2 秒自动刷新**状态；
+- 选中插件即显示清单信息、能力、目录、最近 200 行日志（含 stderr）；
+- 顶部显示本地服务端点与连接数，一处看清「扩展 + 服务」。
+
+### 3) H5 插件示例（现代化启动面板）
+
+`plugins/example-h5-plugin/`：深色渐变 + 毛玻璃卡片 + 版本列表 + 模组搜索 +
+事件流 + 状态栏，**纯手写 HTML/CSS/JS，零前端框架**。
+
+```
+浏览器页面 ──HTTP──▶ 插件（127.0.0.1:随机端口）──IPC──▶ 启动器核心
+```
+
+- 新增能力 `plugin.ui`（`plugin.ui.open/close`）：插件起本地 HTTP 服务，
+  宿主负责打开浏览器；只接受 `http(s)`；`-Dmclauncher.selftest.noui` 可禁用；
+- 页面所有数据都来自真实核心：`/api/info→core.info`、`/api/versions→version.list`、
+  `/api/mods→instance.get`、`/api/search→content.searchMods`、`/api/launch→launch.plan`；
+- 为什么不内嵌浏览器：Java 8 没有可靠的现代内嵌浏览器（新版 JDK 已移除 JavaFX），
+  用系统浏览器零依赖、零体积、跨平台。
+
+顺带把 `instance.read` 扩展为也可读 `version.list` / `core.ping` / `core.info`
+（都是只读、不含令牌），否则插件连"我装了什么版本"都问不到。
+
+### 4) 更完整的开发文档
+
+`docs/插件开发指南.md` 重写为 16 节：十分钟上手、清单字段与版本区间、SDK 成员表、
+能力白名单、**全部方法的请求/返回示例**、事件表、H5 写法、PySide6 写法、
+Node.js/Rust/C# 客户端、帧与生命周期细节、错误码与排查、打包分发、安全模型、
+H5 示例逐段讲解、能力对照表。
+
+### 验证
+
+```
+./scripts/plugin-test.sh      4s  ✓ 本地服务 11 项 + 插件 6 项 + H5 面板 11 项
+./scripts/test-all.sh        44s  ✓ LauncherTest 210 项 + Rust 20 项 + 安全沙盘 98 项
+发行版 jar 无头服务           ✓ Python 客户端真连、真搜索
+```
+
+体积：**EXE 787,805 B（769 KB）**、Linux **721,446 B（705 KB）**。
+
 **v10.0.0.0-beta.8：附加模块 —— Python 插件系统 + 本地无头服务**
 
 按《插件系统与扩展模块实施白皮书》实现，**现有 148 个类一行没改**（只给 `Main` 加了一行
@@ -1603,8 +1667,8 @@ WINDOWS_JRE=/path/to/win-jre ./scripts/wine-smoke.sh 1.5   # 150% 缩放（1366�
 
 | 发行形态 | 实测体积 |
 | --- | --- |
-| 单文件 EXE（内嵌 JAR + DLL） | **818,311 B（799 KB）**** |
-| Linux（jar + `.so.deflate` + run.sh） | **751,421 B（734 KB）**** |
+| 单文件 EXE（内嵌 JAR + DLL） | **780,956 B（763 KB）**** |
+| Linux（jar + `.so.deflate` + run.sh） | **721,446 B（705 KB）**** |
 两种都在 1 MB 预算内（白皮书硬性目标）。
 
 > 说明：v4.6–v4.7 曾提供「自带 JRE」与「GraalVM 原生」两种发行版，实测体积/构建成本都不划算

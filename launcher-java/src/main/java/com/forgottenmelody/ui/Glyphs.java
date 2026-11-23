@@ -30,6 +30,27 @@ public final class Glyphs {
         }
     };
 
+    /** 插件：一个 3×3 的方格（「扩展模块」的通用符号）。 */
+    public static final Glyph GRID = new Glyph() {
+        @Override
+        public void paint(Graphics2D g, int size, Color color) {
+            g.setColor(color);
+            float cell = size * 0.22f;
+            float gap = size * 0.10f;
+            float start = size * 0.16f;
+            for (int row = 0; row < 2; row++) {
+                for (int column = 0; column < 2; column++) {
+                    g.fill(new RoundRectangle2D.Float(start + column * (cell + gap),
+                            start + row * (cell + gap), cell, cell,
+                            size * 0.06f, size * 0.06f));
+                }
+            }
+            g.setStroke(new BasicStroke(Math.max(1.2f, size * 0.07f)));
+            g.draw(new RoundRectangle2D.Float(size * 0.14f, size * 0.14f,
+                    size * 0.72f, size * 0.72f, size * 0.16f, size * 0.16f));
+        }
+    };
+
     public static final Glyph VERSIONS = new Glyph() {
         @Override
         public void paint(Graphics2D g, int size, Color color) {

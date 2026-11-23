@@ -136,7 +136,12 @@ public final class Bootstrap {
                 "example-logic-plugin/plugin.json",
                 "example-logic-plugin/main.py",
                 "example-ui-plugin/plugin.json",
-                "example-ui-plugin/main.py"
+                "example-ui-plugin/main.py",
+                "example-h5-plugin/plugin.json",
+                "example-h5-plugin/main.py",
+                "example-h5-plugin/web/index.html",
+                "example-h5-plugin/web/style.css",
+                "example-h5-plugin/web/app.js"
         };
         File base = new File(config.getPluginDir());
         if (!base.isAbsolute()) {

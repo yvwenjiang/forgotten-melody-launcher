@@ -8,11 +8,11 @@
 #   * Boot / Main（Boot 用 Class.forName 加载 Main）
 #   * OptiFineHeadless（作为子进程入口，按类名启动）
 
--dontshrink
 -dontoptimize
 -dontwarn **
 -keepattributes *
 -keeppackagenames com.forgottenmelody,com.forgottenmelody.download
+
 
 # 1) native 方法名不能被混淆（Java_... 导出符号依赖它）
 -keepclasseswithmembernames class * {

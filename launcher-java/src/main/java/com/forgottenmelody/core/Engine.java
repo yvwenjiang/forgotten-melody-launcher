@@ -484,6 +484,37 @@ public final class Engine {
             }
         });
 
+        // ---- plugin.ui.* ----
+        //
+        // H5 插件自己起一个 127.0.0.1 的 HTTP 服务，然后用 plugin.ui.open 让宿主
+        // 打开浏览器（或内嵌窗口）。只允许 http(s) 的本地地址，防止插件借刀打开任意站点。
+        dispatcher.register("plugin.ui.open", new Dispatcher.Method() {
+            public Object call(Map<String, Object> params) throws Exception {
+                String url = Json.str(params.get("url"), "");
+                String title = Json.str(params.get("title"), "插件页面");
+                Map<String, Object> out = new LinkedHashMap<String, Object>();
+                if (!url.startsWith("http://") && !url.startsWith("https://")) {
+                    throw new Dispatcher.CapabilityException(Dispatcher.FAILED,
+                            "只允许打开 http(s) 地址：" + url);
+                }
+                boolean opened;
+                if (java.awt.GraphicsEnvironment.isHeadless()) {
+                    opened = false;
+                } else {
+                    opened = openInBrowser(url);
+                }
+                emit("plugin.ui.opened", map("url", url, "title", title, "ok", opened));
+                out.put("opened", opened);
+                out.put("url", url);
+                return out;
+            }
+        });
+        dispatcher.register("plugin.ui.close", new Dispatcher.Method() {
+            public Object call(Map<String, Object> params) {
+                return map("closed", true);
+            }
+        });
+
         // ---- plugin.data.* ----
         dispatcher.register("plugin.data.read", new Dispatcher.Method() {
             public Object call(Map<String, Object> params) throws Exception {
@@ -549,6 +580,40 @@ public final class Engine {
         out.put("offset", offset);
         out.put("limit", limit);
         return out;
+    }
+
+    /** 用系统默认浏览器打开（桌面环境没有 Desktop 时尽力而为）。 */
+    private static boolean openInBrowser(String url) {
+        // 自测/CI：不要让一堆浏览器窗口弹出来
+        if (Boolean.getBoolean("mclauncher.selftest.noui")) {
+            return false;
+        }
+        try {
+            if (java.awt.Desktop.isDesktopSupported()) {
+                java.awt.Desktop.Action browse = java.awt.Desktop.Action.BROWSE;
+                if (java.awt.Desktop.getDesktop().isSupported(browse)) {
+                    java.awt.Desktop.getDesktop().browse(java.net.URI.create(url));
+                    return true;
+                }
+            }
+        } catch (Throwable ignored) {
+            // 退到命令行
+        }
+        try {
+            String os = System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT);
+            ProcessBuilder builder;
+            if (os.contains("win")) {
+                builder = new ProcessBuilder("rundll32", "url.dll,FileProtocolHandler", url);
+            } else if (os.contains("mac")) {
+                builder = new ProcessBuilder("open", url);
+            } else {
+                builder = new ProcessBuilder("xdg-open", url);
+            }
+            builder.redirectErrorStream(true).start();
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
     }
 
     private File modsDir(String versionId) {

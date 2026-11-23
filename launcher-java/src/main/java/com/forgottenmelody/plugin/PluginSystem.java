@@ -19,6 +19,8 @@ public final class PluginSystem {
     private final Engine engine;
     private final File dir;
     private final List<PluginProcess> plugins = new ArrayList<PluginProcess>();
+    /** 被玩家禁用的插件 id（写在 plugins/disabled.json）。 */
+    private final java.util.Set<String> disabled = new java.util.LinkedHashSet<String>();
     private volatile String endpoint = "";
     private volatile String python = "";
     private volatile boolean running;
@@ -49,6 +51,152 @@ public final class PluginSystem {
     }
 
     /** 扫描插件目录：每个含 {@code plugin.json} 的子目录算一个插件。 */
+    /** 读取 {@code plugins/disabled.json}。 */
+    public void loadDisabled() {
+        disabled.clear();
+        java.io.File file = new java.io.File(dir(), "disabled.json");
+        if (!file.isFile()) {
+            return;
+        }
+        try {
+            for (Object item : com.forgottenmelody.util.Json.list(
+                    com.forgottenmelody.util.Json.parse(com.forgottenmelody.util.Text.read(file)))) {
+                disabled.add(String.valueOf(item));
+            }
+        } catch (Exception ignored) {
+            // 文件坏了就当没有禁用项
+        }
+    }
+
+    public void saveDisabled() {
+        java.io.File file = new java.io.File(dir(), "disabled.json");
+        try {
+            com.forgottenmelody.util.Text.write(file,
+                    com.forgottenmelody.util.Json.stringify(new ArrayList<String>(disabled)));
+        } catch (Exception ignored) {
+            // 忽略
+        }
+    }
+
+    public boolean isDisabled(String id) {
+        return disabled.contains(id);
+    }
+
+    /** 启用/禁用插件（下次「启动全部」生效）。 */
+    public void setDisabled(String id, boolean value) {
+        if (value) {
+            disabled.add(id);
+        } else {
+            disabled.remove(id);
+        }
+        saveDisabled();
+    }
+
+    public List<String> disabledIds() {
+        return new ArrayList<String>(disabled);
+    }
+
+    /** 删除插件目录（只删 plugins/<id>，不碰别处）。 */
+    public boolean delete(PluginProcess plugin) {
+        File dir = plugin.dir();
+        File base = dir();
+        try {
+            String basePath = base.getCanonicalPath();
+            String target = dir.getCanonicalPath();
+            if (!target.startsWith(basePath + File.separator) || target.equals(basePath)) {
+                return false;
+            }
+        } catch (Exception e) {
+            return false;
+        }
+        com.forgottenmelody.mc.FileOps.deleteTree(dir);
+        disabled.remove(plugin.manifest().id);
+        saveDisabled();
+        return !dir.exists();
+    }
+
+    /**
+     * 安装插件：支持目录或 {@code .zip}。
+     *
+     * @return 安装后的插件目录
+     */
+    public File install(File source) throws Exception {
+        if (source == null || !source.exists()) {
+            throw new java.io.FileNotFoundException("找不到：" + source);
+        }
+        File base = dir();
+        File target;
+        if (source.isDirectory()) {
+            target = new File(base, source.getName());
+            if (target.exists()) {
+                throw new java.io.IOException("同名插件已存在：" + target.getName());
+            }
+            com.forgottenmelody.mc.FileOps.copyTree(source, target);
+            return target;
+        }
+        String name = source.getName();
+        if (!name.toLowerCase(java.util.Locale.ROOT).endsWith(".zip")) {
+            throw new java.io.IOException("只支持文件夹或 .zip：" + name);
+        }
+        File temp = new java.io.File(base, ".install-" + System.currentTimeMillis());
+        temp.mkdirs();
+        java.util.zip.ZipFile zip = new java.util.zip.ZipFile(source);
+        try {
+            byte[] buffer = new byte[8192];
+            java.util.Enumeration<? extends java.util.zip.ZipEntry> entries = zip.entries();
+            while (entries.hasMoreElements()) {
+                java.util.zip.ZipEntry entry = entries.nextElement();
+                String entryName = entry.getName().replace('\\', '/');
+                if (entryName.contains("..") || entryName.startsWith("/")) {
+                    continue;
+                }
+                File out = new File(temp, entryName);
+                if (entry.isDirectory()) {
+                    out.mkdirs();
+                    continue;
+                }
+                out.getParentFile().mkdirs();
+                java.io.InputStream in = zip.getInputStream(entry);
+                java.io.OutputStream stream = new java.io.FileOutputStream(out);
+                int read;
+                while ((read = in.read(buffer)) > 0) {
+                    stream.write(buffer, 0, read);
+                }
+                stream.close();
+                in.close();
+            }
+        } finally {
+            zip.close();
+        }
+        // 包内多套了一层目录时压平
+        File root = temp;
+        File[] children = temp.listFiles();
+        if (children != null && children.length == 1 && children[0].isDirectory()
+                && !new File(temp, "plugin.json").isFile()) {
+            root = children[0];
+        }
+        File manifest = new File(root, "plugin.json");
+        if (!manifest.isFile()) {
+            com.forgottenmelody.mc.FileOps.deleteTree(temp);
+            throw new java.io.IOException("这个 zip 里没有 plugin.json");
+        }
+        PluginManifest parsed = PluginManifest.load(manifest);
+        if (!parsed.valid()) {
+            com.forgottenmelody.mc.FileOps.deleteTree(temp);
+            throw new java.io.IOException("插件清单有问题：" + parsed.problem);
+        }
+        target = new File(base, parsed.id);
+        if (target.exists()) {
+            com.forgottenmelody.mc.FileOps.deleteTree(temp);
+            throw new java.io.IOException("同名插件已存在：" + parsed.id);
+        }
+        com.forgottenmelody.mc.FileOps.move(root, target);
+        if (temp.exists()) {
+            com.forgottenmelody.mc.FileOps.deleteTree(temp);
+        }
+        return target;
+    }
+
     public List<PluginProcess> scan() {
         List<PluginProcess> found = new ArrayList<PluginProcess>();
         File[] children = dir().listFiles();
@@ -77,11 +225,16 @@ public final class PluginSystem {
         this.endpoint = endpoint == null ? "" : endpoint;
         plugins.clear();
         plugins.addAll(scan());
+        loadDisabled();
         if (!plugins.isEmpty() && python.isEmpty()) {
             python = detectPython();
         }
         int started = 0;
         for (PluginProcess plugin : plugins) {
+            if (disabled.contains(plugin.manifest().id)) {
+                plugin.log("已被玩家禁用（插件管理页可重新启用）");
+                continue;
+            }
             if (!plugin.manifest().valid()) {
                 plugin.log("清单有问题：" + plugin.manifest().problem);
                 continue;

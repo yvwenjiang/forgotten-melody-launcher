@@ -220,7 +220,11 @@ public final class PluginProcess {
                 state = State.STOPPED;
             }
             initialized.countDown();
-            engineRef.removePusher(pusher);
+            Engine engine = engineRef;
+            if (engine != null) {
+                engine.removePusher(pusher);
+                engine.removeListener(dispatcher);
+            }
             log("已停止");
         }
     }

@@ -1,0 +1,22 @@
+{
+  "id": "example-h5",
+  "name": "示例：H5 现代启动面板",
+  "version": "1.0.0",
+  "core_api_version": ">=1.0.0 <2.0.0",
+  "capabilities": [
+    "instance.read",
+    "version.install",
+    "launch.execute",
+    "content.search",
+    "plugin.ui",
+    "plugin.data",
+    "event.read"
+  ],
+  "entry": "main.py",
+  "ui": {
+    "type": "h5",
+    "window_title": "忘却的旋律 · H5 面板",
+    "port": 0
+  },
+  "description": "用 HTML/CSS/JS 写界面的插件：Python 起本地 HTTP 服务，浏览器打开即用；页面通过插件调用启动器核心"
+}
