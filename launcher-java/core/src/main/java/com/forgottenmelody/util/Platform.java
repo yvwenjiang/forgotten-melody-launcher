@@ -96,6 +96,42 @@ public final class Platform {
         }
     }
 
+    /**
+     * 在系统文件管理器里打开一个目录（界面模块的「打开目录」按钮）。
+     *
+     * <p>与 {@link #openUrl(String)} 一样不引用 {@code java.awt.Desktop}：
+     * Windows 用 {@code explorer}、macOS 用 {@code open}、Linux 用 {@code xdg-open}。
+     *
+     * @return 是否成功发起
+     */
+    public static boolean openPath(File path) {
+        if (path == null) {
+            return false;
+        }
+        if (isHeadless()) {
+            return false;
+        }
+        String target = path.getAbsolutePath();
+        String[] command;
+        if (isWindows()) {
+            command = new String[]{"explorer", target};
+        } else if (isMac()) {
+            command = new String[]{"open", target};
+        } else {
+            command = new String[]{"xdg-open", target};
+        }
+        try {
+            File sink = new File(isWindows() ? "NUL" : "/dev/null");
+            new ProcessBuilder(command)
+                    .redirectErrorStream(true)
+                    .redirectOutput(ProcessBuilder.Redirect.to(sink))
+                    .start();
+            return true;
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
     private static boolean isEmpty(String value) {
         return value == null || value.trim().isEmpty();
     }

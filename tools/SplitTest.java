@@ -118,8 +118,77 @@ public final class SplitTest {
                 "Linux core jar 不含 Windows DLL");
         check(!hasEntry(ui, "native/"), "ui jar 不含原生库");
 
+        // ---- 8) 附加界面模块（dist/modules/*.jar） ----
+        checkModules(dir.getParentFile());
+
         System.out.println("\n通过 " + pass + " 项，失败 " + fail + " 项");
         System.exit(fail == 0 ? 0 : 1);
+    }
+
+    /**
+     * 附加界面模块：必须是普通 class，不能夹带业务类或 Swing/AWT，
+     * 清单里必须有 Main-Class。没有构建模块时跳过（不影响主 JAR 测试）。
+     */
+    private static void checkModules(File distDir) throws Exception {
+        File modules = new File(distDir == null ? new File("dist") : distDir, "modules");
+        File[] jars = modules.listFiles(new java.io.FileFilter() {
+            @Override
+            public boolean accept(File file) {
+                return file.isFile() && file.getName().endsWith(".jar");
+            }
+        });
+        if (jars == null || jars.length == 0) {
+            System.out.println("  SKIP 没有 dist/modules/*.jar（可选产物）");
+            return;
+        }
+        java.util.Arrays.sort(jars);
+        for (File jar : jars) {
+            String name = jar.getName();
+            String manifest = readEntry(jar, "META-INF/MANIFEST.MF");
+            check(manifest.contains("Main-Class: "), name + " 清单有 Main-Class");
+            boolean hasCoreRef = false;
+            boolean desktop = false;
+            boolean copiedBusiness = false;
+            ZipFile zip = new ZipFile(jar);
+            try {
+                java.util.Enumeration<? extends ZipEntry> entries = zip.entries();
+                while (entries.hasMoreElements()) {
+                    ZipEntry entry = entries.nextElement();
+                    if (!entry.getName().endsWith(".class")) {
+                        continue;
+                    }
+                    if (entry.getName().startsWith("com/forgottenmelody/mc/")
+                            || entry.getName().startsWith("com/forgottenmelody/auth/")
+                            || entry.getName().startsWith("com/forgottenmelody/config/")
+                            || entry.getName().startsWith("com/forgottenmelody/api/")) {
+                        copiedBusiness = true;
+                    }
+                    InputStream in = zip.getInputStream(entry);
+                    ByteArrayOutputStream buffer = new ByteArrayOutputStream();
+                    byte[] chunk = new byte[4096];
+                    int read;
+                    while ((read = in.read(chunk)) > 0) {
+                        buffer.write(chunk, 0, read);
+                    }
+                    in.close();
+                    byte[] bytes = buffer.toByteArray();
+                    if (firstDesktopRef(bytes) != null) {
+                        desktop = true;
+                    }
+                    if (containsAscii(bytes, "com/forgottenmelody/mc/")
+                            || containsAscii(bytes, "com/forgottenmelody/config/")
+                            || containsAscii(bytes, "com/forgottenmelody/auth/")
+                            || containsAscii(bytes, "com/forgottenmelody/api/")) {
+                        hasCoreRef = true;
+                    }
+                }
+            } finally {
+                zip.close();
+            }
+            check(!desktop, name + " 不引用 Swing/AWT");
+            check(!copiedBusiness, name + " 不夹带业务类（复用 launcher-core）");
+            check(hasCoreRef, name + " 确实调用 launcher-core");
+        }
     }
 
     /** 读 jar 里的某个 blob，解析成 类名 -> 字节码。 */

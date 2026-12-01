@@ -29,6 +29,8 @@ import java.util.zip.InflaterInputStream;
  *   <li><b>launcher-ui.jar</b>：界面（{@code ui}）。带 {@code ui-classes.bin}，
  *       清单里 {@code Class-Path: launcher-core.jar}。</li>
  *   <li><b>单文件 EXE</b>：两个 blob 打进同一个 jar，行为与拆分前一模一样。</li>
+ *   <li><b>附加界面模块</b>：普通 JAR，由 {@code --ui-module} 挂到主类加载器之下，
+ *       只含界面代码，业务仍由 core 的 {@code classes.bin} 提供。</li>
  * </ul>
  *
  * 因此 {@link #BLOBS} 是可选的：谁的 jar 里有就加载谁。core 单独跑时只解 core；
@@ -60,6 +62,20 @@ public final class Boot {
             headless.getMethod("main", String[].class).invoke(null, (Object) new String[0]);
             return;
         }
+        // 独立界面模块（ui-modules/ 下的额外 UI）：
+        //   java -jar launcher-core.jar --ui-module rtml-tui.jar [模块参数...]
+        // 模块 JAR 以普通 class 形式发布，由本方法用 URLClassLoader 挂到打包类加载器
+        // 之下（父加载器负责 classes.bin 里的业务类），因此模块能直接 import core，
+        // 又不需要把自己塞进 core / ui 的 blob。
+        if (args.length >= 1 && "--ui-module".equals(args[0])) {
+            if (args.length < 2) {
+                System.err.println("用法：java -jar launcher-core.jar --ui-module <模块.jar> [参数...]");
+                System.exit(2);
+            }
+            System.exit(runUiModule(new File(args[1]), effective,
+                    java.util.Arrays.copyOfRange(args, 2, args.length)));
+            return;
+        }
         // 界面入口在 launcher-ui.jar 里。core 单独跑时这里找不到，
         // 必须给出「怎么用」而不是一句 ClassNotFoundException。
         Class<?> main;
@@ -70,10 +86,86 @@ public final class Boot {
             System.err.println("  · 只想用命令行本地服务：java -jar launcher-core.jar --core-service");
             System.err.println("  · 需要图形界面：把 launcher-ui.jar 与 launcher-core.jar 放在同一目录，");
             System.err.println("    然后运行 java -jar launcher-ui.jar，或直接用单文件 EXE。");
+            System.err.println("  · 独立界面模块：java -jar launcher-core.jar --ui-module <模块.jar>");
             System.exit(2);
             return;
         }
         main.getMethod("main", String[].class).invoke(null, (Object) args);
+    }
+
+    /**
+     * 运行一个独立界面模块。
+     *
+     * <p>模块 JAR 的清单里写标准 {@code Main-Class}；加载器以 {@code parent}（打包类加载器）
+     * 为父，所以模块里的类能看到 {@code classes.bin} 里的业务类，反之业务类看不到模块
+     * （方向与「core 不认识任何具体界面」的约定一致）。
+     *
+     * @return 进程退出码：0 正常；2 参数/文件错误；1 模块异常
+     */
+    private static int runUiModule(File jar, ClassLoader parent, String[] args) {
+        if (jar == null || !jar.isFile()) {
+            System.err.println("找不到界面模块：" + (jar == null ? "(null)" : jar.getPath()));
+            System.err.println("用法：java -jar launcher-core.jar --ui-module <模块.jar> [参数...]");
+            return 2;
+        }
+        String mainClass = mainClassOf(jar);
+        if (mainClass.isEmpty()) {
+            System.err.println("模块 JAR 缺少 Main-Class：" + jar.getName());
+            return 2;
+        }
+        java.net.URLClassLoader moduleLoader;
+        try {
+            moduleLoader = new java.net.URLClassLoader(
+                    new java.net.URL[]{jar.toURI().toURL()}, parent);
+        } catch (Exception e) {
+            System.err.println("无法加载界面模块 " + jar.getName() + "：" + e.getMessage());
+            return 2;
+        }
+        Thread.currentThread().setContextClassLoader(moduleLoader);
+        try {
+            Class<?> main = Class.forName(mainClass, true, moduleLoader);
+            main.getMethod("main", String[].class).invoke(null, (Object) args);
+            return 0;
+        } catch (java.lang.reflect.InvocationTargetException e) {
+            Throwable cause = e.getCause() == null ? e : e.getCause();
+            System.err.println("界面模块 " + jar.getName() + " 异常退出：" + cause);
+            cause.printStackTrace(System.err);
+            return 1;
+        } catch (Throwable t) {
+            System.err.println("无法启动界面模块 " + jar.getName() + "：" + t);
+            return 1;
+        } finally {
+            Thread.currentThread().setContextClassLoader(parent);
+            try {
+                moduleLoader.close();
+            } catch (Exception ignored) {
+                // 关闭失败不影响进程退出。
+            }
+        }
+    }
+
+    /** 读模块 JAR 清单里的 Main-Class（读不到返回空串）。 */
+    private static String mainClassOf(File jar) {
+        java.util.jar.JarFile file = null;
+        try {
+            file = new java.util.jar.JarFile(jar);
+            java.util.jar.Manifest manifest = file.getManifest();
+            if (manifest == null) {
+                return "";
+            }
+            String value = manifest.getMainAttributes().getValue("Main-Class");
+            return value == null ? "" : value.trim();
+        } catch (Exception e) {
+            return "";
+        } finally {
+            if (file != null) {
+                try {
+                    file.close();
+                } catch (Exception ignored) {
+                    // 忽略。
+                }
+            }
+        }
     }
 
     private static ProtectionDomain domain() {

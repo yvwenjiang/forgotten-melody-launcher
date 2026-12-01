@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>com.forgottenmelody</groupId>
+        <artifactId>ui-modules</artifactId>
+        <version>10.0.0.0</version>
+    </parent>
+
+    <artifactId>voxel-web</artifactId>
+    <packaging>jar</packaging>
+    <name>voxel-web (本地网页界面模块)</name>
+
+    <description>
+        本地网页界面：JDK 自带 HttpServer 托管 HTML/CSS/JS，/api/* 映射到 core 的 api.Facade。
+        视觉语言参考 Voxel Launcher（MIT），许可证随产物分发。
+    </description>
+
+    <dependencies>
+        <dependency>
+            <groupId>com.forgottenmelody</groupId>
+            <artifactId>launcher-core</artifactId>
+            <version>${project.version}</version>
+            <scope>provided</scope>
+        </dependency>
+    </dependencies>
+
+    <build>
+        <finalName>voxel-web</finalName>
+        <resources>
+            <resource>
+                <directory>${project.basedir}</directory>
+                <includes>
+                    <include>LICENSE</include>
+                    <include>NOTICE.md</include>
+                </includes>
+            </resource>
+        </resources>
+        <plugins>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-compiler-plugin</artifactId>
+                <version>3.13.0</version>
+            </plugin>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-jar-plugin</artifactId>
+                <version>3.4.1</version>
+                <configuration>
+                    <archive>
+                        <manifest>
+                            <mainClass>com.forgottenmelody.ui.voxel.VoxelMain</mainClass>
+                        </manifest>
+                    </archive>
+                </configuration>
+            </plugin>
+        </plugins>
+    </build>
+</project>

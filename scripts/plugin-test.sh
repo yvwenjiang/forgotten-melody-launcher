@@ -26,7 +26,8 @@ fi
 mkdir -p "$TOOLS"
 javac --release 8 -nowarn -encoding UTF-8 -cp "$CLASSES" -d "$TOOLS" \
     tools/CoreServiceTest.java tools/PluginSystemTest.java tools/H5PluginTest.java \
-    tools/AiPluginTest.java tools/PythonRuntimeTest.java tools/SplitTest.java
+    tools/AiPluginTest.java tools/PythonRuntimeTest.java tools/SplitTest.java \
+    tools/UiModuleTest.java
 
 if [[ "$WHAT" == "all" || "$WHAT" == "core" ]]; then
     rm -rf /tmp/plugin-test-home-core /tmp/plugin-test-home-plugin
@@ -45,6 +46,8 @@ if [[ "$WHAT" == "all" || "$WHAT" == "plugin" ]]; then
              -cp "$CLASSES:$TOOLS" H5PluginTest
         echo "== 两个 JAR 的架构约束（core 无 Swing / ui 只含界面） =="
         java -cp "$CLASSES:$TOOLS" SplitTest "$ROOT/dist/linux"
+        echo "== 附加界面模块（rtml-tui / voxel-web 端到端） =="
+        java -cp "$CLASSES:$TOOLS" UiModuleTest "$ROOT/dist/linux/launcher-core.jar" "$ROOT/dist/modules"
         echo "== Python 探测与自动安装 =="
         rm -rf /tmp/python-runtime-home
         java -Duser.home=/tmp/python-runtime-home -cp "$CLASSES:$TOOLS" PythonRuntimeTest

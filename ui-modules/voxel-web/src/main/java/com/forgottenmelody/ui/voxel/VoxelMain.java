@@ -1,0 +1,103 @@
+/*
+ * voxel-web —— 忘却的旋律启动器的 Voxel 风格网页界面（附加模块）。
+ * 页面样式参考 Voxel Launcher（MIT）；Java 侧只依赖 launcher-core 公开 API。
+ */
+package com.forgottenmelody.ui.voxel;
+
+import com.forgottenmelody.util.Platform;
+
+/**
+ * Voxel 风格网页界面的入口。
+ *
+ * <p>上游 Voxel Launcher 用 Python 起本地 HTTP 服务 + pywebview 开窗；这里换成
+ * JDK 自带的 {@code com.sun.net.httpserver}，用系统浏览器打开同一个本地地址，
+ * 界面资源（HTML/CSS/JS）随模块 JAR 发布。业务仍由 launcher-core 提供，不需要
+ * Python、不需要 launcher-ui.jar。
+ *
+ * <pre>
+ *   java -jar launcher-core.jar --ui-module voxel-web.jar --port 8736 --no-open
+ * </pre>
+ */
+public final class VoxelMain {
+
+    private VoxelMain() {
+    }
+
+    public static void main(String[] args) {
+        int port = 8736;
+        boolean open = true;
+        for (int i = 0; i < args.length; i++) {
+            String arg = args[i];
+            if ("--port".equals(arg) && i + 1 < args.length) {
+                try {
+                    port = Integer.parseInt(args[++i].trim());
+                } catch (NumberFormatException ignored) {
+                    port = 8736;
+                }
+            } else if ("--no-open".equals(arg)) {
+                open = false;
+            } else if ("--help".equals(arg) || "-h".equals(arg)) {
+                usage();
+                return;
+            } else if ("--version".equals(arg)) {
+                System.out.println("voxel-web " + com.forgottenmelody.mc.MinecraftLauncher.LAUNCHER_VERSION);
+                return;
+            }
+        }
+        if (Platform.isHeadless()) {
+            open = false;
+        }
+        try {
+            com.forgottenmelody.api.Facade.get().refresh();
+        } catch (Throwable ignored) {
+            // 扫描失败也让界面起来，用户可以在设置里改目录。
+        }
+
+        WebServer server = null;
+        Exception last = null;
+        for (int attempt = 0; attempt < 12 && server == null; attempt++) {
+            try {
+                server = new WebServer(port + attempt);
+            } catch (Exception e) {
+                last = e;
+            }
+        }
+        if (server == null) {
+            System.err.println("无法监听本地端口：" + (last == null ? "未知错误" : last.getMessage()));
+            System.exit(2);
+            return;
+        }
+        server.start();
+        final WebServer running = server;
+        Runtime.getRuntime().addShutdownHook(new Thread(new Runnable() {
+            @Override
+            public void run() {
+                running.stop();
+            }
+        }, "voxel-web-stop"));
+
+        String url = "http://127.0.0.1:" + server.port() + "/";
+        System.out.println("Voxel Web 界面已启动：" + url);
+        System.out.println("（关闭页面不会退出启动器；点页面右上角 × 或按 Ctrl+C 结束）");
+        if (open && !Platform.openUrl(url)) {
+            System.out.println("没能自动打开浏览器，请手动访问上面的地址。");
+        }
+        try {
+            server.await();
+        } catch (InterruptedException ignored) {
+            Thread.currentThread().interrupt();
+        } finally {
+            server.stop();
+        }
+    }
+
+    private static void usage() {
+        System.out.println("Voxel Web —— 忘却的旋律启动器的网页界面（独立模块）");
+        System.out.println();
+        System.out.println("用法： java -jar launcher-core.jar --ui-module voxel-web.jar [选项]");
+        System.out.println();
+        System.out.println("  --port <端口>   本地监听端口（默认 8736，占用时自动 +1 重试）");
+        System.out.println("  --no-open       不自动打开浏览器");
+        System.out.println("  --help          显示本帮助");
+    }
+}

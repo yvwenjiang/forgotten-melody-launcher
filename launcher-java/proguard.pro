@@ -43,6 +43,37 @@
 -keep class com.forgottenmelody.core.Frames { *; }
 -keep class com.forgottenmelody.plugin.PluginManifest { *; }
 
+# 3.7) 独立界面模块 ABI（ui-modules/*）
+#      这些类被 rtml-tui / voxel-web 直接 import 并按原名调用。模块是**单独编译**的，
+#      不参与本次混淆；如果 core 把这些名字或成员改掉，模块加载后就会
+#      NoClassDefFoundError / NoSuchMethodError。因此把它们当作稳定 API 保留原名。
+#      两个模块共用 com.forgottenmelody.api 门面（Facade/Task/FacadeInstall/FacadeContent）。
+-keep class com.forgottenmelody.api.** { *; }
+-keep class com.forgottenmelody.mc.MinecraftLauncher { *; }
+-keep class com.forgottenmelody.mc.MinecraftLauncher$* { *; }
+-keep class com.forgottenmelody.mc.Paths { *; }
+-keep class com.forgottenmelody.mc.Isolation { *; }
+-keep class com.forgottenmelody.mc.Mods { *; }
+-keep class com.forgottenmelody.mc.Mods$* { *; }
+-keep class com.forgottenmelody.mc.DownloadSource { *; }
+-keep class com.forgottenmelody.mc.DownloadSources { *; }
+-keep class com.forgottenmelody.mc.InstanceScanner { *; }
+-keep class com.forgottenmelody.mc.InstanceScanner$* { *; }
+-keep class com.forgottenmelody.mc.AuthlibInjector { *; }
+-keep class com.forgottenmelody.auth.Account { *; }
+-keep class com.forgottenmelody.auth.Account$* { *; }
+-keep class com.forgottenmelody.auth.AccountStore { *; }
+-keep class com.forgottenmelody.auth.AuthResult { *; }
+-keep class com.forgottenmelody.config.ConfigStore { *; }
+-keep class com.forgottenmelody.util.Json { *; }
+-keep class com.forgottenmelody.util.Text { *; }
+-keep class com.forgottenmelody.util.Platform { *; }
+-keep class com.forgottenmelody.download.HttpUtil$CancelCheck { *; }
+
+# 3.8) 模块入口本身（模块 JAR 的 Main-Class；模块单独打包时也不会被改名）
+-keep class com.forgottenmelody.ui.rtml.RtmlMain { *; }
+-keep class com.forgottenmelody.ui.voxel.VoxelMain { *; }
+
 # 4) OptiFine 安装器：以子进程 `java -cp launcher.jar com.forgottenmelody.mc.OptiFineHeadless` 启动
 -keep class com.forgottenmelody.mc.OptiFineHeadless { *; }
 

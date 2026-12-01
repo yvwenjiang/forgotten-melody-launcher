@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>com.forgottenmelody</groupId>
+        <artifactId>forgotten-melody</artifactId>
+        <version>10.0.0.0</version>
+    </parent>
+
+    <artifactId>ui-modules</artifactId>
+    <packaging>pom</packaging>
+    <name>ui-modules (附加界面模块聚合)</name>
+
+    <description>
+        第三类产物：只依赖 launcher-core 的公开 API，单独编译、单独发行。
+        不含 Swing/AWT，也不引用 com.forgottenmelody.ui.*（主界面）。
+        运行时由 Boot 的 --ui-module 按类名加载，业务类仍由 core 的 classes.bin 提供。
+
+        无 Maven 时用 scripts/build-modules.sh（产物 dist/modules/*.jar）。
+    </description>
+
+    <modules>
+        <module>rtml-tui</module>
+        <module>voxel-web</module>
+    </modules>
+</project>

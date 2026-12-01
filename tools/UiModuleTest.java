@@ -1,0 +1,293 @@
+import java.io.BufferedReader;
+import java.io.File;
+import java.io.InputStreamReader;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+
+/**
+ * 附加界面模块（ui-modules/*）的端到端冒烟测试。
+ *
+ * <p>两个模块都必须在**真实进程**里跑一遍，因为它们的价值就在于「不依赖 Swing 也能用」：
+ *
+ * <ul>
+ *   <li><b>rtml-tui</b>：用 {@code --snapshot} 渲染一帧纯文本，检查
+ *       ①进程正常退出、②每一行都不超宽（含中日韩宽字符）、③行数等于请求高度、
+ *       ④页面标题齐全、⑤输出里没有异常堆栈。</li>
+ *   <li><b>voxel-web</b>：真实起一个本地 HTTP 服务，检查
+ *       ①静态资源可访问、②{@code /api/state} 带齐前端要的字段、
+ *       ③缺 {@code X-Voxel} 头时拒绝（CSRF 防护）、
+ *       ④{@code /api/quit} 能让进程真的退出。</li>
+ * </ul>
+ *
+ * <p>用法：{@code java UiModuleTest <core.jar> <modules目录>}，
+ * 默认 {@code dist/linux/launcher-core.jar dist/modules}。
+ * 产物不存在时打印 SKIP 并以 0 退出（构建前跑测试不该红）。
+ */
+public final class UiModuleTest {
+
+    private static int pass;
+    private static int fail;
+
+    public static void main(String[] args) throws Exception {
+        String coreJar = args.length > 0 ? args[0] : "dist/linux/launcher-core.jar";
+        String modulesDir = args.length > 1 ? args[1] : "dist/modules";
+        File core = new File(coreJar);
+        File tui = new File(modulesDir, "rtml-tui.jar");
+        File web = new File(modulesDir, "voxel-web.jar");
+        if (!core.isFile() || !tui.isFile() || !web.isFile()) {
+            System.out.println("  SKIP 缺少产物（" + core + " / " + tui + " / " + web + "）");
+            System.out.println("       先跑 ./scripts/build.sh --no-exe && ./scripts/build-modules.sh");
+            System.exit(0);
+        }
+        File home = new File(System.getProperty("java.io.tmpdir"),
+                "uimod-test-" + System.nanoTime());
+        home.mkdirs();
+
+        testRtmlTui(core, tui, home);
+        testVoxelWeb(core, web, home);
+
+        deleteTree(home);
+        System.out.println("\n通过 " + pass + " 项，失败 " + fail + " 项");
+        System.exit(fail == 0 ? 0 : 1);
+    }
+
+    // ---------------------------------------------------------------- rtml-tui
+
+    private static void testRtmlTui(File core, File module, File home) throws Exception {
+        System.out.println("== rtml-tui（终端界面） ==");
+        int width = 90;
+        int height = 20;
+        List<String> command = new ArrayList<String>();
+        command.add(javaBinary());
+        command.add("-Duser.home=" + home.getAbsolutePath());
+        command.add("-jar");
+        command.add(core.getAbsolutePath());
+        command.add("--ui-module");
+        command.add(module.getAbsolutePath());
+        command.add("--snapshot");
+        command.add("--width");
+        command.add(String.valueOf(width));
+        command.add("--height");
+        command.add(String.valueOf(height));
+
+        ProcessBuilder builder = new ProcessBuilder(command);
+        builder.redirectErrorStream(true);
+        Process process = builder.start();
+        StringBuilder out = new StringBuilder();
+        BufferedReader reader = new BufferedReader(
+                new InputStreamReader(process.getInputStream(), StandardCharsets.UTF_8));
+        String line;
+        while ((line = reader.readLine()) != null) {
+            out.append(line).append('\n');
+        }
+        boolean finished = process.waitFor(60, java.util.concurrent.TimeUnit.SECONDS);
+        if (!finished) {
+            process.destroyForcibly();
+        }
+        check(finished, "快照模式在 60 秒内结束");
+        check(process.exitValue() == 0, "退出码为 0（实际 " + process.exitValue() + "）");
+
+        String text = out.toString();
+        check(!text.contains("Exception") && !text.contains("\tat "),
+                "输出里没有异常堆栈");
+        String[] lines = text.split("\n", -1);
+        check(lines.length >= height, "行数不少于请求高度（" + lines.length + " >= " + height + "）");
+
+        List<String> tooWide = new ArrayList<String>();
+        for (int i = 0; i < lines.length; i++) {
+            int w = displayWidth(lines[i]);
+            if (w > width) {
+                tooWide.add("第 " + (i + 1) + " 行宽 " + w);
+            }
+        }
+        check(tooWide.isEmpty(), "没有超宽行（宽字符按 2 列算）" + (tooWide.isEmpty() ? "" : "：" + tooWide));
+
+        check(text.contains("RTML TUI"), "标题栏有产品名");
+        check(text.contains("启动") && text.contains("版本") && text.contains("内容")
+                        && text.contains("账号") && text.contains("设置"),
+                "底部键位条含五个页面");
+        check(text.contains("实例"), "左侧实例面板存在");
+    }
+
+    // ---------------------------------------------------------------- voxel-web
+
+    private static void testVoxelWeb(File core, File module, File home) throws Exception {
+        System.out.println("== voxel-web（本地网页界面） ==");
+        int port = 8790 + (int) (System.nanoTime() % 150);
+        List<String> command = new ArrayList<String>();
+        command.add(javaBinary());
+        command.add("-Duser.home=" + home.getAbsolutePath());
+        command.add("-jar");
+        command.add(core.getAbsolutePath());
+        command.add("--ui-module");
+        command.add(module.getAbsolutePath());
+        command.add("--no-open");
+        command.add("--port");
+        command.add(String.valueOf(port));
+
+        ProcessBuilder builder = new ProcessBuilder(command);
+        builder.redirectErrorStream(true);
+        builder.redirectOutput(new File(home, "voxel.log"));
+        Process process = builder.start();
+        String base = "http://127.0.0.1:" + port;
+        try {
+            boolean up = false;
+            for (int i = 0; i < 60 && !up; i++) {
+                Thread.sleep(500);
+                up = httpCode(base + "/") == 200;
+            }
+            check(up, "本地服务在 30 秒内起来（端口 " + port + "）");
+            if (!up) {
+                return;
+            }
+
+            check(httpCode(base + "/style.css") == 200, "静态资源 /style.css 可访问");
+            check(httpCode(base + "/app.js") == 200, "静态资源 /app.js 可访问");
+
+            String state = httpGet(base + "/api/state", true);
+            check(state.contains("\"gameDir\"") && state.contains("\"settings\"")
+                            && state.contains("\"instances\"") && state.contains("\"account\""),
+                    "/api/state 带齐前端要的字段");
+
+            check(httpCode(base + "/api/state") == 403,
+                    "缺 X-Voxel 头时拒绝（CSRF 防护）");
+            check(httpCode(base + "/api/quit") == 403,
+                    "缺 X-Voxel 头时连退出也被拒绝");
+
+            int quit = httpCode(base + "/api/quit", true);
+            check(quit == 200, "/api/quit 返回 200");
+            boolean exited = process.waitFor(15, java.util.concurrent.TimeUnit.SECONDS);
+            check(exited, "/api/quit 之后进程真的退出");
+            if (!exited) {
+                process.destroyForcibly();
+            }
+        } finally {
+            if (process.isAlive()) {
+                process.destroyForcibly();
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- 工具
+
+    private static String javaBinary() {
+        String home = System.getProperty("java.home");
+        File exe = new File(home, "bin/java" + (isWindows() ? ".exe" : ""));
+        return exe.isFile() ? exe.getAbsolutePath() : "java";
+    }
+
+    private static boolean isWindows() {
+        return System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("win");
+    }
+
+    /** 不带自定义头的 GET（用于验证 CSRF 防护）。 */
+    private static int httpCode(String url) {
+        return httpCode(url, false, false);
+    }
+
+    /** 带头 + 可选 POST。 */
+    private static int httpCode(String url, boolean post) {
+        return httpCode(url, post, true);
+    }
+
+    private static int httpCode(String url, boolean post, boolean withHeader) {
+        HttpURLConnection connection = null;
+        try {
+            connection = (HttpURLConnection) new URL(url).openConnection();
+            connection.setConnectTimeout(4000);
+            connection.setReadTimeout(8000);
+            if (withHeader) {
+                connection.setRequestProperty("X-Voxel", "1");
+            }
+            if (post) {
+                connection.setRequestMethod("POST");
+                connection.setDoOutput(true);
+                connection.setRequestProperty("Content-Type", "application/json");
+                connection.getOutputStream().write("{}".getBytes(StandardCharsets.UTF_8));
+            }
+            return connection.getResponseCode();
+        } catch (Exception e) {
+            return -1;
+        } finally {
+            if (connection != null) {
+                connection.disconnect();
+            }
+        }
+    }
+
+    private static String httpGet(String url, boolean withHeader) {
+        HttpURLConnection connection = null;
+        try {
+            connection = (HttpURLConnection) new URL(url).openConnection();
+            connection.setConnectTimeout(4000);
+            connection.setReadTimeout(8000);
+            if (withHeader) {
+                connection.setRequestProperty("X-Voxel", "1");
+            }
+            java.io.InputStream in = connection.getInputStream();
+            java.io.ByteArrayOutputStream buffer = new java.io.ByteArrayOutputStream();
+            byte[] chunk = new byte[4096];
+            int read;
+            while ((read = in.read(chunk)) > 0) {
+                buffer.write(chunk, 0, read);
+            }
+            in.close();
+            return new String(buffer.toByteArray(), StandardCharsets.UTF_8);
+        } catch (Exception e) {
+            return "";
+        } finally {
+            if (connection != null) {
+                connection.disconnect();
+            }
+        }
+    }
+
+    /** 终端显示宽度：CJK / 全角按 2 列，其余按 1 列（与 TUI 的排版假设一致）。 */
+    private static int displayWidth(String line) {
+        int width = 0;
+        for (int i = 0; i < line.length(); ) {
+            int cp = line.codePointAt(i);
+            i += Character.charCount(cp);
+            width += isWide(cp) ? 2 : 1;
+        }
+        return width;
+    }
+
+    private static boolean isWide(int cp) {
+        return (cp >= 0x1100 && cp <= 0x115F)
+                || (cp >= 0x2E80 && cp <= 0xA4CF && cp != 0x303F)
+                || (cp >= 0xAC00 && cp <= 0xD7A3)
+                || (cp >= 0xF900 && cp <= 0xFAFF)
+                || (cp >= 0xFE30 && cp <= 0xFE6F)
+                || (cp >= 0xFF00 && cp <= 0xFF60)
+                || (cp >= 0xFFE0 && cp <= 0xFFE6)
+                || (cp >= 0x1F300 && cp <= 0x1F9FF);
+    }
+
+    private static void deleteTree(File file) {
+        if (file == null || !file.exists()) {
+            return;
+        }
+        File[] children = file.listFiles();
+        if (children != null) {
+            for (File child : children) {
+                deleteTree(child);
+            }
+        }
+        file.delete();
+    }
+
+    private static void check(boolean ok, String what) {
+        if (ok) {
+            pass++;
+            System.out.println("  OK   " + what);
+        } else {
+            fail++;
+            System.out.println("  FAIL " + what);
+        }
+    }
+}

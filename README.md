@@ -23,6 +23,7 @@ forgotten-melody/
 │   │       ├── mc/            # 版本/启动/加载器/下载源/模组/整合包/Java 检测与校验
 │   │       ├── core/          # Engine / Dispatcher / CoreService / PluginStore
 │   │       ├── plugin/        # 插件系统（Python 子进程）/ PythonRuntime
+│   │       ├── api/           # Facade：给「附加界面模块」用的唯一入口（Task / FacadeContent / FacadeInstall）
 │   │       └── util/          # Json / Text / Digest / UiThread / Platform
 │   └── ui/                    # ── launcher-ui.jar：界面，只依赖 core
 │       ├── pom.xml            # 依赖 launcher-core + shade（合并便捷包）
@@ -47,6 +48,14 @@ forgotten-melody/
 │       ├── capi.rs            # 纯 C ABI（mcx_*）：动态库可脱离 Java 单独使用
 │       ├── downloader.rs      # Range 探测 / 分段并发下载 / 临时文件合并 / 取消
 │       └── callback.rs        # JavaVM 线程附着 + 节流进度回调
+├── docs/                      # 设计与使用文档 + 两份白皮书（原始需求）
+│   ├── 忘却的旋律启动器重制版 · 技术路线白皮书.txt
+│   ├── 插件系统与扩展模块实施白皮书.txt
+│   ├── 模块拆分.md            # core / ui 两个 JAR 的分界线与验证方式
+│   ├── 附加界面模块.md        # ui-modules：只用 core API 的第三类产物
+│   ├── 插件开发指南.md
+│   ├── 报错分析与本地AI.md
+│   └── 逆向分析报告.md
 ├── scripts/
 │   ├── compile-java.sh        # 两阶段编译：core → ui（core 的 classpath 里没有 ui）
 │   ├── packjar.py             # 打包（--blob=core|ui|both；classes.bin / ui-classes.bin）
@@ -58,7 +67,12 @@ forgotten-melody/
 │   ├── build.sh               # Linux/macOS 构建（含单文件 EXE）
 │   ├── build.ps1              # Windows 正式构建（MSVC）
 │   ├── selftest.sh            # 发布前自测（Java/Rust 测试 + 渲染 + 打包校验）
+│   ├── build-modules.sh       # 构建附加界面模块（ui-modules/* → dist/modules），build.sh 会自动调用
 │   └── login-test.sh          # 微软账号登录诊断窗口
+├── ui-modules/                # 附加界面模块（只依赖 launcher-core，单独发行）
+│   ├── pom.xml                # 聚合 POM（modules: rtml-tui, voxel-web）
+│   ├── rtml-tui/              # 终端 TUI（--ui-module rtml-tui.jar），GPL-3.0 衍生，见 COPYING
+│   └── voxel-web/             # 本地网页界面（--ui-module voxel-web.jar），MIT 衍生，见 LICENSE
 ├── tools/                     # 开发期验证工具（不随 dist 分发）
 │   ├── LoginTestWindow.java   # 微软登录诊断窗口
 │   ├── NativeCoreTest.java    # Rust 安装流水线 E2E
@@ -74,10 +88,11 @@ forgotten-melody/
 │   ├── PackTest.java          # .mrpack 整合包安装 E2E
 │   ├── PackedCheck.java       # 打包 JAR 的类完整性 / 原生库加载检查
 │   ├── PackedInstall.java     # 用打包 JAR 实跑 prepare（反射驱动）
-│   └── ScanCheck.java         # 本地已安装版本扫描/排序检查
+│   ├── ScanCheck.java         # 本地已安装版本扫描/排序检查
+│   ├── SplitTest.java         # core/ui 两个 JAR 的架构约束（core 无 Swing 等）
+│   └── UiModuleTest.java      # 附加界面模块端到端（TUI 快照 + 网页 API/CSRF/退出）
 ├── assets/original/           # 从原版 EXE 提取的图标/皮肤/横幅
-├── docs/逆向分析报告.md        # 原版启动器逆向分析与还原策略
-└── dist/                      # 最终分发物：exe + jar + dll 同目录
+└── dist/                      # 最终分发物：exe + jar + 模块 jar + dll
 ```
 
 ## 界面（重制版）
@@ -343,6 +358,51 @@ Java（含启动器下载的），可一键设默认或打开安装目录。2014
   微软雅黑等中文字体没有这个字形；改为 `RetroFrame` 里用 Java2D 画两条圆头线。
   同类风险符号一并替换：`✖/⚠/✔/✘` → `[X]/[!]/[OK]`、列表里的 `⚠` → 「（未完成）」前缀。
 
+**v10.0.0.0-beta.14：附加界面模块（终端 TUI + 本地网页）整理与调试**
+
+在 `launcher-core` 之上新增两个**独立配方**的界面，都不含 Swing/AWT，也不引用主界面：
+
+| 模块 | 形态 | 运行 |
+| --- | --- | --- |
+| `ui-modules/rtml-tui`（GPL-3.0 衍生） | 终端 TUI，ANSI 真彩，纯 Java 8 | `java -jar launcher-core.jar --ui-module rtml-tui.jar` |
+| `ui-modules/voxel-web`（MIT 衍生） | 本地网页，JDK 自带 HttpServer | `java -jar launcher-core.jar --ui-module voxel-web.jar` |
+
+两者都只通过 `core/api/Facade` 访问业务，加载方向是
+`URLClassLoader(模块.jar, parent=启动器类加载器)`——模块能看到 core，core 看不到模块。
+
+**本轮调试修掉的问题**
+
+- `rtml-tui`：主页把「生成启动脚本」的提示写成了一个孤立的 `F`（并没有这个键），
+  改为真实的 `g`；
+- `rtml-tui`：三处文案让玩家「去主界面（launcher-ui.jar）做某事」，
+  但这些事本界面自己就能做（`i` 装版本、`w` 微软登录、`v`/`p` 校验修复），已改正；
+- `rtml-tui`：没有游戏日志时状态栏显示「共 1 行」（把占位提示当成了一行），改为 0 行；
+- `pom.xml`：XML 注释里写了 `--release 8`，`--` 在 XML 注释中非法，
+  `mvn` 会直接解析失败——这是个一直存在的隐患，已修正；
+- 构建：`launch4j` 的 workdir 每次构建都重下 20 MB（网络一抖就断），已改为存在即跳过。
+
+**新增回归测试 `tools/UiModuleTest.java`（16 项）**
+
+跑真实进程，不是单元测试：
+
+- `rtml-tui`：`--snapshot` 渲染一帧 → 进程正常退出、无异常堆栈、行数达标、
+  **没有超宽行**（宽字符按 2 列算）、标题与键位条齐全；
+- `voxel-web`：真实起服务 → 静态资源可访问、`/api/state` 字段齐全、
+  **缺 `X-Voxel` 头时 403**（CSRF 防护）、`/api/quit` 后进程真的退出。
+
+另外验证了极端尺寸（30×6、200×8）不崩、宽字符对齐正常，
+以及 web 端全部 45 个 `/api/*` 路由可用（含在线搜索、加载器列表、账号新增/切换、设置保存、启动脚本）。
+
+**结构整理**
+
+- 两份白皮书移入 `docs/`（原在仓库根目录，文件名带 `#`）；
+- 清掉拆分后遗留的空目录 `launcher-java/src/` 与陈旧 `launcher-java/build/`；
+- `ui-modules` 补上 Maven 聚合 + 两个子模块 POM（无 Maven 时仍用 `build-modules.sh`）；
+- `build.sh` 自动构建模块并列出体积；`plugin-test.sh` 纳入 `UiModuleTest`。
+
+体积：EXE **838 713 B**、Linux 合计 **779 624 B**，模块 `rtml-tui` 55 024 B / `voxel-web` 60 161 B，
+仍在 1 MB 预算内（模块单独发行、单独计）。
+
 **v10.0.0.0-beta.13：界面与业务彻底分成两个 JAR**
 
 ### 1) 为什么拆
@@ -376,9 +436,10 @@ JSON-RPC 服务，也不得不带上 44 个 Swing 类。现在：
 
 - **两阶段编译**：`scripts/compile-java.sh` 先编 core、再以 core 为 classpath 编 ui。
   core 编译时 classpath 里没有 ui → **业务一旦 `import ...ui.*`，构建当场失败**。
-- **`tools/SplitTest.java`（11 项）**：检查真正发出去的 jar，把两个 blob 解出来逐类核对：
+- **`tools/SplitTest.java`（19 项）**：检查真正发出去的 jar，把两个 blob 解出来逐类核对：
   core 不含 `ui.*` 类、core 字节码里没有 `javax/swing` 或 `java/awt`、ui 只含界面类、
   ui 确实调用业务、core+ui 类集合 == 合并包、ui 清单带 `Class-Path`、
+  以及 `dist/modules/*.jar` 的 `Main-Class` / 不引用 Swing / 不夹带业务类、
   Linux 的 core jar 不含 Windows DLL。
 - **ProGuard 规则随之调整**：必须保留包名（`-keeppackagenames com.forgottenmelody.**`），
   去掉 `-repackageclasses ''`——否则类被压平到根包，就没法按 `com/forgottenmelody/ui/`
@@ -2079,6 +2140,29 @@ SAFETY_ONLY=S10 ./scripts/safety-test.sh   # 只跑单个场景
 结果，失败时停在出错的那一步；成功后把会话写入
 `~/.forgotten-melody/login-test.json`（权限 600），便于用真实账号验证启动流程。
 
+## 附加界面模块（可选）
+
+除了内置 Swing 界面，仓库还带两个**单独发行**的界面模块。它们只依赖
+`launcher-core.jar` 的公开 API，不引用 Swing/AWT，也不进 `launcher-ui.jar`：
+
+| 模块 | 形态 | 运行 |
+| --- | --- | --- |
+| `ui-modules/rtml-tui` | 终端 TUI（启动/版本/内容/账号/设置/日志，可安装、校验、修复、搜索模组） | `java -jar launcher-core.jar --ui-module rtml-tui.jar` |
+| `ui-modules/voxel-web` | 本地网页（JDK HttpServer + HTML/CSS/JS，功能与 Swing 主界面对齐） | `java -jar launcher-core.jar --ui-module voxel-web.jar` |
+
+模块 JAR 只含界面代码；业务类由 `Boot` 从 `launcher-core.jar` 的 `classes.bin`
+提供，因此部署时必须带上 core（不需要 `launcher-ui.jar`）。两个模块的功能都走
+core 里的 `com.forgottenmelody.api` 无头门面（`Facade` / `FacadeInstall` /
+`FacadeContent` / `Task`），所以**不启动 Swing 也能完成完整操作**。
+
+构建：`./scripts/build-modules.sh`，产物在 `dist/modules/`；完整
+`./scripts/build.sh` 也会自动构建。`--ui-module` 之后的参数原样传给模块
+（如 `--theme dracula`、`--port 9000 --no-open`）。
+
+模块的 `import com.forgottenmelody.ui.*` 会在编译期失败；ProGuard 的
+「独立界面模块 ABI」keep 规则保证混淆后的 core 仍能被模块按原名调用。
+详细说明见 [`docs/附加界面模块.md`](docs/附加界面模块.md)。
+
 ## 开源协议建议
 
 本项目的 Java 代码与 Rust 代码均为独立实现，只调用 Minecraft 官方公开接口、
@@ -2101,6 +2185,10 @@ Fabric/Quilt 的公开 Meta JSON、Forge/NeoForge 的官方安装器，**没有�
   发行包内只有启动器本体，不含游戏文件。
 - 若要发布到 GitHub，建议 `LICENSE` 用 Apache-2.0 全文，并在 README 顶部标注
   素材归属与「非官方、与 Mojang/Microsoft 无关」声明。
+- `ui-modules/rtml-tui` 参考了 GPL-3.0 的 RTML，按要求**该模块整体按 GPL-3.0**
+  分发（见模块内 `COPYING` / `NOTICE.md`）；`ui-modules/voxel-web` 的样式来自
+  MIT 的 Voxel Launcher，保留其 `LICENSE`。这两个模块的许可不改变主项目的
+  宽松协议，除非把模块与主程序合并成单一作品再分发。
 
 待 Windows 真机完成：
 

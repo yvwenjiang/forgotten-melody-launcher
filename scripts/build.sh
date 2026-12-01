@@ -6,6 +6,7 @@
 #
 # 产物：
 #   dist/linux/launcher.jar  dist/linux/libmc_download.so  dist/linux/run.sh
+#   dist/modules/rtml-tui.jar  dist/modules/voxel-web.jar   （附加界面模块，单独发行）
 #   dist/windows/忘却的旋律.exe           （单文件：JAR + DLL + 图标全部内嵌）
 #
 # 说明：单文件 EXE 由 Launch4j 3.50 生成（首次会自动从 Maven Central 下载到 build/launch4j）。
@@ -36,7 +37,7 @@ case "$OSTYPE" in
     *)             LIB="libmc_download.so" ;;
 esac
 
-echo "== [1/5] 构建 Rust 下载核心 =="
+echo "== [1/6] 构建 Rust 下载核心 =="
 NIGHTLY=0
 if rustup toolchain list 2>/dev/null | grep -q nightly \
         && rustup component list --toolchain nightly 2>/dev/null | grep -qE "rust-src.*\(installed\)"; then
@@ -80,7 +81,7 @@ echo "     -> dist/linux/$LIB"
 python3 "$ROOT/scripts/deflate.py" "$DIST/linux/$LIB" "$DIST/linux/$LIB.deflate"
 rm -f "$DIST/linux/$LIB"
 
-echo "== [2/5] 编译 Java（两阶段：core → ui） =="
+echo "== [2/6] 编译 Java（两阶段：core → ui） =="
 CLASSES="$BUILD/classes"
 # 先编 core（业务，classpath 里没有 ui：任何反向依赖都会编译失败），再编 ui。
 # 这是「两个 JAR」的硬约束，不是约定。
@@ -89,7 +90,7 @@ CORE_CLASSES="$BUILD/classes-core"
 UI_CLASSES="$BUILD/classes-ui"
 echo "     OK"
 
-echo "== [3/5] 混淆（ProGuard，可选） =="
+echo "== [3/6] 混淆（ProGuard，可选） =="
 # ProGuard 只做混淆（不改语义）：把类名/字段名换成短名字，classes.bin 通常小 8–10%。
 # 下载不到 ProGuard 或设置 OBFUSCATE=0 时自动跳过，产物功能一致、只是稍大。
 OBFUSCATED=""
@@ -149,7 +150,7 @@ else
 fi
 PACK_SRC="${OBFUSCATED:-$CLASSES}"
 
-echo "== [3/5] 打包两个 JAR（core + ui） =="
+echo "== [4/6] 打包两个 JAR（core + ui） =="
 # 资源（图片/皮肤）只属于界面，放 ui jar；原生下载核心放 core jar。
 RES="$BUILD/resources"
 rm -rf "$RES" && mkdir -p "$RES"
@@ -187,7 +188,10 @@ fi
 # 单文件 EXE 不再需要散落的 jar / bat
 rm -f "$DIST/windows/launcher.jar" "$DIST/windows/run.bat"
 
-echo "== [4/5] 打包单文件 EXE（JAR + DLL 全部内嵌） =="
+echo "== [5/6] 附加界面模块（ui-modules，单独发行） =="
+"$ROOT/scripts/build-modules.sh" "$CORE_CLASSES" "$DIST/modules" | sed 's/^/     /'
+
+echo "== [6/6] 打包单文件 EXE（JAR + DLL 全部内嵌） =="
 if [[ "$DO_EXE" -eq 1 ]]; then
     # 每次都重新交叉编译：否则改了 Rust 核心后 EXE 里还是上一版的旧 DLL
     # （只在 cargo-xwin 不可用且已有旧 DLL 时才复用）。
@@ -234,7 +238,7 @@ else
     echo "     已跳过（--no-exe）"
 fi
 
-echo "== [5/5] 体积校验 =="
+echo "== 体积校验 =="
 size_of() { stat -c%s "$1" 2>/dev/null || stat -f%z "$1"; }
 WIN_TOTAL=0
 LINUX_TOTAL=0
@@ -252,6 +256,11 @@ for f in "launcher-core.jar" "launcher-ui.jar" "$LIB.deflate" "run.sh"; do
         printf "%-34s %10s B\n" "dist/linux/$f" "$SZ"
     fi
 done
+if [[ -d "$DIST/modules" ]]; then
+    for m in "$DIST"/modules/*.jar; do
+        [[ -f "$m" ]] && printf "%-34s %10s B\n" "modules/$(basename "$m")" "$(size_of "$m")"
+    done
+fi
 printf "%-34s %10s B\n" "（便捷包）launcher.jar" "$(size_of "$DIST/linux/launcher.jar")"
 printf "%-34s %10s B\n" "Windows 单文件合计" "$WIN_TOTAL"
 printf "%-34s %10s B\n" "Linux 合计" "$LINUX_TOTAL"

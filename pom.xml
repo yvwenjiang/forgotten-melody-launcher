@@ -12,17 +12,19 @@
 
     <modules>
         <module>launcher-java</module>
+        <!-- 第三类产物：附加界面模块（只依赖 launcher-core，单独发行） -->
+        <module>ui-modules</module>
     </modules>
 
     <properties>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
-        <!-- 目标锁定 Java 8：JDK 9+ 下由 jdk9+ profile 追加 --release 8 -->
+        <!-- 目标锁定 Java 8：JDK 9 及以上由 jdk9+ profile 追加 release=8（见下方 profile） -->
         <maven.compiler.source>1.8</maven.compiler.source>
         <maven.compiler.target>1.8</maven.compiler.target>
     </properties>
 
     <profiles>
-        <!-- JDK 9+ 编译必须加 --release 8，否则 class 版本高于 52.0 会在 Java 8 运行时抛
+        <!-- JDK 9+ 编译必须加 release=8，否则 class 版本高于 52.0 会在 Java 8 运行时抛
              UnsupportedClassVersionError。maven-compiler-plugin 的 release 参数需要 JDK 9+。 -->
         <profile>
             <id>jdk9+</id>
