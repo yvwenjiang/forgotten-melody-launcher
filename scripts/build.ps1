@@ -63,6 +63,13 @@ if (-not $NoExe) {
     python3 (Join-Path $Root "scripts/packjar.py") (Join-Path $Root "launcher-java/ui/target/classes") `
         (Join-Path $Root "launcher-java/ui/src/main/resources") (Join-Path $Build "launcher.exe.jar") `
         "--blob=both" "--native=$(Join-Path $winNative 'mc_download.dll')"
+    # EXE 图标是原版素材，仓库里只有封装版；临时还原到 build/（不入库）
+    $exeIcon = Join-Path $Build "mclauncher.ico"
+    Push-Location $Root
+    java -cp (Join-Path $Root "launcher-java/core/target/classes") `
+        com.forgottenmelody.util.AssetCipher open `
+        (Join-Path $Root "assets/encrypted/icon.ico.enc") $exeIcon
+    Pop-Location
     $l4j = Join-Path $Build "launch4j"
     if (-not (Test-Path (Join-Path $l4j "launch4j.jar"))) {
         Write-Warning "未找到 Launch4j：先在 Git Bash / WSL 运行 scripts/get-launch4j.sh，"
@@ -72,7 +79,7 @@ if (-not $NoExe) {
         $config = $template.
             Replace("<jar>launcher.exe.jar</jar>", "<jar>$(Join-Path $Build 'launcher.exe.jar')</jar>").
             Replace("<outfile>忘却的旋律.exe</outfile>", "<outfile>$(Join-Path $Dist 'windows/忘却的旋律.exe')</outfile>").
-            Replace("<icon>assets/original/mclauncher.ico</icon>", "<icon>$(Join-Path $Root 'assets/original/mclauncher.ico')</icon>")
+            Replace("<icon>build/mclauncher.ico</icon>", "<icon>$exeIcon</icon>")
         $cfgPath = Join-Path $Build "launch4j-single.xml"
         Set-Content -Path $cfgPath -Value $config -Encoding UTF8
         $cp = "$l4j/launch4j.jar;$l4j/launch4j-core.jar;$l4j/lib/xstream.jar;$l4j/lib/xmlpull.jar;$l4j/lib/kxml2.jar"

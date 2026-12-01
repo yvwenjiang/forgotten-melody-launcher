@@ -436,7 +436,7 @@ plugin_ipc.py
 
 | 文件 | 体积 | 用途 |
 | --- | --- | --- |
-| `dist/windows/忘却的旋律.exe` | 845 112 B | 单文件 Windows 版（无需 Java 即可打开界面） |
+| `dist/windows/忘却的旋律.exe` | 845 178 B | 单文件 Windows 版（无需 Java 即可打开界面） |
 | `dist/linux/launcher-core.jar` | 330 379 B | 业务层（无界面，可 `--core-service`） |
 | `dist/linux/launcher-ui.jar` | 265 334 B | Swing 界面（需 core 同目录） |
 | `dist/linux/launcher.jar` | 589 747 B | 便捷包：core + ui 合体 |
@@ -445,8 +445,8 @@ plugin_ipc.py
 
 构建细节、体积预算、完整测试清单见 [`docs/构建与测试.md`](docs/构建与测试.md)。
 
-**测试现状：444 项断言，全绿**（单元 226 + Rust 20 + 安全 98 + 服务 11 +
-插件 7 + H5 11 + 拆分包约束 19 + 界面模块 16 + Python 运行时 29 + AI 插件 7）。
+**测试现状：446 项断言，全绿**（单元 226 + Rust 20 + 安全 98 + 服务 11 +
+插件 7 + H5 11 + 拆分包约束 19 + 界面模块 18 + Python 运行时 29 + AI 插件 7）。
 
 ---
 

@@ -10,7 +10,7 @@
 /dist/*.so
 /dist/*.dylib
 
-# 原始逆向参考二进制（保留在磁盘，不入库；资源已提取至 assets/original/）
+# 原始逆向参考二进制（保留在磁盘，不入库；素材已封装至 assets/encrypted/）
 mclauncher.exe
 *.exe
 

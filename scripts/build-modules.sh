@@ -22,6 +22,17 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 CORE_CLASSES="${1:-$ROOT/build/classes-core}"
 OUT_DIR="${2:-$ROOT/dist/modules}"
 
+# voxel-web 的品牌标记由 tools/GenBrand.java 生成（自有美术，属 LGPL）。
+# 兜一层：这两个文件被清掉过，缺了会让网页显示破图。
+BRAND_DIR="$ROOT/ui-modules/voxel-web/src/main/resources/web"
+if [[ ! -f "$BRAND_DIR/logo.png" || ! -f "$BRAND_DIR/favicon.png" ]]; then
+    echo "     生成 voxel-web 品牌标记（tools/GenBrand.java）"
+    GEN="$ROOT/build/genbrand"
+    mkdir -p "$GEN"
+    javac --release 8 -nowarn -encoding UTF-8 -d "$GEN" "$ROOT/tools/GenBrand.java"
+    java -Djava.awt.headless=true -cp "$GEN" GenBrand "$BRAND_DIR"
+fi
+
 if [[ ! -d "$CORE_CLASSES/com/forgottenmelody" ]]; then
     echo "缺少 core class 目录：$CORE_CLASSES" >&2
     echo "先运行 ./scripts/compile-java.sh build/classes --separate" >&2

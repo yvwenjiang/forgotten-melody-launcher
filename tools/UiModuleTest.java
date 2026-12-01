@@ -156,6 +156,9 @@ public final class UiModuleTest {
 
             check(httpCode(base + "/style.css") == 200, "静态资源 /style.css 可访问");
             check(httpCode(base + "/app.js") == 200, "静态资源 /app.js 可访问");
+            // 品牌标记是自有美术（tools/GenBrand.java 生成）；缺了页面会显示破图
+            check(httpCode(base + "/logo.png") == 200, "品牌标记 /logo.png 可访问");
+            check(httpCode(base + "/favicon.png") == 200, "品牌标记 /favicon.png 可访问");
 
             String state = httpGet(base + "/api/state", true);
             check(state.contains("\"gameDir\"") && state.contains("\"settings\"")
