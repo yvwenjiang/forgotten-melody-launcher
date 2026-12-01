@@ -1022,6 +1022,7 @@ public final class MainFrame extends JFrame {
         }
         lastLaunchJava = cfg.javaPath;
         lastLaunchVersion = version;
+        emitLaunchStatus("launching", version, 0, "");
         config.setVersion(version);
         config.save();
         if (cfg.instanceDir != null && !cfg.instanceDir.equals(gameDir)) {
@@ -1103,6 +1104,7 @@ public final class MainFrame extends JFrame {
                 updateRunningState(false);
                 if (stoppingGame) {
                     stoppingGame = false;
+                    emitLaunchStatus("stopped", lastLaunchVersion, code, "");
                     setStatus("已结束游戏进程", Theme.STATUS_OK);
                     log("用户结束了游戏进程（退出码 " + code + "）");
                     return;
@@ -1114,6 +1116,7 @@ public final class MainFrame extends JFrame {
                 final String exitVersion = lastLaunchVersion == null ? config.getVersion() : lastLaunchVersion;
                 final String exitJava = lastLaunchJava;
                 if (code != 0) {
+                    emitLaunchStatus("crashed", exitVersion, code, tail.toString());
                     setStatus("游戏异常退出（代码 " + code + "）", Theme.STATUS_ERROR);
                     log("游戏异常退出（代码 " + code + "），最近输出：\n" + tail);
                     String combined = tail + "\n" + readGameLog();
@@ -1146,11 +1149,38 @@ public final class MainFrame extends JFrame {
                             });
                 } else {
                     JavaMemory.recordGood(exitVersion, exitJava);
+                    emitLaunchStatus("exited", exitVersion, 0, "");
                     setStatus("游戏已退出", Theme.STATUS_OK);
                     log("游戏已退出（代码 0）");
                 }
             }
         });
+    }
+
+    /**
+     * 把游戏状态推给插件与本地服务（{@code launch.status} 事件）。
+     *
+     * <p>没有这一步，插件只能靠猜：之前的版本<b>从不发这个事件</b>，
+     * 示例插件里的 {@code launch.status} 订阅形同虚设。
+     */
+    private void emitLaunchStatus(String status, String versionId, int exitCode, String tail) {
+        try {
+            com.forgottenmelody.core.Engine engine =
+                    com.forgottenmelody.core.Bootstrap.engine(config);
+            if (engine == null) {
+                return;
+            }
+            java.util.Map<String, Object> data = new java.util.LinkedHashMap<String, Object>();
+            data.put("status", status);
+            data.put("versionId", versionId == null ? "" : versionId);
+            data.put("exitCode", exitCode);
+            if (tail != null && !tail.isEmpty()) {
+                data.put("tail", tail);
+            }
+            engine.emit("launch.status", data);
+        } catch (RuntimeException ignored) {
+            // 没人订阅时出问题不影响游戏
+        }
     }
 
     /** 读取最近的游戏日志（最多 60 KB），供报错分析使用。 */

@@ -155,7 +155,12 @@ rm -rf "$RES" && mkdir -p "$RES"
 cp -r "$ROOT/launcher-java/src/main/resources/." "$RES/" 2>/dev/null || true
 if [[ -d "$ROOT/plugins" ]]; then
     mkdir -p "$RES/plugins"
-    cp -r "$ROOT/plugins/." "$RES/plugins/"
+    # 排除 __pycache__：本地跑过测试后会留下 .pyc，既占体积又跟 Python 版本绑定
+    ( cd "$ROOT/plugins" && find . -name '__pycache__' -prune -o -type f -print0 \
+        | while IFS= read -r -d '' f; do
+            mkdir -p "$RES/plugins/$(dirname "$f")"
+            cp "$f" "$RES/plugins/$f"
+          done )
 fi
 python3 "$ROOT/scripts/packjar.py" "$PACK_SRC" "$RES" "$DIST/linux/launcher.jar"
 WIN_NATIVE="$BUILD/native-windows"

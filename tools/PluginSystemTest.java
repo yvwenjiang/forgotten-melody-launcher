@@ -43,7 +43,7 @@ public class PluginSystemTest {
         PluginStore store = new PluginStore("example-logic");
         long before = asLong(store.read("count"));
         Map<String, Object> data = new LinkedHashMap<String, Object>();
-        data.put("status", "launched");
+        data.put("status", "launching");
         data.put("versionId", "1.20.1-forge-47.4.10");
         // 插件在子线程里 subscribe：initialize 回包 ≠ 已经订阅完成。
         // 因此事件要重发到「计数变化」为止（最多 5 秒），否则首次运行必然失败。

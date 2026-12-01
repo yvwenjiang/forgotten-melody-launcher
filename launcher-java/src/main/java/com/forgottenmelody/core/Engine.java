@@ -79,8 +79,8 @@ public final class Engine {
             snapshot = new ArrayList<Dispatcher>(listeners);
         }
         for (Dispatcher dispatcher : snapshot) {
-            if (dispatcher.subscriptions().contains(type)
-                    || dispatcher.subscriptions().contains("*")) {
+            java.util.Set<String> subscriptions = dispatcher.subscriptions();
+            if (subscriptions.contains(type) || subscriptions.contains("*")) {
                 pushTo(dispatcher, frame);
             }
         }
@@ -94,6 +94,26 @@ public final class Engine {
     /** 多个传输层（本地服务 / 每个插件进程）各自注册一个推送器。 */
     private final List<Pusher> pushers =
             java.util.Collections.synchronizedList(new ArrayList<Pusher>());
+
+    /** 当前注册的会话数（诊断用：插件/服务是否真的挂上来了）。 */
+    public int listenerCount() {
+        synchronized (listeners) {
+            return listeners.size();
+        }
+    }
+
+    /** 当前会话的订阅类型（诊断用）。 */
+    public java.util.List<String> listenerSubscriptions() {
+        java.util.List<String> out = new ArrayList<String>();
+        List<Dispatcher> snapshot;
+        synchronized (listeners) {
+            snapshot = new ArrayList<Dispatcher>(listeners);
+        }
+        for (Dispatcher dispatcher : snapshot) {
+            out.add(dispatcher.subscriptions().toString());
+        }
+        return out;
+    }
 
     public void addPusher(Pusher pusher) {
         if (pusher != null && !pushers.contains(pusher)) {
@@ -376,9 +396,6 @@ public final class Engine {
                 out.put("ruleHits", com.forgottenmelody.mc.LogAnalyzer.hitIds(
                         com.forgottenmelody.mc.LogAnalyzer.analyze(text)));
                 out.put("rootCause", com.forgottenmelody.mc.LogAnalyzer.rootCauseLine(text));
-                out.put("aiAvailable", com.forgottenmelody.mc.LogAnalyzer.aiAvailable());
-                out.put("aiBackend", com.forgottenmelody.mc.LogAnalyzer.aiBackend() == null
-                        ? "" : com.forgottenmelody.mc.LogAnalyzer.aiBackend().name());
                 return out;
             }
         });

@@ -370,27 +370,36 @@ Caused by: joptsimple.MissingRequiredOptionException:
 > 导致 `jvm.out-of-memory` 等规则实际上是「正则 `OutOfMemoryError` + 标题 `, `」，
 > 永远匹配不到。现在全部还原并加了单测（内存不足、缺参数等按 id 断言）。
 
-### 3) 本地 AI 分析接口（第一版只有接口 + 一个可直接用的实现）
+### 3) 本地 AI：只留接口，接口划给插件
 
-接口 `LogAnalyzer.AiBackend`（`name()` / `available()` / `analyze(Context)`），
-配套 `Context`（瘦身日志 + 规则命中 + 版本信息）与 `AiAnswer`（结论/原因/步骤/置信度）。
-约束写死在代码里：
+启动器**不内嵌模型、不存地址、不发请求**——它只提供一份「诊断上下文」：
 
-- **只允许回环地址**：`isLoopback` 不通过就**根本不调用后端**（单测覆盖 `8.8.8.8` 被拒）；
-- **只发瘦身日志**：`digest()` 剥掉时间戳、限帧、只留异常/根因/tweak 首行；
-  22 000 字日志 → 1 320 字，提示词 1 811 字，**不含任何令牌**；
-- **失败必须回退**：任何异常 / 超时 / 离线都返回 `null`，规则结论照常显示。
+| 给谁的 | 内容 |
+| --- | --- |
+| Java 侧 `LogAnalyzer.Context` | `logDigest`（瘦身日志 1~3 KB）、`rootCause`、`ruleHits`、`mcVersion`/`loader`/`javaVersion`、`toPrompt()` |
+| 插件侧 `diagnose.digest` | 同样三件套：`{digest, chars, ruleHits[], rootCause}` |
 
-内置实现 `LogAnalyzer.LocalAi`：切到 `http://127.0.0.1:11434`（Ollama / llama.cpp / LM Studio
-的 OpenAI 兼容口），设置页「本地 AI」填地址与模型名即可，示例实测拿到结构化结论与 3 条步骤。
+用哪个模型、连哪里、要不要联网，**全部由插件决定**，设置页里也没有 AI 那一栏。
+理由：日志发去哪里是有风险的决定，应该由用户看得见、能删掉的插件来做；
+启动器只保证送出去的 `digest()` **不含令牌**（22 000 字 → 1 320 字）。
+
+官方示例 `plugins/example-ai-diag/`（7 项端到端测试）：订阅 `launch.status` →
+规则命中才 `diagnose.digest` → 问本地模型 → 结论进插件日志并落盘。
+配置就在插件自己的目录，改完下次分析即生效：
+
+```json
+{"endpoint": "http://127.0.0.1:11434", "model": "qwen2.5:7b"}
+```
 
 ### 4) 插件也能用：`diagnose.read` 能力 + 两个 JSON-RPC 方法
 
 - `diagnose.analyzeLog` → `{ok, findings[], rootCause, report}`
-- `diagnose.digest` → `{digest, chars, ruleHits[], rootCause, aiAvailable, aiBackend}`
+- `diagnose.digest` → `{digest, chars, ruleHits[], rootCause}`
 
 `instance.read` 之外单独开了只读能力 `diagnose.read`（改不了任何文件），
-第三方（含本地 AI 插件）不需要启动器 UI 就能诊断。
+第三方不需要启动器 UI 就能诊断。
+
+### 5) 顺带修掉的三个真 bug
 
 ### 5) 顺带修掉的两个真 bug
 

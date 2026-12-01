@@ -53,43 +53,21 @@ public final class LogDialog extends JDialog {
         SwingUtilities.invokeLater(() -> area.setCaretPosition(area.getDocument().getLength()));
     }
 
-    /**
-     * 分析日志并在新窗口展示结论。
-     *
-     * <p>先给规则结论（立刻可用、离线、可解释）；如果配置了本地 AI，
-     * 再在后台补一段「本地 AI 分析」——AI 不可用就当没这回事，绝不影响规则结论。
-     */
+    /** 分析日志并在新窗口展示结论（单参数版本：从当前窗口弹出结果）。 */
+    static void showAnalysis(String log) {
+        showAnalysis((Window) null, log);
+    }
+
+    /** 分析日志并在新窗口展示结论。 */
     static void showAnalysis(Window owner, String log) {
         java.util.List<LogAnalyzer.Finding> findings = LogAnalyzer.analyze(log);
         String text = LogAnalyzer.report(findings, LogAnalyzer.rootCauseLine(log));
-        final MessageDialog dialog = new MessageDialog(owner, "报错分析", text, false);
-        if (LogAnalyzer.aiAvailable()) {
-            dialog.setMessage(text + "\n\n正在请求本地 AI 分析…");
-            final String rawLog = log;
-            final java.util.List<LogAnalyzer.Finding> found = findings;
-            Thread worker = new Thread(new Runnable() {
-                @Override
-                public void run() {
-                    final LogAnalyzer.Context context = LogAnalyzer.aiContext(
-                            rawLog, found, "", "", "");
-                    final LogAnalyzer.AiAnswer answer = LogAnalyzer.analyzeWithAi(context);
-                    final String merged = answer == null ? text
-                            : text + "\n\n" + LogAnalyzer.formatAi(answer);
-                    SwingUtilities.invokeLater(new Runnable() {
-                        @Override
-                        public void run() {
-                            dialog.setMessage(merged);
-                        }
-                    });
-                }
-            }, "ai-analyze");
-            worker.setDaemon(true);
-            worker.start();
+        if (!findings.isEmpty()) {
+            // 启动器只做规则分析；更进一步的判断（本地/云端模型）由插件自己做，
+            // 插件通过 diagnose.read 能力能拿到同一份规则结论与瘦身日志。
+            text = text + "\n\n（可选）安装「本地 AI 报错分析」插件后，"
+                    + "可在插件面板里把这份结论交给本地模型继续分析。";
         }
-        dialog.setVisible(true);
-    }
-
-    private void showAnalysis(String log) {
-        showAnalysis(this, log);
+        new MessageDialog(owner, "报错分析", text, false).setVisible(true);
     }
 }

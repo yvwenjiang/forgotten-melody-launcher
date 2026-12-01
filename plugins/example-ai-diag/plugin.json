@@ -1,0 +1,10 @@
+{
+  "id": "example-ai-diag",
+  "name": "示例：本地 AI 报错分析",
+  "version": "1.0.0",
+  "core_api_version": ">=1.0.0 <2.0.0",
+  "capabilities": ["diagnose.read", "plugin.data", "event.read", "instance.read"],
+  "entry": "main.py",
+  "ui": {"type": "none"},
+  "description": "把启动器的规则诊断交给本地模型（Ollama / llama.cpp / LM Studio）继续分析；不联网、只走回环地址"
+}

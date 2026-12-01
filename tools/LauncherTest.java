@@ -972,42 +972,18 @@ public class LauncherTest {
         check(digest.contains("MissingRequiredOptionException") && digest.length() < 3000,
                 "LogAnalyzer：digest 保留根因且足够短（" + digest.length() + " 字）");
 
-        check(com.forgottenmelody.mc.LogAnalyzer.isLoopback("http://127.0.0.1:11434"),
-                "AI：回环地址被接受");
-        check(!com.forgottenmelody.mc.LogAnalyzer.isLoopback("http://10.0.0.5:11434"),
-                "AI：非回环地址被拒绝");
-        check(com.forgottenmelody.mc.LogAnalyzer.analyzeWithAi(null) == null,
-                "AI：未配置后端时返回 null（回退规则分析）");
+        // AI 能力划给插件：启动器只提供「诊断上下文」，不含任何模型或网络调用。
         com.forgottenmelody.mc.LogAnalyzer.Context ctx = com.forgottenmelody.mc.LogAnalyzer
-                .aiContext(crashLog, findings, "1.7.10", "Forge", "1.8.0_511");
-        String prompt = ctx.toPrompt(com.forgottenmelody.mc.LogAnalyzer.AI_SYSTEM_PROMPT);
-        check(prompt.contains("1.7.10") && prompt.contains("MissingRequiredOptionException"),
-                "AI：提示词带上版本与根因");
-        final boolean[] called = new boolean[1];
-        com.forgottenmelody.mc.LogAnalyzer.setAiBackend(
-                new com.forgottenmelody.mc.LogAnalyzer.AiBackend() {
-                    public String name() { return "test"; }
-                    public boolean available() { return true; }
-                    public com.forgottenmelody.mc.LogAnalyzer.AiAnswer analyze(
-                            com.forgottenmelody.mc.LogAnalyzer.Context c) {
-                        called[0] = true;
-                        com.forgottenmelody.mc.LogAnalyzer.AiAnswer a =
-                                new com.forgottenmelody.mc.LogAnalyzer.AiAnswer();
-                        a.summary = "缺少 --userProperties";
-                        return a;
-                    }
-                });
-        com.forgottenmelody.mc.LogAnalyzer.AiAnswer answer =
-                com.forgottenmelody.mc.LogAnalyzer.analyzeWithAi(ctx);
-        check(answer != null && called[0] && "test".equals(answer.backend),
-                "AI：后端可用时返回结论并标注后端名");
-        check(com.forgottenmelody.mc.LogAnalyzer.formatAi(answer).contains("本地 AI 分析"),
-                "AI：结论带「本地 AI 分析」标识");
-        ctx.endpoint = "http://8.8.8.8:11434";
-        called[0] = false;
-        check(com.forgottenmelody.mc.LogAnalyzer.analyzeWithAi(ctx) == null && !called[0],
-                "AI：非回环地址根本不会调用后端");
-        com.forgottenmelody.mc.LogAnalyzer.setAiBackend(null);
+                .context(crashLog, findings, "1.7.10", "Forge", "1.8.0_511");
+        check(ctx.logDigest.contains("MissingRequiredOptionException") && ctx.logDigest.length() < 3000,
+                "诊断上下文：digest 保留根因且足够短（" + ctx.logDigest.length() + " 字）");
+        check(ctx.ruleHits.contains("launch.missing-user-properties"),
+                "诊断上下文：带规则命中 id");
+        check(ctx.rootCause.contains("MissingRequiredOptionException"),
+                "诊断上下文：带最可疑一行");
+        String pluginPrompt = ctx.toPrompt("SYSTEM");
+        check(pluginPrompt.startsWith("SYSTEM") && pluginPrompt.contains("1.7.10"),
+                "诊断上下文：插件可直接拼出提示词");
 
         com.forgottenmelody.config.ConfigStore argConfig =
                 new com.forgottenmelody.config.ConfigStore();
@@ -1015,11 +991,8 @@ public class LauncherTest {
         check("-Dfoo=bar".equals(argConfig.getInstanceGameArgs("1.7.10"))
                         && "".equals(argConfig.getInstanceGameArgs("1.20.1")),
                 "ConfigStore：游戏参数按实例隔离");
-        argConfig.setAiEndpoint("http://127.0.0.1:11434");
-        argConfig.setAiModel("qwen2.5:7b");
-        check("http://127.0.0.1:11434".equals(argConfig.getAiEndpoint())
-                        && "qwen2.5:7b".equals(argConfig.getAiModel()),
-                "ConfigStore：本地 AI 地址与模型可持久化");
+        check("-Dfoo=bar".equals(argConfig.getInstanceGameArgs("1.7.10")),
+                "ConfigStore：游戏参数持久化后可读回");
 
         System.out.println("\n全部通过：" + passed + " 项");
     }

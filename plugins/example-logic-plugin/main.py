@@ -25,8 +25,9 @@ class LaunchCounter:
 
     def on_event(self, event):
         data = event.get("data") or {}
+        # launch.status 的状态取值见 docs/插件开发指南.md：launching / exited / crashed / stopped
         status = data.get("status") or data.get("state") or ""
-        if status not in ("launched", "running", "started"):
+        if status != "launching":
             return
         self.count += 1
         self.ipc.write_data("count", self.count)

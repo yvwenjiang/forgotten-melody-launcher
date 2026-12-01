@@ -301,53 +301,36 @@ public final class LogAnalyzer {
         return fallback;
     }
 
-    // ---------------------------------------------------------------- 本地 AI 接口
+    // ---------------------------------------------------------------- 诊断上下文（给插件用）
 
     /**
-     * 本地 AI 分析后端。
+     * 一次诊断的「可交付物」：规则命中 + 瘦身日志 + 版本信息。
      *
-     * <p>第一版<b>不内嵌模型</b>：只留一个稳定的调用点与数据结构。等本地模型
-     * （Ollama / llama.cpp / LM Studio 的 OpenAI 兼容接口）就绪后，
-     * 实现这个接口并交给 {@link #setAiBackend(AiBackend)} 即可，UI 与引擎不用改。
+     * <p>启动器<b>不内嵌任何模型</b>，也不主动调用任何外部服务。
+     * 这里只负责把「分析所需的最小信息」整理好，交给插件（本地 AI / 云端 AI / 人工工具都行）。
+     * 插件通过 JSON-RPC 的 {@code diagnose.read} 能力拿到同样的数据结构。
      *
-     * <p>约束（写进接口是为了避免以后有人把日志偷偷传上云）：
-     * <ul>
-     *   <li>{@link Context#endpoint} 必须是回环地址，非回环直接拒绝调用；</li>
-     *   <li>发送的内容只有 {@link Context#digest}（剔掉堆栈与令牌的瘦身日志）
-     *       与规则命中的 id，不含账号令牌、路径以外的任何东西；</li>
-     *   <li>任何异常都必须被吞掉并回退到规则分析结果——AI 不可用不能影响启动器。</li>
-     * </ul>
+     * <p>瘦身规则见 {@link #digest(String)}：去掉时间戳、截断栈帧、只留异常与根因。
+     * 令牌、密码不会出现在里面——所以插件即使把 digest 发给本地模型，
+     * 泄露面也只有版本号、规则 id 和异常摘要。
      */
-    public interface AiBackend {
-        /** 后端名称（用于日志与设置页显示），例如 {@code Ollama / qwen2.5:7b}。 */
-        String name();
-
-        /** 是否可用（模型是否已加载 / 服务是否在线）。 */
-        boolean available();
-
-        /**
-         * 分析一次崩溃。
-         *
-         * @param context 瘦身日志 + 规则命中 + 版本信息
-         * @return 结论文本；返回 null 或抛异常时回退到规则分析
-         */
-        AiAnswer analyze(Context context) throws Exception;
-    }
-
-    /** AI 分析输入：只含瘦身日志与元信息，不含任何凭证。 */
     public static final class Context {
-        public String endpoint = "";
+        /** 瘦身后的日志（通常 1~3 KB），可直接作为模型输入。 */
         public String logDigest = "";
+        /** 最可疑的一行（通常是 {@code Caused by}）。 */
         public String rootCause = "";
+        /** 命中的规则 id，如 {@code launch.missing-user-properties}。 */
         public java.util.List<String> ruleHits = new ArrayList<String>();
         public String mcVersion = "";
         public String loader = "";
         public String javaVersion = "";
-        public int maxChars = 3000;
 
+        /** 拼成一段给模型看的说明（启动器不调用，插件可自由改写）。 */
         public String toPrompt(String systemPrompt) {
             StringBuilder sb = new StringBuilder();
-            sb.append(systemPrompt).append("\n\n");
+            if (systemPrompt != null && !systemPrompt.isEmpty()) {
+                sb.append(systemPrompt).append("\n\n");
+            }
             sb.append("【版本】Minecraft ").append(mcVersion).append(" / ").append(loader)
                     .append(" / Java ").append(javaVersion).append('\n');
             if (!ruleHits.isEmpty()) {
@@ -361,54 +344,9 @@ public final class LogAnalyzer {
         }
     }
 
-    /** AI 结论。 */
-    public static final class AiAnswer {
-        /** 一句话结论。 */
-        public String summary = "";
-        /** 详细解释（可多行）。 */
-        public String explanation = "";
-        /** 可执行步骤。 */
-        public java.util.List<String> steps = new ArrayList<String>();
-        /** 置信度 0~1；本地小模型通常偏低，UI 用「仅供参考」提示。 */
-        public double confidence;
-        /** 产出该结论的后端名。 */
-        public String backend = "";
-    }
-
-    private static volatile AiBackend aiBackend;
-
-    /** 提示词：固定在这里，换模型不用改代码。 */
-    public static final String AI_SYSTEM_PROMPT =
-            "你是 Minecraft 启动失败排查助手。只依据给定日志作答，不要编造日志里没有的类名或模组名。"
-                    + "回答分三段：结论（一句话）、原因（不超过 3 句）、处理步骤（3~5 条，每条一行，"
-                    + "优先使用启动器已有功能：校验修复、补全模组依赖、实例设置换 Java、清理 JVM 参数）。"
-                    + "如果日志信息不足，直接说信息不足并指出还需要哪个文件（latest.log / hs_err_pid / crash-report）。";
-
-    /** 注册（或清除，传 null）本地 AI 后端。 */
-    public static void setAiBackend(AiBackend backend) {
-        aiBackend = backend;
-    }
-
-    public static AiBackend aiBackend() {
-        return aiBackend;
-    }
-
-    /** 本地 AI 是否可用（未配置 / 不在线都算不可用）。 */
-    public static boolean aiAvailable() {
-        AiBackend backend = aiBackend;
-        if (backend == null) {
-            return false;
-        }
-        try {
-            return backend.available();
-        } catch (RuntimeException e) {
-            return false;
-        }
-    }
-
-    /** 构造 AI 输入（瘦身日志 + 规则命中）。 */
-    public static Context aiContext(String log, List<Finding> findings, String mcVersion,
-                                    String loader, String javaVersion) {
+    /** 构造诊断上下文（瘦身日志 + 规则命中 + 版本信息）。 */
+    public static Context context(String log, List<Finding> findings, String mcVersion,
+                                  String loader, String javaVersion) {
         Context context = new Context();
         context.logDigest = digest(log);
         context.rootCause = rootCauseLine(log);
@@ -417,253 +355,6 @@ public final class LogAnalyzer {
         context.loader = loader == null ? "" : loader;
         context.javaVersion = javaVersion == null ? "" : javaVersion;
         return context;
-    }
-
-    /**
-     * 调本地 AI 分析；不可用或出错时返回 null（调用方继续用规则结果）。
-     *
-     * <p>只在回环地址上调用，且日志已瘦身——这两条是硬约束，不通过就不调。
-     */
-    public static AiAnswer analyzeWithAi(Context context) {
-        AiBackend backend = aiBackend;
-        if (backend == null || context == null) {
-            return null;
-        }
-        if (!isLoopback(context.endpoint)) {
-            return null;
-        }
-        try {
-            if (!backend.available()) {
-                return null;
-            }
-            AiAnswer answer = backend.analyze(context);
-            if (answer != null && answer.backend.isEmpty()) {
-                answer.backend = backend.name();
-            }
-            return answer;
-        } catch (Exception e) {
-            return null;
-        }
-    }
-
-    /** 是否本机回环地址（{@code 127.0.0.1} / {@code localhost} / {@code ::1}）。 */
-    public static boolean isLoopback(String endpoint) {
-        if (endpoint == null || endpoint.trim().isEmpty()) {
-            return true; // 本地进程调用，不涉及网络
-        }
-        String host = endpoint.trim();
-        int slash = host.indexOf("://");
-        if (slash > 0) {
-            host = host.substring(slash + 3);
-        }
-        int colon = host.lastIndexOf(':');
-        if (colon > 0 && host.indexOf(']') < colon) {
-            host = host.substring(0, colon);
-        }
-        host = host.replace("[", "").replace("]", "").toLowerCase(java.util.Locale.ROOT);
-        return host.equals("127.0.0.1") || host.equals("localhost") || host.equals("::1");
-    }
-
-    /**
-     * 本地 AI 后端的最小可用实现：任何「OpenAI 兼容 / Ollama」的本地 HTTP 服务。
-     *
-     * <p>为什么内置它：接口留了 {@link AiBackend} 之后，<b>没有实现</b>等于功能不存在，
-     * 无法验证。这里用一个 100 行左右的 HTTP 客户端把链路打通（提示词 → 请求 → 解析 → 结论），
-     * 模型换不换只影响地址与模型名，不动启动器代码。
-     *
-     * <p>安全：只允许回环地址；连接/读取超时很短（本地模型慢宁可放弃也不拖住 UI）；
-     * 任何异常都回退到规则结论。
-     */
-    public static final class LocalAi implements AiBackend {
-        private final String endpoint;
-        private final String model;
-        private final int timeoutMs;
-
-        public LocalAi(String endpoint, String model, int timeoutMs) {
-            this.endpoint = normalize(endpoint);
-            this.model = model == null ? "" : model.trim();
-            this.timeoutMs = timeoutMs <= 0 ? 20000 : timeoutMs;
-        }
-
-        private static String normalize(String endpoint) {
-            String base = endpoint == null ? "" : endpoint.trim();
-            if (base.isEmpty()) {
-                return "";
-            }
-            if (!base.startsWith("http://") && !base.startsWith("https://")) {
-                base = "http://" + base;
-            }
-            while (base.endsWith("/")) {
-                base = base.substring(0, base.length() - 1);
-            }
-            return base;
-        }
-
-        @Override
-        public String name() {
-            return "本地模型" + (model.isEmpty() ? "" : " / " + model);
-        }
-
-        @Override
-        public boolean available() {
-            // 只判断「地址合法」，不做探测：探测会在 UI 线程上卡 1~3 秒，
-            // 真正不可用时 analyze() 超时后自然回退到规则结论。
-            return !endpoint.isEmpty() && isLoopback(endpoint);
-        }
-
-        /** 主动探测服务是否在线（只在后台线程里调用，会阻塞到超时）。 */
-        public boolean ping() {
-            if (!available()) {
-                return false;
-            }
-            java.net.HttpURLConnection conn = null;
-            try {
-                conn = (java.net.HttpURLConnection) new java.net.URL(endpoint + "/v1/models")
-                        .openConnection();
-                conn.setConnectTimeout(1500);
-                conn.setReadTimeout(1500);
-                conn.setRequestMethod("GET");
-                return conn.getResponseCode() > 0;
-            } catch (Exception e) {
-                return false;
-            } finally {
-                if (conn != null) {
-                    conn.disconnect();
-                }
-            }
-        }
-
-        @Override
-        public AiAnswer analyze(Context context) throws Exception {
-            if (!available()) {
-                throw new IllegalStateException("本地 AI 地址必须是回环地址");
-            }
-            String body = "{\"model\":\"" + Json.escape(model) + "\",\"stream\":false,"
-                    + "\"messages\":[{\"role\":\"user\",\"content\":\""
-                    + Json.escape(context.toPrompt(AI_SYSTEM_PROMPT)) + "\"}]}";
-            String response = post(endpoint + "/v1/chat/completions", body);
-            if (response == null || response.isEmpty()) {
-                return null;
-            }
-            Object parsed = com.forgottenmelody.util.Json.parse(response);
-            java.util.Map<String, Object> root = com.forgottenmelody.util.Json.obj(parsed);
-            if (root == null) {
-                return null;
-            }
-            String content = "";
-            java.util.List<Object> choices = com.forgottenmelody.util.Json.list(root.get("choices"));
-            if (choices != null && !choices.isEmpty()) {
-                java.util.Map<String, Object> first = com.forgottenmelody.util.Json.obj(choices.get(0));
-                if (first != null) {
-                    java.util.Map<String, Object> message =
-                            com.forgottenmelody.util.Json.obj(first.get("message"));
-                    if (message != null) {
-                        content = com.forgottenmelody.util.Json.str(message.get("content"), "");
-                    }
-                }
-            }
-            if (content.isEmpty()) {
-                // Ollama 原生协议
-                content = com.forgottenmelody.util.Json.str(root.get("response"), "");
-            }
-            if (content.isEmpty()) {
-                return null;
-            }
-            AiAnswer answer = new AiAnswer();
-            answer.confidence = 0.5;
-            String[] lines = content.split("\\r?\\n");
-            StringBuilder explanation = new StringBuilder();
-            for (String raw : lines) {
-                String line = raw.trim();
-                if (line.isEmpty()) {
-                    continue;
-                }
-                if (line.matches("^([0-9]+[.、)]|[-*·])\\s*.*")) {
-                    answer.steps.add(line.replaceFirst("^([0-9]+[.、)]|[-*·])\\s*", ""));
-                } else if (answer.summary.isEmpty()) {
-                    answer.summary = line;
-                } else {
-                    explanation.append(explanation.length() == 0 ? "" : "\n").append(line);
-                }
-            }
-            answer.explanation = explanation.toString();
-            return answer;
-        }
-
-        private String post(String url, String body) {
-            java.net.HttpURLConnection conn = null;
-            try {
-                conn = (java.net.HttpURLConnection) new java.net.URL(url).openConnection();
-                conn.setConnectTimeout(Math.min(3000, timeoutMs));
-                conn.setReadTimeout(timeoutMs);
-                conn.setRequestMethod("POST");
-                conn.setDoOutput(true);
-                conn.setRequestProperty("Content-Type", "application/json");
-                byte[] payload = body.getBytes("UTF-8");
-                conn.getOutputStream().write(payload);
-                int code = conn.getResponseCode();
-                java.io.InputStream in = code >= 400 ? conn.getErrorStream() : conn.getInputStream();
-                if (in == null) {
-                    return "";
-                }
-                java.io.ByteArrayOutputStream buffer = new java.io.ByteArrayOutputStream();
-                byte[] chunk = new byte[8192];
-                int read;
-                while ((read = in.read(chunk)) > 0) {
-                    buffer.write(chunk, 0, read);
-                }
-                in.close();
-                return buffer.toString("UTF-8");
-            } catch (Exception e) {
-                return "";
-            } finally {
-                if (conn != null) {
-                    conn.disconnect();
-                }
-            }
-        }
-    }
-
-    /** 内部用的小工具，避免 LogAnalyzer 依赖 util.Json 的转义实现细节。 */
-    private static final class Json {
-        static String escape(String value) {
-            String json = com.forgottenmelody.util.Json.stringify(
-                    value == null ? "" : value);
-            if (json.length() < 2) {
-                return "";
-            }
-            return json.substring(1, json.length() - 1);
-        }
-    }
-
-    /** AI 结论渲染成与规则结论一致的文本。 */
-    public static String formatAi(AiAnswer answer) {
-        if (answer == null) {
-            return "";
-        }
-        StringBuilder sb = new StringBuilder();
-        sb.append("【本地 AI 分析");
-        if (answer.backend != null && !answer.backend.isEmpty()) {
-            sb.append(" · ").append(answer.backend);
-        }
-        if (answer.confidence > 0 && answer.confidence < 0.6) {
-            sb.append(" · 仅供参考");
-        }
-        sb.append("】");
-        if (answer.summary != null && !answer.summary.isEmpty()) {
-            sb.append(' ').append(answer.summary);
-        }
-        if (answer.explanation != null && !answer.explanation.isEmpty()) {
-            sb.append('\n').append(answer.explanation);
-        }
-        if (answer.steps != null) {
-            for (String step : answer.steps) {
-                if (step != null && !step.trim().isEmpty()) {
-                    sb.append("\n    → ").append(step.trim());
-                }
-            }
-        }
-        return sb.toString();
     }
 
     /** 把结论整理成可直接放进对话框的文本。 */

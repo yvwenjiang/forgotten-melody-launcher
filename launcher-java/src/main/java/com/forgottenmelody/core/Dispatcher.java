@@ -81,7 +81,11 @@ public final class Dispatcher {
 
     /** 本会话订阅的事件类型（空 = 未订阅，宿主不必推送）。 */
     public Set<String> subscriptions() {
-        return subscriptions;
+        synchronized (methods) {
+            // 读线程（推送）与插件线程（subscribe）并发访问，必须同步复制，
+            // 否则可能读到订阅前的空集合（事件就丢了）。
+            return new LinkedHashSet<String>(subscriptions);
+        }
     }
 
     public void subscribe(String type) {

@@ -127,11 +127,12 @@ class PluginIPC:
             params = payload.get("params") or {}
             event_type = params.get("type", "")
             data = params.get("data") or {}
+            # 事件回调必须放到独立线程：handler 里常常还要 call() 宿主
+            # （diagnose.digest / instance.get …），而 call() 的响应正是由
+            # 当前读线程分发的——原地调用会自己等自己，直接死锁。
             for handler in self._handlers.get(event_type, []) + self._handlers.get("*", []):
-                try:
-                    handler(params)
-                except Exception as exc:  # 插件自己的异常不能打断循环
-                    self.log("事件处理失败：%s" % exc)
+                threading.Thread(target=self._run_handler,
+                                 args=(handler, params, event_type), daemon=True).start()
             return
         if method == "plugin.initialize":
             params = payload.get("params") or {}
@@ -177,6 +178,13 @@ class PluginIPC:
                 return True
             time.sleep(0.05)
         return False
+
+    def _run_handler(self, handler, params, event_type):
+        """在独立线程里跑一个事件回调，异常只记日志。"""
+        try:
+            handler(params)
+        except Exception as exc:  # 插件自己的异常不能打断宿主
+            self.log("事件 %s 处理失败：%s" % (event_type, exc))
 
     def _reader_loop(self):
         """唯一的读取方：响应、事件、initialize、shutdown 都在这里分发。
