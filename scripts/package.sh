@@ -44,7 +44,10 @@ BUILD="$ROOT/build/pkg"
 DIST="$ROOT/dist/release"
 TC="$ROOT/build/toolchain"
 NATIVE="$ROOT/dist/native"
-SRC_ALL="$ROOT/build/classes"
+# 打包源目录：优先用 ProGuard 收缩/混淆后的产物。
+# 之前这里直接指向 build/classes（原始 javac 输出），等于**整个发行版都没做收缩**，
+# 每个包白背 45 KB 死代码，也和 build.sh 打的 jar 不是同一份字节码。
+SRC_ALL="$ROOT/build/obfuscate-out"
 
 ONLY=""
 FLAVORS="swing tui web"
@@ -115,10 +118,20 @@ native_name() {  # native_name <os> <arch> <ext>
 native_ext() { case "$1" in linux) echo so ;; windows) echo dll ;; esac; }
 
 need_core_classes() {
-    if [[ ! -d "$SRC_ALL/com/forgottenmelody" ]]; then
+    if [[ ! -d "$ROOT/build/classes/com/forgottenmelody" ]]; then
         echo "缺少编译产物，先运行：./scripts/compile-java.sh build/classes --separate" >&2
         exit 2
     fi
+    # ProGuard 产物不存在或比原始类旧 → 先跑一次混淆（只跑这一步，不动 Rust）。
+    if [[ ! -f "$SRC_ALL/com/forgottenmelody/Boot.class" ]] \
+            || [[ -n "$(find "$ROOT/build/classes" -name '*.class' -newer "$SRC_ALL/com/forgottenmelody/Boot.class" -print -quit 2>/dev/null)" ]]; then
+        echo "== 先做 ProGuard 收缩/混淆（package.sh）=="
+        if ! "$ROOT/scripts/build.sh" --obfuscate-only; then
+            echo "混淆失败，退回未收缩的类（发行物会大约 45 KB）" >&2
+            SRC_ALL="$ROOT/build/classes"
+        fi
+    fi
+    [[ -d "$SRC_ALL/com/forgottenmelody" ]] || SRC_ALL="$ROOT/build/classes"
 }
 
 # ---------------------------------------------------------------- JAR

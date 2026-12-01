@@ -40,6 +40,7 @@ DO_EXE=1
 for a in "$@"; do
     case "$a" in
         --no-exe|--skip-launch4j) DO_EXE=0 ;;
+        --obfuscate-only) OBF_ONLY=1; DO_EXE=0 ;;
     esac
 done
 
@@ -173,6 +174,16 @@ else
 fi
 PACK_SRC="${OBFUSCATED:-$CLASSES}"
 
+if [[ "${OBF_ONLY:-0}" -eq 1 ]]; then
+    # 供 scripts/package.sh 复用：只跑混淆，不继续打包。
+    if [[ -n "$OBFUSCATED" ]]; then
+        echo "== 仅混淆：产物 $OBFUSCATED =="
+        exit 0
+    fi
+    echo "混淆未成功（可能缺 ProGuard），发行包将使用未收缩的类" >&2
+    exit 3
+fi
+
 echo "== [4/6] 打包两个 JAR（core + ui） =="
 # 资源（图片/皮肤）只属于界面，放 ui jar；原生下载核心放 core jar。
 # 版本号只有一个来源：MinecraftLauncher.LAUNCHER_VERSION
@@ -215,6 +226,26 @@ mkdir -p "$WIN_NATIVE"
 if [[ -f "$DIST/windows/mc_download.dll" ]]; then
     mv -f "$DIST/windows/mc_download.dll" "$WIN_NATIVE/mc_download.dll"
 fi
+# 单文件 EXE 内嵌的 DLL：优先用 dist/native/ 里的规范产物（build-native.sh 出的，
+# 与发行包同一份二进制）。x86_64 上 **不带** build-std —— 实测该目标 build-std
+# 反而大 25%（393 216 B vs 315 392 B），和 Linux 的结论相反。
+if [[ "$DO_EXE" -eq 1 ]]; then
+    WINCANON="$ROOT/dist/native/mc_download-$L4J_VERSION-windows-x86_64.dll"
+    if [[ -f "$WINCANON" ]]; then
+        echo "     内嵌 DLL ← dist/native/$(basename "$WINCANON")"
+        cp -f "$WINCANON" "$WIN_NATIVE/mc_download.dll"
+    elif command -v cargo-xwin >/dev/null 2>&1; then
+        echo "     交叉编译 Windows DLL（cargo-xwin，不带 build-std）"
+        (cd "$ROOT/native-rust" && env -u RUSTFLAGS \
+            CARGO_TARGET_DIR="$BUILD/target-win-x64" cargo xwin build --release \
+            --target x86_64-pc-windows-msvc) >/dev/null 2>&1
+        cp -f "$BUILD/target-win-x64/x86_64-pc-windows-msvc/release/mc_download.dll" \
+            "$WIN_NATIVE/mc_download.dll" 2>/dev/null || true
+    fi
+    if [[ -f "$WIN_NATIVE/mc_download.dll" ]]; then
+        echo "     内嵌 DLL $(stat -c%s "$WIN_NATIVE/mc_download.dll") B"
+    fi
+fi
 
 # Linux/macOS 的原生库是散放的 .deflate（NativeCore 会去 jar 旁边找），
 # 所以 Linux 的 JAR 里**不放** Windows DLL——否则每个 Linux 用户白背 186 KB。
@@ -245,24 +276,9 @@ echo "== [5/6] 附加界面模块（ui-modules，单独发行） =="
 
 echo "== [6/6] 打包单文件 EXE（JAR + DLL 全部内嵌） =="
 if [[ "$DO_EXE" -eq 1 ]]; then
-    # 每次都重新交叉编译：否则改了 Rust 核心后 EXE 里还是上一版的旧 DLL
-    # （只在 cargo-xwin 不可用且已有旧 DLL 时才复用）。
-    FORCE_WIN=1
-    if [[ "$FORCE_WIN" -eq 1 ]] || [[ ! -f "$WIN_NATIVE/mc_download.dll" ]]; then
-        if command -v cargo-xwin >/dev/null 2>&1; then
-            echo "     交叉编译 Windows DLL（cargo-xwin）"
-            if [[ "$NIGHTLY" -eq 1 ]]; then
-                (cd "$NIGHTLY_CRATE" && env -u RUSTFLAGS rustup run nightly cargo-xwin build \
-                    --release --target x86_64-pc-windows-msvc -Z build-std=std,panic_abort)
-                cp "$NIGHTLY_CRATE/target/x86_64-pc-windows-msvc/release/mc_download.dll" \
-                    "$WIN_NATIVE/mc_download.dll"
-            else
-                (cd "$ROOT/native-rust" && cargo xwin build --release \
-                    --target x86_64-pc-windows-msvc)
-                cp "$ROOT/native-rust/target/x86_64-pc-windows-msvc/release/mc_download.dll" \
-                    "$WIN_NATIVE/mc_download.dll"
-            fi
-        fi
+    if [[ ! -f "$WIN_NATIVE/mc_download.dll" ]]; then
+        echo "     !!! 缺 Windows DLL，EXE 将退回不含原生核心的版本"
+        # DLL 已在步骤 [4] 之前准备好（见 WIN_NATIVE 段），这里不再重建。
     fi
     if [[ -f "$WIN_NATIVE/mc_download.dll" ]]; then
         cp -f "$MERGED" "$BUILD/launcher.exe.jar"
