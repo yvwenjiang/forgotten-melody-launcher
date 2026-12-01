@@ -20,6 +20,19 @@ import java.util.zip.InflaterInputStream;
  * <p>{@code classes.bin} 格式：重复的 {@code [u2 名称长度][名称 UTF-8][u4 数据长度][字节码]}。
  * Boot 本身、以及需要以子进程方式运行的 {@code mc.OptiFineHeadless} 仍以普通 class
  * 形式留在 jar 里。
+ *
+ * <h2>两个 JAR 的分工</h2>
+ *
+ * <ul>
+ *   <li><b>launcher-core.jar</b>：业务（{@code auth/config/core/download/mc/plugin/util}）。
+ *       带 {@code classes.bin}，可单独运行无界面模式（{@code --core-service}）。</li>
+ *   <li><b>launcher-ui.jar</b>：界面（{@code ui}）。带 {@code ui-classes.bin}，
+ *       清单里 {@code Class-Path: launcher-core.jar}。</li>
+ *   <li><b>单文件 EXE</b>：两个 blob 打进同一个 jar，行为与拆分前一模一样。</li>
+ * </ul>
+ *
+ * 因此 {@link #BLOBS} 是可选的：谁的 jar 里有就加载谁。core 单独跑时只解 core；
+ * UI 场景两个都解；这也是为什么 UI 不在 core 里出现任何符号引用。
  */
 public final class Boot {
 
@@ -47,7 +60,19 @@ public final class Boot {
             headless.getMethod("main", String[].class).invoke(null, (Object) new String[0]);
             return;
         }
-        Class<?> main = Class.forName("com.forgottenmelody.Main", true, effective);
+        // 界面入口在 launcher-ui.jar 里。core 单独跑时这里找不到，
+        // 必须给出「怎么用」而不是一句 ClassNotFoundException。
+        Class<?> main;
+        try {
+            main = Class.forName(UI_MAIN, true, effective);
+        } catch (ClassNotFoundException missing) {
+            System.err.println("这是无界面（core）发行版，没有内置界面。");
+            System.err.println("  · 只想用命令行本地服务：java -jar launcher-core.jar --core-service");
+            System.err.println("  · 需要图形界面：把 launcher-ui.jar 与 launcher-core.jar 放在同一目录，");
+            System.err.println("    然后运行 java -jar launcher-ui.jar，或直接用单文件 EXE。");
+            System.exit(2);
+            return;
+        }
         main.getMethod("main", String[].class).invoke(null, (Object) args);
     }
 
@@ -63,8 +88,13 @@ public final class Boot {
         return Boot.class.getProtectionDomain();
     }
 
-    /** 由打包脚本写入的类数据条目。 */
-    static final String BLOB = "/classes.bin";
+    /** 界面入口（在 launcher-ui.jar 里）。 */
+    private static final String UI_MAIN = "com.forgottenmelody.ui.UiMain";
+
+    /** 业务类数据条目（launcher-core.jar）。 */
+    public static final String BLOB = "classes.bin";
+    /** 界面类数据条目（launcher-ui.jar）。缺失表示这是无界面发行版。 */
+    public static final String BLOB_UI = "ui-classes.bin";
 
     /**
      * 一次性把全部类读进内存（约 1 MB）再定义。
@@ -83,9 +113,15 @@ public final class Boot {
         }
 
         private void load() {
-            InputStream raw = getParent().getResourceAsStream(BLOB.substring(1));
+            loadBlob(BLOB);
+            loadBlob(BLOB_UI);
+        }
+
+        /** 读一个 blob；不存在就跳过（无界面发行版没有 ui-classes.bin）。 */
+        private void loadBlob(String blob) {
+            InputStream raw = getParent().getResourceAsStream(blob);
             if (raw == null) {
-                raw = Boot.class.getResourceAsStream(BLOB);
+                raw = Boot.class.getResourceAsStream("/" + blob);
             }
             if (raw == null) {
                 return;

@@ -1,0 +1,140 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>com.forgottenmelody</groupId>
+        <artifactId>launcher-java</artifactId>
+        <version>10.0.0.0</version>
+    </parent>
+
+    <artifactId>launcher-ui</artifactId>
+    <packaging>jar</packaging>
+    <name>launcher-ui (界面)</name>
+
+    <description>
+        界面模块：复古 2014 Swing 界面、现代界面、各对话框、界面线程委托实现。
+        只允许依赖 launcher-core，反向依赖（core → ui）在编译期就会被拒绝。
+    </description>
+
+    <dependencies>
+        <dependency>
+            <groupId>com.forgottenmelody</groupId>
+            <artifactId>launcher-core</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+    </dependencies>
+
+    <build>
+        <finalName>launcher-ui</finalName>
+        <plugins>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-compiler-plugin</artifactId>
+                <version>3.13.0</version>
+            </plugin>
+
+            <!-- 界面 JAR 的清单：入口仍是 Boot，但需要把 core 挂在 Class-Path 上 -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-jar-plugin</artifactId>
+                <version>3.4.1</version>
+                <configuration>
+                    <archive>
+                        <manifest>
+                            <mainClass>com.forgottenmelody.Boot</mainClass>
+                            <addClasspath>true</addClasspath>
+                            <classpathPrefix></classpathPrefix>
+                        </manifest>
+                    </archive>
+                </configuration>
+            </plugin>
+
+            <!-- 供 Launch4j / 分发使用：把 core 与 ui 合成一个可直接 java -jar 的包 -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-shade-plugin</artifactId>
+                <version>3.5.3</version>
+                <executions>
+                    <execution>
+                        <phase>package</phase>
+                        <goals>
+                            <goal>shade</goal>
+                        </goals>
+                        <configuration>
+                            <createDependencyReducedPom>false</createDependencyReducedPom>
+                            <transformers>
+                                <transformer implementation="org.apache.maven.plugins.shade.resource.ManifestResourceTransformer">
+                                    <mainClass>com.forgottenmelody.Boot</mainClass>
+                                </transformer>
+                            </transformers>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
+        </plugins>
+    </build>
+
+    <profiles>
+        <!-- ProGuard 收缩与混淆（可选）。注意：包名必须保留，因为打包脚本要按
+             com/forgottenmelody/ui/ 把两个 blob 分开；规则见 proguard.pro。 -->
+        <profile>
+            <id>proguard</id>
+            <build>
+                <plugins>
+                    <plugin>
+                        <groupId>com.github.wvengen</groupId>
+                        <artifactId>proguard-maven-plugin</artifactId>
+                        <version>2.6.1</version>
+                        <executions>
+                            <execution>
+                                <phase>package</phase>
+                                <goals>
+                                    <goal>proguard</goal>
+                                </goals>
+                            </execution>
+                        </executions>
+                        <configuration>
+                            <proguardVersion>7.4.2</proguardVersion>
+                            <injar>${project.build.directory}/launcher-ui.jar</injar>
+                            <obfuscate>true</obfuscate>
+                            <proguardInclude>${project.parent.basedir}/proguard.pro</proguardInclude>
+                            <libs>
+                                <lib>${java.home}/lib/rt.jar</lib>
+                                <lib>${java.home}/lib/jce.jar</lib>
+                            </libs>
+                        </configuration>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
+
+        <!-- femtojar 再压缩（可选 PoC），必须在 ProGuard 之后 -->
+        <profile>
+            <id>femtojar</id>
+            <build>
+                <plugins>
+                    <plugin>
+                        <groupId>me.bechberger</groupId>
+                        <artifactId>femtojar</artifactId>
+                        <version>0.1.6</version>
+                        <executions>
+                            <execution>
+                                <phase>package</phase>
+                                <goals>
+                                    <goal>reencode-jars</goal>
+                                </goals>
+                            </execution>
+                        </executions>
+                        <configuration>
+                            <compressionMode>MAX</compressionMode>
+                            <bundleResources>true</bundleResources>
+                        </configuration>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
+    </profiles>
+</project>

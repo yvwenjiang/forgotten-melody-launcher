@@ -1,20 +1,20 @@
-package com.forgottenmelody;
+package com.forgottenmelody.ui;
 
 import com.forgottenmelody.config.ConfigStore;
-import com.forgottenmelody.ui.MainFrame;
-import com.forgottenmelody.ui.RetroFrame;
-import com.forgottenmelody.ui.Skin;
-import com.forgottenmelody.ui.UiScale;
 
 import javax.swing.SwingUtilities;
 import javax.swing.UIManager;
 
 /**
- * 程序入口：显式设置 Windows Classic 外观后，在 EDT 上创建主窗口。
+ * 界面层程序入口：安装界面线程委托、显式设置 Windows Classic 外观，然后在 EDT 上建主窗口。
+ *
+ * <p>这个类是<b>界面 JAR</b> 的入口。业务流程（{@code com.forgottenmelody.core} 等）
+ * 完全不知道 Swing 的存在：它们只通过 {@link com.forgottenmelody.util.UiThread}
+ * 请求「切到界面线程」，具体实现由本类在启动时注入。
  */
-public final class Main {
+public final class UiMain {
 
-    private Main() {
+    private UiMain() {
     }
 
     /**
@@ -37,6 +37,8 @@ public final class Main {
 
     public static void main(String[] args) {
         // 必须最先执行：Linux 上 Swing 不会自动跟随桌面缩放（HiDPI 屏幕下界面会只有一半大）。
+        // 业务层只认 UiThread 抽象；这里注入它的 Swing 实现
+        com.forgottenmelody.util.UiThread.setDelegate(new SwingUiThread());
         final ConfigStore config = new ConfigStore();
         UiScale.apply(config);
         // 实验开关：多进程下载（设置里手动开启，默认关闭）
@@ -64,6 +66,27 @@ public final class Main {
                 }
             }
         });
+    }
+
+    /**
+     * {@link com.forgottenmelody.util.UiThread.Delegate} 的 Swing 实现。
+     *
+     * <p>只有界面 JAR 里有这个类，core JAR 里没有——这就是两个 JAR 的分界线。
+     */
+    static final class SwingUiThread implements com.forgottenmelody.util.UiThread.Delegate {
+        @Override
+        public void run(Runnable task) {
+            if (SwingUtilities.isEventDispatchThread()) {
+                task.run();
+            } else {
+                SwingUtilities.invokeLater(task);
+            }
+        }
+
+        @Override
+        public boolean isUiThread() {
+            return SwingUtilities.isEventDispatchThread();
+        }
     }
 
     private static void installLookAndFeel() {

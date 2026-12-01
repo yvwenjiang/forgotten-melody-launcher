@@ -39,11 +39,11 @@
     </jre>
     <versionInfo>
         <fileVersion>10.0.0.0</fileVersion>
-        <txtFileVersion>10.0.0.0-beta.12</txtFileVersion>
+        <txtFileVersion>10.0.0.0-beta.13</txtFileVersion>
         <fileDescription>Forgotten Melody Launcher by DaFeiYu - fastest, smallest, strict verify</fileDescription>
         <copyright>Copyright (C) 2026 DaFeiYu (大肥鱼)</copyright>
         <productVersion>10.0.0.0</productVersion>
-        <txtProductVersion>10.0.0.0-beta.12</txtProductVersion>
+        <txtProductVersion>10.0.0.0-beta.13</txtProductVersion>
         <productName>Forgotten Melody Launcher (DaFeiYu Remake)</productName>
         <companyName>DaFeiYu</companyName>
         <internalName>forgotten-melody-by-dafeiyu</internalName>

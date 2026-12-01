@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>com.forgottenmelody</groupId>
+        <artifactId>launcher-java</artifactId>
+        <version>10.0.0.0</version>
+    </parent>
+
+    <artifactId>launcher-core</artifactId>
+    <packaging>jar</packaging>
+    <name>launcher-core (业务)</name>
+
+    <description>
+        业务模块：版本解析/下载/启动、配置、账号、插件系统、本地 JSON-RPC 服务。
+        刻意不依赖 java.desktop —— 本模块可以单独在无图形环境的 JRE 上运行
+        （java -jar launcher-core.jar --core-service）。界面通过 util.UiThread
+        抽象与本模块交互，本模块不认识 Swing。
+    </description>
+
+    <build>
+        <finalName>launcher-core</finalName>
+        <plugins>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-compiler-plugin</artifactId>
+                <version>3.13.0</version>
+            </plugin>
+            <plugin>
+                <!-- Boot 是「松散 class」，入口写在清单里 -->
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-jar-plugin</artifactId>
+                <version>3.4.1</version>
+                <configuration>
+                    <archive>
+                        <manifest>
+                            <mainClass>com.forgottenmelody.Boot</mainClass>
+                        </manifest>
+                    </archive>
+                </configuration>
+            </plugin>
+        </plugins>
+    </build>
+</project>

@@ -51,15 +51,18 @@ if ($profiles.Count -gt 0) {
 }
 if ($LASTEXITCODE -ne 0) { throw "mvn package 失败" }
 Pop-Location
-Copy-Item (Join-Path $Root "launcher-java/target/launcher.jar") (Join-Path $Dist "linux/launcher.jar") -Force
-Copy-Item (Join-Path $Root "launcher-java/target/launcher.jar") (Join-Path $Dist "windows/launcher.jar") -Force -ErrorAction SilentlyContinue
-Write-Host "     -> dist\\linux\\launcher.jar"
+# 两个模块各出一个 JAR：业务（core）+ 界面（ui）。ui 是 shade 后的合并包。
+Copy-Item (Join-Path $Root "launcher-java/core/target/launcher-core.jar") (Join-Path $Dist "linux/launcher-core.jar") -Force
+Copy-Item (Join-Path $Root "launcher-java/ui/target/launcher-ui.jar") (Join-Path $Dist "linux/launcher-ui.jar") -Force
+Copy-Item (Join-Path $Root "launcher-java/ui/target/launcher-ui.jar") (Join-Path $Dist "linux/launcher.jar") -Force
+Write-Host "     -> dist\\linux\\launcher-core.jar"
+Write-Host "     -> dist\\linux\\launcher-ui.jar"
 
 Write-Host "== [3/5] 打包单文件 EXE（JAR + DLL 内嵌） =="
 if (-not $NoExe) {
-    python3 (Join-Path $Root "scripts/packjar.py") (Join-Path $Root "launcher-java/target/classes") `
-        (Join-Path $Root "launcher-java/src/main/resources") (Join-Path $Build "launcher.exe.jar") `
-        "--native=$(Join-Path $winNative 'mc_download.dll')"
+    python3 (Join-Path $Root "scripts/packjar.py") (Join-Path $Root "launcher-java/ui/target/classes") `
+        (Join-Path $Root "launcher-java/ui/src/main/resources") (Join-Path $Build "launcher.exe.jar") `
+        "--blob=both" "--native=$(Join-Path $winNative 'mc_download.dll')"
     $l4j = Join-Path $Build "launch4j"
     if (-not (Test-Path (Join-Path $l4j "launch4j.jar"))) {
         Write-Warning "未找到 Launch4j：先在 Git Bash / WSL 运行 scripts/get-launch4j.sh，"

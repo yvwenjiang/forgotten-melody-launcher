@@ -80,12 +80,13 @@ echo "     -> dist/linux/$LIB"
 python3 "$ROOT/scripts/deflate.py" "$DIST/linux/$LIB" "$DIST/linux/$LIB.deflate"
 rm -f "$DIST/linux/$LIB"
 
-echo "== [2/5] 编译 Java（--release 8 -g:none） =="
+echo "== [2/5] 编译 Java（两阶段：core → ui） =="
 CLASSES="$BUILD/classes"
-rm -rf "$CLASSES"
-mkdir -p "$CLASSES"
-(cd "$ROOT/launcher-java/src/main/java" \
-    && javac --release 8 -g:none -encoding UTF-8 -d "$CLASSES" $(find . -name '*.java'))
+# 先编 core（业务，classpath 里没有 ui：任何反向依赖都会编译失败），再编 ui。
+# 这是「两个 JAR」的硬约束，不是约定。
+"$ROOT/scripts/compile-java.sh" "$CLASSES" --separate | sed 's/^/     /'
+CORE_CLASSES="$BUILD/classes-core"
+UI_CLASSES="$BUILD/classes-ui"
 echo "     OK"
 
 echo "== [3/5] 混淆（ProGuard，可选） =="
@@ -148,20 +149,41 @@ else
 fi
 PACK_SRC="${OBFUSCATED:-$CLASSES}"
 
-echo "== [3/5] 打包 JAR（classes.bin + 资源） =="
-# 资源目录 = 图片等静态资源。
-# 插件**不再打进 EXE**：示例插件只留在上游仓库（plugins/），
-# 首次运行时不释放、也不覆盖玩家自己的 plugins/ 目录。
-# 需要示例时从仓库复制，或在插件管理页「安装插件…」选择即可。
+echo "== [3/5] 打包两个 JAR（core + ui） =="
+# 资源（图片/皮肤）只属于界面，放 ui jar；原生下载核心放 core jar。
 RES="$BUILD/resources"
 rm -rf "$RES" && mkdir -p "$RES"
-cp -r "$ROOT/launcher-java/src/main/resources/." "$RES/" 2>/dev/null || true
-python3 "$ROOT/scripts/packjar.py" "$PACK_SRC" "$RES" "$DIST/linux/launcher.jar"
+cp -r "$ROOT/launcher-java/ui/src/main/resources/." "$RES/" 2>/dev/null || true
+EMPTY_RES="$BUILD/resources-empty"
+rm -rf "$EMPTY_RES" && mkdir -p "$EMPTY_RES"
+
 WIN_NATIVE="$BUILD/native-windows"
 mkdir -p "$WIN_NATIVE"
 if [[ -f "$DIST/windows/mc_download.dll" ]]; then
     mv -f "$DIST/windows/mc_download.dll" "$WIN_NATIVE/mc_download.dll"
 fi
+
+# Linux/macOS 的原生库是散放的 .deflate（NativeCore 会去 jar 旁边找），
+# 所以 Linux 的 JAR 里**不放** Windows DLL——否则每个 Linux 用户白背 186 KB。
+echo "     launcher-core.jar（业务，无界面，可 --core-service）"
+python3 "$ROOT/scripts/packjar.py" "$PACK_SRC" "$EMPTY_RES" "$DIST/linux/launcher-core.jar" \
+    --blob=core | sed 's/^/       /'
+echo "     launcher-ui.jar（界面，Class-Path: launcher-core.jar）"
+python3 "$ROOT/scripts/packjar.py" "$PACK_SRC" "$RES" "$DIST/linux/launcher-ui.jar" \
+    --blob=ui --class-path=launcher-core.jar | sed 's/^/       /'
+# 便捷包：两个 blob + 资源，可直接 java -jar 跑界面（仍然不含 Windows DLL）
+python3 "$ROOT/scripts/packjar.py" "$PACK_SRC" "$RES" "$DIST/linux/launcher.jar" \
+    --blob=both | sed 's/^/       /'
+
+# 单文件 EXE 需要「两个 blob + DLL」都在一个 jar 里（Launch4j 只能包一个 jar）
+MERGED="$BUILD/launcher-merged.jar"
+if [[ -f "$WIN_NATIVE/mc_download.dll" ]]; then
+    python3 "$ROOT/scripts/packjar.py" "$PACK_SRC" "$RES" "$MERGED" \
+        --blob=both "--native=$WIN_NATIVE/mc_download.dll" | sed 's/^/       /'
+else
+    cp -f "$DIST/linux/launcher.jar" "$MERGED"
+fi
+
 # 单文件 EXE 不再需要散落的 jar / bat
 rm -f "$DIST/windows/launcher.jar" "$DIST/windows/run.bat"
 
@@ -187,8 +209,7 @@ if [[ "$DO_EXE" -eq 1 ]]; then
         fi
     fi
     if [[ -f "$WIN_NATIVE/mc_download.dll" ]]; then
-        python3 "$ROOT/scripts/packjar.py" "$PACK_SRC" "$RES" "$BUILD/launcher.exe.jar" \
-            --native="$WIN_NATIVE/mc_download.dll"
+        cp -f "$MERGED" "$BUILD/launcher.exe.jar"
         "$ROOT/scripts/get-launch4j.sh"
         L4J="$BUILD/launch4j"
         sed -e "s|<jar>launcher.exe.jar</jar>|<jar>$BUILD/launcher.exe.jar</jar>|" \
@@ -222,13 +243,16 @@ if [[ -f "$DIST/windows/忘却的旋律.exe" ]]; then
     WIN_TOTAL=$((WIN_TOTAL + SZ))
     printf "%-34s %10s B\n" "dist/windows/忘却的旋律.exe" "$SZ"
 fi
-for f in "launcher.jar" "$LIB.deflate" "run.sh"; do
+# 两个 JAR 是正式产物；launcher.jar 只是「两 blob 合一」的便捷包（java -jar 直接跑），
+# 不重复计入预算，否则会看起来凭空多出一份体积。
+for f in "launcher-core.jar" "launcher-ui.jar" "$LIB.deflate" "run.sh"; do
     if [[ -f "$DIST/linux/$f" ]]; then
         SZ=$(size_of "$DIST/linux/$f")
         LINUX_TOTAL=$((LINUX_TOTAL + SZ))
         printf "%-34s %10s B\n" "dist/linux/$f" "$SZ"
     fi
 done
+printf "%-34s %10s B\n" "（便捷包）launcher.jar" "$(size_of "$DIST/linux/launcher.jar")"
 printf "%-34s %10s B\n" "Windows 单文件合计" "$WIN_TOTAL"
 printf "%-34s %10s B\n" "Linux 合计" "$LINUX_TOTAL"
 STATUS=0

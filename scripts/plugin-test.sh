@@ -14,19 +14,19 @@ CLASSES="${PLUGIN_TEST_CLASSES:-$ROOT/build/selftest-classes}"
 TOOLS="${PLUGIN_TEST_TOOLS:-$ROOT/build/plugin-test}"
 WHAT="${1:-all}"
 
-NEWEST=$(find launcher-java/src/main/java -name '*.java' -newer "$CLASSES" -print -quit 2>/dev/null || true)
+NEWEST=$(find launcher-java/core/src/main/java launcher-java/ui/src/main/java \
+    -name '*.java' -newer "$CLASSES" -print -quit 2>/dev/null || true)
 if [[ -z "$NEWEST" && -f "$CLASSES/com/forgottenmelody/core/Engine.class" ]]; then
     echo "复用已编译的类：$CLASSES"
 else
     echo "编译主程序…"
     rm -rf "$CLASSES" && mkdir -p "$CLASSES"
-    ( cd launcher-java/src/main/java && javac --release 8 -g:none -encoding UTF-8 -d "$CLASSES" \
-        $(find . -name '*.java') )
+    "$(dirname "$0")/compile-java.sh" "$CLASSES" >/dev/null
 fi
 mkdir -p "$TOOLS"
 javac --release 8 -nowarn -encoding UTF-8 -cp "$CLASSES" -d "$TOOLS" \
     tools/CoreServiceTest.java tools/PluginSystemTest.java tools/H5PluginTest.java \
-    tools/AiPluginTest.java tools/PythonRuntimeTest.java
+    tools/AiPluginTest.java tools/PythonRuntimeTest.java tools/SplitTest.java
 
 if [[ "$WHAT" == "all" || "$WHAT" == "core" ]]; then
     rm -rf /tmp/plugin-test-home-core /tmp/plugin-test-home-plugin
@@ -43,6 +43,8 @@ if [[ "$WHAT" == "all" || "$WHAT" == "plugin" ]]; then
         rm -rf /tmp/h5-plugin-home
         java -Duser.home=/tmp/h5-plugin-home -Dmelody.plugins="$ROOT/plugins" \
              -cp "$CLASSES:$TOOLS" H5PluginTest
+        echo "== 两个 JAR 的架构约束（core 无 Swing / ui 只含界面） =="
+        java -cp "$CLASSES:$TOOLS" SplitTest "$ROOT/dist/linux"
         echo "== Python 探测与自动安装 =="
         rm -rf /tmp/python-runtime-home
         java -Duser.home=/tmp/python-runtime-home -cp "$CLASSES:$TOOLS" PythonRuntimeTest

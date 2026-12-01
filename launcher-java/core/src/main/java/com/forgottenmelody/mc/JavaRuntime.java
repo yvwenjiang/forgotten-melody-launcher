@@ -169,7 +169,7 @@ public final class JavaRuntime {
      */
     public static JavaRuntime bestFor(int requiredMajor) {
         List<JavaRuntime> all = SNAPSHOT;
-        if (all.isEmpty() && !javax.swing.SwingUtilities.isEventDispatchThread()) {
+        if (all.isEmpty() && !com.forgottenmelody.util.UiThread.isUiThread()) {
             all = detectAllBlocking(20000L);
         }
         JavaRuntime best = null;
@@ -428,7 +428,7 @@ public final class JavaRuntime {
         }
         synchronized (SCAN_LOCK) {
             if (scanDone) {
-                javax.swing.SwingUtilities.invokeLater(onDone);
+                com.forgottenmelody.util.UiThread.run(onDone);
                 return;
             }
             SCAN_CALLBACKS.add(onDone);
@@ -463,7 +463,7 @@ public final class JavaRuntime {
                         SCAN_LOCK.notifyAll();
                     }
                     for (Runnable callback : callbacks) {
-                        javax.swing.SwingUtilities.invokeLater(callback);
+                        com.forgottenmelody.util.UiThread.run(callback);
                     }
                 }
             }

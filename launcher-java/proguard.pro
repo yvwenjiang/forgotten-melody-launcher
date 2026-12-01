@@ -11,7 +11,10 @@
 -dontoptimize
 -dontwarn **
 -keepattributes *
--keeppackagenames com.forgottenmelody,com.forgottenmelody.download
+# 包名保持不动：两个 JAR 按 com/forgottenmelody/ui/ 这条路径切分
+# （-repackageclasses '' 会把类压平到根包，那样就没法分了）。
+-keeppackagenames com.forgottenmelody.**
+-keepdirectories com/forgottenmelody,com/forgottenmelody/ui
 
 
 # 1) native 方法名不能被混淆（Java_... 导出符号依赖它）
@@ -24,10 +27,11 @@
 -keep class com.forgottenmelody.download.NativeCore { *; }
 -keep class com.forgottenmelody.download.NativeCore$* { *; }
 
-# 3) 程序入口：Boot 解包 classes.bin 后反射加载 Main
+# 3) 程序入口：Boot 解包 classes.bin 后反射加载界面入口 UiMain
 -keep class com.forgottenmelody.Boot { *; }
 -keep class com.forgottenmelody.Boot$* { *; }
--keep class com.forgottenmelody.Main { public static void main(java.lang.String[]); }
+# 界面入口（在 launcher-ui.jar 里，按类名反射加载，名字不能改）
+-keep class com.forgottenmelody.ui.UiMain { *; }
 
 # 3.5) 多进程下载的子进程入口：按类名从命令行启动
 -keep class com.forgottenmelody.download.BatchWorker { *; }
@@ -42,9 +46,7 @@
 # 4) OptiFine 安装器：以子进程 `java -cp launcher.jar com.forgottenmelody.mc.OptiFineHeadless` 启动
 -keep class com.forgottenmelody.mc.OptiFineHeadless { *; }
 
-# 5) 混淆强度：短类名 + 合并到默认包（Boot/Main/OptiFineHeadless 因 -keep 保留原名）
+# 5) 混淆强度：短类名（包名保留，因为要按包路径切分两个 JAR）
 -obfuscationdictionary proguard-dict.txt
 -classobfuscationdictionary proguard-dict.txt
--packageobfuscationdictionary proguard-dict.txt
--repackageclasses ''
 -dontusemixedcaseclassnames

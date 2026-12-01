@@ -11,8 +11,7 @@ rm -rf "$CLASSES" "$STAGE"
 mkdir -p "$CLASSES" "$STAGE"
 
 echo "== [1/7] 编译 Java（--release 8 -g:none） =="
-(cd "$ROOT/launcher-java/src/main/java" \
-    && javac --release 8 -g:none -encoding UTF-8 -d "$CLASSES" $(find . -name '*.java'))
+"$ROOT/scripts/compile-java.sh" "$CLASSES" | sed 's/^/     /' 
 echo "     OK"
 
 echo "== [2/7] 单元测试（JSON / 版本模型 / 启动参数） =="
@@ -26,7 +25,7 @@ echo "== [3/7] Rust 核心测试 =="
 echo "== [4/7] 打包 JAR（classes.bin + 资源） =="
 SELFTEST_RES="$ROOT/build/selftest-resources"
 rm -rf "$SELFTEST_RES" && mkdir -p "$SELFTEST_RES"
-cp -r "$ROOT/launcher-java/src/main/resources/." "$SELFTEST_RES/" 2>/dev/null || true
+cp -r "$ROOT/launcher-java/ui/src/main/resources/." "$SELFTEST_RES/" 2>/dev/null || true
 [[ -d "$ROOT/plugins" ]] && { mkdir -p "$SELFTEST_RES/plugins"; cp -r "$ROOT/plugins/." "$SELFTEST_RES/plugins/"; }
 python3 "$ROOT/scripts/packjar.py" "$CLASSES" "$SELFTEST_RES" \
     "$ROOT/build/selftest.jar"

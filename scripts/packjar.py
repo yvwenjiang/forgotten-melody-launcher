@@ -13,8 +13,18 @@ JAR 布局：
     META-INF/MANIFEST.MF        Main-Class: com.forgottenmelody.Boot
     com/forgottenmelody/Boot*.class
     com/forgottenmelody/mc/OptiFineHeadless.class
-    classes.bin                 其余全部 class（单条 deflate 流）
+    classes.bin                 业务类（单条 deflate 流）
+    ui-classes.bin              界面类（可选，UI JAR 才有）
+    native/<lib>.deflate        原生下载核心（可选）
     <resources>                 原样写入（图片等已压缩资源）
+
+两个 JAR 的产物（本项目 10.x 起）：
+    launcher-core.jar   classes.bin + Boot，可单独跑 --core-service
+    launcher-ui.jar     ui-classes.bin，清单 Class-Path: launcher-core.jar
+    单文件 EXE          两个 blob 打进同一个 jar（构建脚本合并）
+
+    --blob=core|ui|both         要打哪些 blob（默认 both）
+    --blob-name=<文件名>         自定义 blob 名（UI 用 ui-classes.bin）
 """
 
 import os
@@ -74,6 +84,22 @@ def collect_classes(classes_dir):
     return loose, packed
 
 
+def is_ui_class(rel):
+    """界面类的判定：com/forgottenmelody/ui/ 下的都算界面。
+
+    这个前缀是「两个 JAR」的唯一分界线，别的包一律是业务。
+    """
+    return rel.startswith("com/forgottenmelody/ui/")
+
+
+def partition(packed):
+    """把打包类分成 (core, ui) 两组。"""
+    core, ui = [], []
+    for rel, data in packed:
+        (ui if is_ui_class(rel) else core).append((rel, data))
+    return core, ui
+
+
 def build_blob(packed):
     chunks = []
     for path, data in packed:
@@ -116,15 +142,23 @@ def collect_native(native_path):
 def main():
     args = [a for a in sys.argv[1:] if not a.startswith("--")]
     native = None
+    blob_mode = "both"
+    class_path = ""
     for a in sys.argv[1:]:
         if a.startswith("--native="):
             native = a.split("=", 1)[1]
+        elif a.startswith("--blob="):
+            blob_mode = a.split("=", 1)[1]
+        elif a.startswith("--class-path="):
+            class_path = a.split("=", 1)[1]
     if len(args) < 3:
         print(__doc__)
         return 2
     classes_dir, resources_dir, out_jar = args[0], args[1], args[2]
     loose, packed = collect_classes(classes_dir)
-    blob = build_blob(packed)
+    core_classes, ui_classes = partition(packed)
+    core_blob = build_blob(core_classes)
+    ui_blob = build_blob(ui_classes)
     resources = collect_resources(resources_dir)
 
     # 发行文件内部的署名（jar 清单是 UTF-8，中英文都能被 `unzip -p ... MANIFEST.MF` 看到）
@@ -140,17 +174,25 @@ def main():
         # 在清单里声明本 jar 允许原生访问（Java 8–23 会忽略这个属性），
         # 让 java -jar launcher.jar 与单 EXE 都不再刷这行警告。
         "Enable-Native-Access: ALL-UNNAMED\r\n"
-        "Created-By: packjar.py\r\n\r\n"
+        + (f"Class-Path: {class_path}\r\n" if class_path else "")
+        + "Created-By: packjar.py\r\n\r\n"
     ).encode("utf-8")
 
-    payload, method = blob
     with zipfile.ZipFile(out_jar, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as jar:
         jar.writestr("META-INF/MANIFEST.MF", manifest)
-        for path, data in loose:
-            jar.writestr(path, data)
-        # classes.bin 已经是 deflate 流：ZIP_STORED 存放，避免二次压缩（Boot 用
+        # 松散类（Boot / OptiFineHeadless）只属于 core jar；界面 jar 不带，
+        # 否则同一个 Boot 会在两个 jar 里各有一份。
+        if blob_mode != "ui":
+            for path, data in loose:
+                jar.writestr(path, data)
+        # blob 已经是 deflate 流：ZIP_STORED 存放，避免二次压缩（Boot 用
         # InflaterInputStream 解它，因此 zopfli/zlib 生成的流都能直接读）。
-        jar.writestr("classes.bin", payload, compress_type=zipfile.ZIP_STORED)
+        if blob_mode in ("core", "both"):
+            payload, method = core_blob
+            jar.writestr("classes.bin", payload, compress_type=zipfile.ZIP_STORED)
+        if blob_mode in ("ui", "both"):
+            payload_ui, method_ui = ui_blob
+            jar.writestr("ui-classes.bin", payload_ui, compress_type=zipfile.ZIP_STORED)
         embedded = collect_native(native)
         if embedded is not None:
             name, data = embedded
@@ -162,7 +204,11 @@ def main():
             jar.writestr(path, data)
 
     total = os.path.getsize(out_jar)
-    print(f"classes: loose={len(loose)} packed={len(packed)} blob={len(payload)} B ({method})")
+    print(f"classes: loose={len(loose)} core={len(core_classes)} ui={len(ui_classes)}")
+    if blob_mode in ("core", "both"):
+        print(f"  classes.bin     {len(core_blob[0])} B ({core_blob[1]})")
+    if blob_mode in ("ui", "both"):
+        print(f"  ui-classes.bin  {len(ui_blob[0])} B ({ui_blob[1]})")
     print(f"resources: {len(resources)}")
     print(f"jar: {out_jar} ({total} B)")
     return 0

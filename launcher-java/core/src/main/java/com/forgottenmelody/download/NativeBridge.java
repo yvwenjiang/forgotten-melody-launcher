@@ -1,6 +1,5 @@
 package com.forgottenmelody.download;
 
-import javax.swing.SwingUtilities;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -74,7 +73,7 @@ public final class NativeBridge {
     public static void onProgress(final long handle, final long downloaded, final long total) {
         final DownloadTask task = TASKS.get(handle);
         if (task != null) {
-            SwingUtilities.invokeLater(new Runnable() {
+            com.forgottenmelody.util.UiThread.run(new Runnable() {
                 @Override
                 public void run() {
                     task.onProgress(downloaded, total);
@@ -86,7 +85,7 @@ public final class NativeBridge {
     public static void onComplete(final long handle) {
         final DownloadTask task = TASKS.get(handle);
         if (task != null) {
-            SwingUtilities.invokeLater(new Runnable() {
+            com.forgottenmelody.util.UiThread.run(new Runnable() {
                 @Override
                 public void run() {
                     task.onComplete();
@@ -98,7 +97,7 @@ public final class NativeBridge {
     public static void onError(final long handle, final String message) {
         final DownloadTask task = TASKS.get(handle);
         if (task != null) {
-            SwingUtilities.invokeLater(new Runnable() {
+            com.forgottenmelody.util.UiThread.run(new Runnable() {
                 @Override
                 public void run() {
                     task.onError(message);

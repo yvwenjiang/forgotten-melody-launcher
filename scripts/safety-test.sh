@@ -19,13 +19,13 @@ TOOLS="${SAFETY_TOOLS:-$ROOT/build/safety-tools}"
 HOMEDIR="${SAFETY_HOME:-$(mktemp -d /tmp/safety-home.XXXXXX)}"
 
 echo "== 编译主程序（已是最新则跳过）=="
-NEWEST=$(find launcher-java/src/main/java -name '*.java' -newer "$CLASSES" -print -quit 2>/dev/null || true)
+NEWEST=$(find launcher-java/core/src/main/java launcher-java/ui/src/main/java \
+    -name '*.java' -newer "$CLASSES" -print -quit 2>/dev/null || true)
 if [[ -z "$NEWEST" && -d "$CLASSES" ]]; then
     echo "     复用 $CLASSES（无改动）"
 else
     rm -rf "$CLASSES"
-    ( cd launcher-java/src/main/java && javac --release 8 -g:none -encoding UTF-8 -d "$CLASSES" \
-        $(find . -name '*.java') 2>/dev/null )
+    "$(dirname "$0")/compile-java.sh" "$CLASSES" >/dev/null
 fi
 
 echo "== 编译测试 =="

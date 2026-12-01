@@ -387,7 +387,7 @@ public final class JavaPlan {
      */
     public JavaRuntime pick(String configured) {
         List<JavaRuntime> all = JavaRuntime.snapshot();
-        if (all.isEmpty() && !javax.swing.SwingUtilities.isEventDispatchThread()) {
+        if (all.isEmpty() && !com.forgottenmelody.util.UiThread.isUiThread()) {
             all = JavaRuntime.detectAllBlocking(20000L);
         }
         if (configured != null && !configured.trim().isEmpty()) {

@@ -30,10 +30,9 @@ fi
 rm -rf "$STAGE" && mkdir -p "$STAGE/classes"
 
 echo "== 编译并打包 probe JAR =="
-(cd "$ROOT/launcher-java/src/main/java" \
-    && javac --release 8 -g:none -encoding UTF-8 -d "$STAGE/classes" $(find . -name '*.java'))
+"$ROOT/scripts/compile-java.sh" "$STAGE/classes" >/dev/null
 python3 "$ROOT/scripts/packjar.py" "$STAGE/classes" \
-    "$ROOT/launcher-java/src/main/resources" "$JAR" >/dev/null
+    "$ROOT/launcher-java/ui/src/main/resources" "$JAR" >/dev/null
 javac --release 8 -nowarn -cp "$STAGE/classes" -d "$STAGE" "$ROOT/tools/WinProbe.java"
 
 echo "== 启动 Xvfb =="

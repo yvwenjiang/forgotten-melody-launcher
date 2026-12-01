@@ -50,15 +50,15 @@ fetch "xmlpull/xmlpull/1.1.3.1/xmlpull-1.1.3.1.jar" "$DEST/lib/xmlpull.jar"
 fetch "net/sf/kxml/kxml2/2.3.0/kxml2-2.3.0.jar" "$DEST/lib/kxml2.jar"
 
 WORK_JAR="$DEST/$WORKDIR"
-fetch "net/sf/launch4j/launch4j/$VER/$WORKDIR" "$WORK_JAR"
-
+# head/ 已经解好了就别再下载一次（每次重新下 20 MB，网络一抖整个构建就断）
 if [[ ! -d "$DEST/head" ]]; then
+    fetch "net/sf/launch4j/launch4j/$VER/$WORKDIR" "$WORK_JAR"
     TMP="$(mktemp -d)"
     (cd "$TMP" && unzip -q "$WORK_JAR")
     SRC="$(find "$TMP" -maxdepth 1 -type d -name "launch4j-$VER-workdir-*" | head -1)"
     cp -r "$SRC"/* "$DEST"/
     rm -rf "$TMP"
     chmod +x "$DEST/bin/"* 2>/dev/null || true
+    rm -f "$WORK_JAR"
 fi
-rm -f "$WORK_JAR"
 echo "     Launch4j 就绪：$DEST"

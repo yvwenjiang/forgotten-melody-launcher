@@ -10,20 +10,27 @@ Java 8 Swing UI + Rust JNI 多线程分段下载核心，最终由 Launch4j 组�
 ```
 forgotten-melody/
 ├── pom.xml                    # 父 POM（模块聚合，锁定 Java 8）
-├── launcher-java/             # Java 8 Swing UI
-│   ├── pom.xml                # shade + ProGuard + femtojar 流水线
-│   ├── proguard.pro           # ProGuard 保留规则（JNI 回调、入口、native 方法）
-│   ├── src/main/resources/    # mclauncher.png / bgskin.jpg（原版资源）
-│   └── src/main/java/com/forgottenmelody/
-│       ├── Main.java          # 入口：Windows Classic L&F + EDT
-│       ├── auth/              # Account / AccountStore（正版+离线账号管理）/ MicrosoftAuth（微软设备码）
-│       ├── Boot.java          # classes.bin 解包引导（跨 class 共享压缩，JAR -35%）
-│       ├── config/ConfigStore.java      # 原版 INI 配置 mclauncher.cfg（含下载源 / 实例目录）
-│       ├── download/          # NativeBridge / NativeCore（JNI）/ DownloadTask / FileDownloader / HttpUtil
-│       ├── mc/                # 版本/启动/加载器/下载源/模组/整合包 + Java 检测/兼容/校验
-│       ├── util/Json.java     # 零依赖 JSON 解析器
-│       └── ui/                # 重制版界面：Theme / Skin / Glyphs / MainFrame / 各对话框
-│                              # 含 VersionsDialog（实例设置 / 校验修复 / OptiFine）与结束游戏
+├── launcher-java/             # Java 侧，拆成两个 Maven 模块 → 两个 JAR
+│   ├── pom.xml                # 聚合 POM（modules: core, ui）
+│   ├── proguard.pro           # ProGuard 规则（保留包名，因为要按包路径切分两个 blob）
+│   ├── core/                  # ── launcher-core.jar：业务，不含任何 Swing/AWT
+│   │   ├── pom.xml
+│   │   └── src/main/java/com/forgottenmelody/
+│   │       ├── Boot.java      # classes.bin / ui-classes.bin 双 blob 引导
+│   │       ├── auth/          # Account / AccountStore / MicrosoftAuth（设备码）
+│   │       ├── config/ConfigStore.java   # 原版 INI 配置 mclauncher.cfg
+│   │       ├── download/      # NativeBridge / NativeCore（JNI）/ FileDownloader / HttpUtil
+│   │       ├── mc/            # 版本/启动/加载器/下载源/模组/整合包/Java 检测与校验
+│   │       ├── core/          # Engine / Dispatcher / CoreService / PluginStore
+│   │       ├── plugin/        # 插件系统（Python 子进程）/ PythonRuntime
+│   │       └── util/          # Json / Text / Digest / UiThread / Platform
+│   └── ui/                    # ── launcher-ui.jar：界面，只依赖 core
+│       ├── pom.xml            # 依赖 launcher-core + shade（合并便捷包）
+│       ├── src/main/resources/# mclauncher.png / bgskin.jpg（原版资源，属于界面）
+│       └── src/main/java/com/forgottenmelody/ui/
+│           ├── UiMain.java    # 界面入口：安装 SwingUiThread 委托 + Windows Classic L&F
+│           ├── SwingUiThread  # util.UiThread.Delegate 的 Swing 实现（同文件内部类）
+│           └── …              # Theme / Skin / MainFrame / RetroFrame / 各对话框
 ├── native-rust/               # Rust 下载核心（cdylib → mc_download.dll；JNI + C ABI）
 │   ├── include/mc_download.h  # C ABI 头文件（独立发布给其它程序用）
 │   ├── examples/mcx_cli.rs    # 独立命令行工具（不依赖 Java）
@@ -41,7 +48,8 @@ forgotten-melody/
 │       ├── downloader.rs      # Range 探测 / 分段并发下载 / 临时文件合并 / 取消
 │       └── callback.rs        # JavaVM 线程附着 + 节流进度回调
 ├── scripts/
-│   ├── packjar.py             # 无 Maven 时的单 JAR 打包（classes.bin 共享压缩流 + 可选 zopfli）
+│   ├── compile-java.sh        # 两阶段编译：core → ui（core 的 classpath 里没有 ui）
+│   ├── packjar.py             # 打包（--blob=core|ui|both；classes.bin / ui-classes.bin）
 │   ├── deflate.py             # 原生库预压缩（Linux 发行版用 .so.deflate）
 │   ├── launch4j.xml           # 三文件版（EXE + JAR + DLL 同目录）
 │   ├── launch4j-single.xml    # 单文件 EXE（JAR + DLL 全部内嵌）
@@ -334,6 +342,73 @@ Java（含启动器下载的），可一键设默认或打开安装目录。2014
 - **Windows 上 2014 界面右上角的叉号不再变成方框 □**：原来用 `JLabel("✕")`（U+2715），
   微软雅黑等中文字体没有这个字形；改为 `RetroFrame` 里用 Java2D 画两条圆头线。
   同类风险符号一并替换：`✖/⚠/✔/✘` → `[X]/[!]/[OK]`、列表里的 `⚠` → 「（未完成）」前缀。
+
+**v10.0.0.0-beta.13：界面与业务彻底分成两个 JAR**
+
+### 1) 为什么拆
+
+原来 114 个类全在一个 jar 里：想换个界面得重编译整包；想在服务器上只用本地
+JSON-RPC 服务，也不得不带上 44 个 Swing 类。现在：
+
+| 产物 | 内容 | 单独能跑吗 |
+| --- | --- | --- |
+| `launcher-core.jar` | 业务（auth/config/core/download/mc/plugin/util）+ Boot | 能：`--core-service` 无头服务 |
+| `launcher-ui.jar` | 界面（ui）+ 图片资源，清单 `Class-Path: launcher-core.jar` | 需要 core 在旁边 |
+| `launcher.jar` | 两者合并的便捷包 | `java -jar launcher.jar` |
+| `忘却的旋律.exe` | 两 blob + DLL 打进一个 EXE | 双击 |
+
+### 2) 业务怎么做到不碰 Swing
+
+原先业务层散落 5 处 `javax.swing` / `java.awt`（`NativeBridge` 的进度回调、
+`JavaRuntime` 的 EDT 派发、`JavaPlan`、`Engine` 的 `GraphicsEnvironment` 与 `Desktop`）。
+全部换成两个 core 侧抽象：
+
+- **`util.UiThread`**：业务只调 `UiThread.run(task)` / `isUiThread()`；
+  界面 JAR 在启动时注入 `SwingUiThread`（内部就是 `invokeLater`）；
+  headless（`--core-service`、批量下载子进程、单测）**不注入 → 就地同步执行**。
+- **`util.Platform`**：`isHeadless()` 读系统属性/`DISPLAY` 而不加载 AWT；
+  `openUrl()` 直接调 `rundll32` / `open` / `xdg-open`，不再依赖 `java.awt.Desktop`
+  （它在精简 Linux 上本来就常抛 `UnsupportedOperationException`）。
+
+`Main.java` 变成界面侧的 `ui/UiMain.java`，第一件事就是注入界面线程委托。
+
+### 3) 这条线怎么守住（不是靠自觉）
+
+- **两阶段编译**：`scripts/compile-java.sh` 先编 core、再以 core 为 classpath 编 ui。
+  core 编译时 classpath 里没有 ui → **业务一旦 `import ...ui.*`，构建当场失败**。
+- **`tools/SplitTest.java`（11 项）**：检查真正发出去的 jar，把两个 blob 解出来逐类核对：
+  core 不含 `ui.*` 类、core 字节码里没有 `javax/swing` 或 `java/awt`、ui 只含界面类、
+  ui 确实调用业务、core+ui 类集合 == 合并包、ui 清单带 `Class-Path`、
+  Linux 的 core jar 不含 Windows DLL。
+- **ProGuard 规则随之调整**：必须保留包名（`-keeppackagenames com.forgottenmelody.**`），
+  去掉 `-repackageclasses ''`——否则类被压平到根包，就没法按 `com/forgottenmelody/ui/`
+  这条路径切分两个 blob 了。
+
+### 4) 打包与启动
+
+`packjar.py` 新增 `--blob=core|ui|both` 与 `--class-path=`，产出两个 blob：
+`classes.bin`（业务）与 `ui-classes.bin`（界面）。`Boot` 改成**双 blob 可选加载**：
+谁的 jar 里有就解谁，所以 core 单跑时不会因为找不到界面类而崩。
+
+core 单跑且没给 `--core-service` 时，会打印「这是无界面发行版」并给出两种用法，
+退出码 2（以前这里是一句 `ClassNotFoundException`）。
+
+### 5) 体积
+
+| 产物 | beta.12 | beta.13 |
+| --- | --- | --- |
+| `launcher.jar`（合并） | 523 896 B | 532 453 B |
+| `忘却的旋律.exe` | 779 310 B | 787 863 B |
+| Linux 合计 | 719 796 B | 728 776 B |
+
+拆开只多约 8.5 KB（单条压缩字典分成两条，各自仍共享），仍在 1 MB 预算内。
+
+### 6) 顺带修掉的构建缺陷
+
+`get-launch4j.sh` 每次构建都重新下载 20 MB 的 workdir jar，网络一抖整个构建就断；
+现在 `head/` 已存在就跳过下载。
+
+详细设计与「怎么换界面」见 `docs/模块拆分.md`。
 
 **v10.0.0.0-beta.12：示例插件退回上游仓库 + Python 一键安装**
 
@@ -1628,13 +1703,31 @@ Launch4j 不用安装 —— `scripts/get-launch4j.sh` 会从 Maven Central 下�
 ./scripts/build.sh --no-exe # 只出 JAR 与原生库
 ```
 
-产物：
+产物（10.0.0.0-beta.13 起 Java 侧是两个 JAR）：
 
 | 文件 | 说明 |
 |---|---|
-| `dist/windows/忘却的旋律.exe` | **单文件**：JAR（`classes.bin` + 资源）+ `mc_download.dll` + 图标全部内嵌；约 707 KB |
-| `dist/linux/launcher.jar` | Linux/macOS 用 JAR |
+| `dist/windows/忘却的旋律.exe` | **单文件**：两个 blob（`classes.bin` + `ui-classes.bin`）+ 资源 + `mc_download.dll` + 图标全部内嵌；约 770 KB |
+| `dist/linux/launcher-core.jar` | **业务 JAR**：不含任何 Swing/AWT，可单独 `--core-service`（无头服务） |
+| `dist/linux/launcher-ui.jar` | **界面 JAR**：只含 `ui.*`，清单 `Class-Path: launcher-core.jar` |
+| `dist/linux/launcher.jar` | 两者合并的便捷包（`java -jar launcher.jar` 直接跑） |
 | `dist/linux/libmc_download.so.deflate` | Linux 原生库（zlib 预压缩，运行时解到缓存目录） |
+
+编译是**两阶段**的（`scripts/compile-java.sh`：先 core，再以 core 为 classpath 编 ui），
+所以「业务反向依赖界面」会在编译期直接失败。详见 `docs/模块拆分.md`。
+
+手动编译也可以：
+
+```bash
+# 两个 JAR
+./scripts/compile-java.sh build/classes --separate
+python3 scripts/packjar.py build/classes-core build/resources-empty dist/launcher-core.jar --blob=core
+python3 scripts/packjar.py build/classes-ui   launcher-java/ui/src/main/resources \
+        dist/launcher-ui.jar --blob=ui --class-path=launcher-core.jar
+
+# 无界面跑本地服务
+java -jar dist/launcher-core.jar --core-service
+```
 
 单 EXE 的运行方式：Launch4j 把内嵌 JAR 释放到临时目录后启动，
 `NativeCore` 再从 JAR 的 `native/mc_download.dll.deflate` 释放 DLL 到

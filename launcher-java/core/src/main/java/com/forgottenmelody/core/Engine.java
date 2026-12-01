@@ -577,7 +577,7 @@ public final class Engine {
                             "只允许打开 http(s) 地址：" + url);
                 }
                 boolean opened;
-                if (java.awt.GraphicsEnvironment.isHeadless()) {
+                if (com.forgottenmelody.util.Platform.isHeadless()) {
                     opened = false;
                 } else {
                     opened = openInBrowser(url);
@@ -661,38 +661,17 @@ public final class Engine {
         return out;
     }
 
-    /** 用系统默认浏览器打开（桌面环境没有 Desktop 时尽力而为）。 */
+    /**
+     * 用系统默认浏览器打开。
+     *
+     * <p>实现搬到 {@link com.forgottenmelody.util.Platform#openUrl}：业务层不碰
+     * {@code java.awt.Desktop}，这样 core jar 才能在纯 headless JRE 上跑。
+     */
     private static boolean openInBrowser(String url) {
-        // 自测/CI：不要让一堆浏览器窗口弹出来
         if (Boolean.getBoolean("mclauncher.selftest.noui")) {
             return false;
         }
-        try {
-            if (java.awt.Desktop.isDesktopSupported()) {
-                java.awt.Desktop.Action browse = java.awt.Desktop.Action.BROWSE;
-                if (java.awt.Desktop.getDesktop().isSupported(browse)) {
-                    java.awt.Desktop.getDesktop().browse(java.net.URI.create(url));
-                    return true;
-                }
-            }
-        } catch (Throwable ignored) {
-            // 退到命令行
-        }
-        try {
-            String os = System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT);
-            ProcessBuilder builder;
-            if (os.contains("win")) {
-                builder = new ProcessBuilder("rundll32", "url.dll,FileProtocolHandler", url);
-            } else if (os.contains("mac")) {
-                builder = new ProcessBuilder("open", url);
-            } else {
-                builder = new ProcessBuilder("xdg-open", url);
-            }
-            builder.redirectErrorStream(true).start();
-            return true;
-        } catch (Exception e) {
-            return false;
-        }
+        return com.forgottenmelody.util.Platform.openUrl(url);
     }
 
     private File modsDir(String versionId) {
