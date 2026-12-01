@@ -149,19 +149,13 @@ fi
 PACK_SRC="${OBFUSCATED:-$CLASSES}"
 
 echo "== [3/5] 打包 JAR（classes.bin + 资源） =="
-# 资源目录 = 图片等静态资源 + plugins/ 示例（首次运行时释放到数据目录）
+# 资源目录 = 图片等静态资源。
+# 插件**不再打进 EXE**：示例插件只留在上游仓库（plugins/），
+# 首次运行时不释放、也不覆盖玩家自己的 plugins/ 目录。
+# 需要示例时从仓库复制，或在插件管理页「安装插件…」选择即可。
 RES="$BUILD/resources"
 rm -rf "$RES" && mkdir -p "$RES"
 cp -r "$ROOT/launcher-java/src/main/resources/." "$RES/" 2>/dev/null || true
-if [[ -d "$ROOT/plugins" ]]; then
-    mkdir -p "$RES/plugins"
-    # 排除 __pycache__：本地跑过测试后会留下 .pyc，既占体积又跟 Python 版本绑定
-    ( cd "$ROOT/plugins" && find . -name '__pycache__' -prune -o -type f -print0 \
-        | while IFS= read -r -d '' f; do
-            mkdir -p "$RES/plugins/$(dirname "$f")"
-            cp "$f" "$RES/plugins/$f"
-          done )
-fi
 python3 "$ROOT/scripts/packjar.py" "$PACK_SRC" "$RES" "$DIST/linux/launcher.jar"
 WIN_NATIVE="$BUILD/native-windows"
 mkdir -p "$WIN_NATIVE"

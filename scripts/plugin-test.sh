@@ -26,7 +26,7 @@ fi
 mkdir -p "$TOOLS"
 javac --release 8 -nowarn -encoding UTF-8 -cp "$CLASSES" -d "$TOOLS" \
     tools/CoreServiceTest.java tools/PluginSystemTest.java tools/H5PluginTest.java \
-    tools/AiPluginTest.java
+    tools/AiPluginTest.java tools/PythonRuntimeTest.java
 
 if [[ "$WHAT" == "all" || "$WHAT" == "core" ]]; then
     rm -rf /tmp/plugin-test-home-core /tmp/plugin-test-home-plugin
@@ -43,6 +43,9 @@ if [[ "$WHAT" == "all" || "$WHAT" == "plugin" ]]; then
         rm -rf /tmp/h5-plugin-home
         java -Duser.home=/tmp/h5-plugin-home -Dmelody.plugins="$ROOT/plugins" \
              -cp "$CLASSES:$TOOLS" H5PluginTest
+        echo "== Python 探测与自动安装 =="
+        rm -rf /tmp/python-runtime-home
+        java -Duser.home=/tmp/python-runtime-home -cp "$CLASSES:$TOOLS" PythonRuntimeTest
         echo "== 本地 AI 分析插件（diagnose.read 端到端） =="
         rm -rf /tmp/ai-plugin-home
         java -Duser.home=/tmp/ai-plugin-home -Dmelody.plugins="$ROOT/plugins" \

@@ -335,6 +335,48 @@ Java（含启动器下载的），可一键设默认或打开安装目录。2014
   微软雅黑等中文字体没有这个字形；改为 `RetroFrame` 里用 Java2D 画两条圆头线。
   同类风险符号一并替换：`✖/⚠/✔/✘` → `[X]/[!]/[OK]`、列表里的 `⚠` → 「（未完成）」前缀。
 
+**v10.0.0.0-beta.12：示例插件退回上游仓库 + Python 一键安装**
+
+### 1) 插件不再打进 EXE
+
+之前 `build.sh` 会把 `plugins/` 整个塞进 JAR，首次运行时释放到数据目录。
+问题有三个：EXE 白背 30 KB；玩家把示例删了下次启动又冒出来；示例里的 bug 修了要重发版本。
+现在：
+
+- `build.sh` 只打 `launcher-java/src/main/resources/`，**完全不碰 `plugins/`**；
+- `Bootstrap.seedExamples()` 整段删除，启动器**不再写入**插件目录；
+- 示例插件只留在上游仓库 `plugins/`，需要时复制，或开发时
+  `-Dmelody.plugins=<仓库路径>` 直接指向；
+- 体积：EXE **793 532 → 779 306 B**，Linux 合计 **734 021 → 719 796 B**。
+
+### 2) 找不到 Python 时能一键装
+
+插件是 Python 程序，之前没装 Python 就只剩一句「找不到 Python」。现在：
+
+- **Windows**：插件管理页 / 启动设置里点「安装 Python」→ 下载 python-build-standalone
+  便携包（约 36 MB）→ 解压到 `%USERPROFILE%\.forgotten-melody\runtime\python`。
+  **不写注册表、不改 PATH**，只有插件子进程使用它；
+- **Linux / macOS**：不自动装（发行版包管理器才管得对），按钮弹出对应命令；
+- 查找顺序：玩家手填路径 → 启动器自己装的 → 系统 `python3`/`python`/`py`；
+- 下载两源回退（ghproxy → GitHub），**比对官方 `.sha256`**，不一致直接中止；
+  校验值取不到时降级安装，但结果里明确写「本次未做完整性校验」；
+- 装完自动回填配置并拉起插件，玩家不用再点「启动全部」；
+- 卸载 = 删掉 `runtime/python` 目录，不碰系统 Python。
+
+新增 `plugin/PythonRuntime.java`（探测/下载/校验/解压/卸载）与
+`ui/PythonInstaller.java`（两个入口共用的确认+进度+回填流程，避免只改一处）。
+
+### 3) 测试
+
+新增 `PythonRuntimeTest` **29 项**：安装目录位置、解释器探测（有效/无效/空/null）、
+配置优先级与回退、`sha256` 算法（空文件公认值）、解压、Windows 两层目录查找、
+`uninstall` 只删自己的目录、非 Windows 不支持自动安装。
+全套：LauncherTest 226 + Rust 20 + Safety 98 + CoreService 11 + Plugin 7 + H5 11 +
+AiPlugin 7 + PythonRuntime 29，`test-all.sh` 约 56 s。
+
+> 注意：**真机下载未验证**。本机 GitHub release 不可达，`install()` 的下载环节
+> 只按结构做了代码审查，Windows 上需要实测一次。
+
 **v10.0.0.0-beta.10：按真实崩溃日志修「报错修复」，并留出本地 AI 分析接口**
 
 ### 1) 从日志里找到的真根因（不是 Forge 的 `ExitTrappedException`）

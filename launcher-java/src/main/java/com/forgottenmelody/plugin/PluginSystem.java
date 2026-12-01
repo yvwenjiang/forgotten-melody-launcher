@@ -227,7 +227,8 @@ public final class PluginSystem {
         plugins.addAll(scan());
         loadDisabled();
         if (!plugins.isEmpty() && python.isEmpty()) {
-            python = detectPython();
+            // 先看启动器自己装的便携版，再看系统里的 Python
+            python = PythonRuntime.resolve("");
         }
         int started = 0;
         for (PluginProcess plugin : plugins) {
@@ -240,7 +241,7 @@ public final class PluginSystem {
                 continue;
             }
             if (python.isEmpty()) {
-                plugin.log("找不到 Python（设置里可以指定解释器路径）");
+                plugin.log("找不到 Python：" + PythonRuntime.installHint());
                 continue;
             }
             plugin.start(engine, python, this.endpoint);

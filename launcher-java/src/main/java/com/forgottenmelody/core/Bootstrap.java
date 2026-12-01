@@ -61,7 +61,6 @@ public final class Bootstrap {
         }
         engine = new Engine(config);
         lastError = "";
-        seedExamples(config);
         if (config.getCoreServiceEnabled()) {
             try {
                 service = CoreService.startConfigured(engine, config);
@@ -121,64 +120,6 @@ public final class Bootstrap {
             return "已停止本地服务";
         }
         return "本地服务未运行";
-    }
-
-    /**
-     * 首次运行时把内置示例插件释放到 {@code plugins/}。
-     *
-     * <p>单文件 EXE 里没有可写的 plugins 目录，所以示例（含 Python SDK）
-     * 以资源形式打包，这里按「不存在才写」释放；
-     * 已经存在的文件一律不覆盖（玩家改过就保留玩家的）。
-     */
-    public static void seedExamples(ConfigStore config) {
-        String[] files = {
-                "plugin_ipc.py",
-                "example-logic-plugin/plugin.json",
-                "example-logic-plugin/main.py",
-                "example-ui-plugin/plugin.json",
-                "example-ui-plugin/main.py",
-                "example-h5-plugin/plugin.json",
-                "example-h5-plugin/main.py",
-                "example-h5-plugin/web/index.html",
-                "example-h5-plugin/web/style.css",
-                "example-h5-plugin/web/app.js",
-                "example-ai-diag/plugin.json",
-                "example-ai-diag/main.py"
-        };
-        File base = new File(config.getPluginDir());
-        if (!base.isAbsolute()) {
-            base = new File(Paths.root(), base.getPath());
-        }
-        base.mkdirs();
-        for (String relative : files) {
-            File target = new File(base, relative);
-            if (target.isFile()) {
-                continue;
-            }
-            java.io.InputStream in = Bootstrap.class
-                    .getResourceAsStream("/plugins/" + relative);
-            if (in == null) {
-                return;
-            }
-            try {
-                target.getParentFile().mkdirs();
-                java.io.OutputStream out = new java.io.FileOutputStream(target);
-                byte[] buffer = new byte[8192];
-                int read;
-                while ((read = in.read(buffer)) > 0) {
-                    out.write(buffer, 0, read);
-                }
-                out.close();
-            } catch (Exception ignored) {
-                // 释放失败不影响运行
-            } finally {
-                try {
-                    in.close();
-                } catch (Exception ignored) {
-                    // 忽略
-                }
-            }
-        }
     }
 
     /** 只停插件，不动本地服务。 */

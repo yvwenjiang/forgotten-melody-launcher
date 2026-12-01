@@ -71,6 +71,8 @@ public final class SettingsDialog extends JDialog {
     /** 附加模块：本地服务 / Python 插件（白皮书第 6 章）。 */
     private final javax.swing.JCheckBox serviceBox =
             new javax.swing.JCheckBox("启用本地服务（JSON-RPC，127.0.0.1，供第三方程序调用核心）");
+    private final javax.swing.JLabel pythonStatusLabel = Theme.label("", 10.5f, Skin.MUTED);
+    private final javax.swing.JButton pythonInstallButton = Skin.button("安装 Python", false);
     private final javax.swing.JCheckBox pluginBox =
             new javax.swing.JCheckBox("启用 Python 插件系统（plugins/ 目录）");
     private final javax.swing.JCheckBox hardlinkBox =
@@ -434,6 +436,21 @@ public final class SettingsDialog extends JDialog {
         verifyRow.add(hardlinkBox);
         verifyRow.add(serviceBox);
         verifyRow.add(pluginBox);
+        // Python 状态：没装就地把入口放在这里（插件页里也有一个）
+        javax.swing.JPanel pythonRow = new javax.swing.JPanel(new java.awt.FlowLayout(
+                java.awt.FlowLayout.LEFT, 6, 0));
+        pythonRow.setOpaque(false);
+        pythonStatusLabel.setText(PythonInstaller.statusText(config.getPythonPath())
+                + (PythonInstaller.available(config.getPythonPath()) ? "" : "，点右边安装"));
+        pythonStatusLabel.setFont(Theme.font(java.awt.Font.PLAIN, 10.5f));
+        pythonStatusLabel.setForeground(
+                PythonInstaller.available(config.getPythonPath()) ? Skin.MUTED : Theme.STATUS_ERROR);
+        pythonInstallButton.setToolTipText("下载便携版 Python 到启动器数据目录，不写注册表、不改 PATH");
+        pythonInstallButton.addActionListener(e -> PythonInstaller.install(
+                this, config, pythonStatusLabel, pythonInstallButton, null));
+        pythonRow.add(pythonStatusLabel);
+        pythonRow.add(pythonInstallButton);
+        verifyRow.add(pythonRow);
         javax.swing.JButton pluginsButton = Skin.button("插件与本地服务…", false);
         pluginsButton.setToolTipText("查看已安装插件、插件日志、本地服务端点与连接数");
         pluginsButton.addActionListener(e -> new PluginsDialog(this, config).setVisible(true));

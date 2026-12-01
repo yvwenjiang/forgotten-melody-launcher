@@ -6,6 +6,7 @@ import com.forgottenmelody.core.CoreService;
 import com.forgottenmelody.plugin.PluginManifest;
 import com.forgottenmelody.plugin.PluginProcess;
 import com.forgottenmelody.plugin.PluginSystem;
+import com.forgottenmelody.plugin.PythonRuntime;
 
 import javax.swing.BorderFactory;
 import javax.swing.Box;
@@ -57,7 +58,11 @@ public final class PluginsDialog extends JDialog {
     private final JButton installButton = Skin.button("安装插件…", false);
     private final JButton deleteButton = Skin.button("删除", false);
     private final JButton toggleButton = Skin.button("禁用", false);
+    private final JLabel pythonLabel = Theme.label("", 10.5f, Skin.MUTED);
+    private final JButton pythonButton = Skin.button("安装 Python", false);
     private Timer timer;
+    /** 一次性提示（如「Python 已安装」）保留到什么时候，避免 2 秒刷新立刻覆盖。 */
+    private long noticeUntil;
 
     /** 列表行：插件 + 状态。 */
     private static final class Row {
@@ -128,7 +133,17 @@ public final class PluginsDialog extends JDialog {
         headRow.add(enableBox, BorderLayout.WEST);
         headRow.add(Theme.label("插件目录：" + pluginsDir().getAbsolutePath(), 10.5f, Skin.MUTED),
                 BorderLayout.CENTER);
-        head.add(headRow, BorderLayout.SOUTH);
+        JPanel sub = new JPanel(new java.awt.GridLayout(2, 1, 0, 2));
+        sub.setOpaque(false);
+        sub.add(headRow);
+        JPanel pythonRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
+        pythonRow.setOpaque(false);
+        pythonButton.setToolTipText("下载便携版 Python 到启动器数据目录，不写注册表、不改 PATH");
+        pythonButton.addActionListener(e -> installPython());
+        pythonRow.add(pythonLabel);
+        pythonRow.add(pythonButton);
+        sub.add(pythonRow);
+        head.add(sub, BorderLayout.SOUTH);
         root.add(head, BorderLayout.NORTH);
 
         Skin.styleList(list);
@@ -212,6 +227,10 @@ public final class PluginsDialog extends JDialog {
     }
 
     private void refreshQuiet() {
+        refreshPython();
+        if (System.currentTimeMillis() < noticeUntil) {
+            return;
+        }
         String selectedId = null;
         Row current = list.getSelectedValue();
         if (current != null) {
@@ -310,6 +329,33 @@ public final class PluginsDialog extends JDialog {
 
     private File pluginsDir() {
         return scanOnly().dir();
+    }
+
+    /** 刷新 Python 一行：找到就显示版本，没有就提示怎么装。 */
+    private void refreshPython() {
+        String configured = config.getPythonPath();
+        boolean ok = PythonInstaller.available(configured);
+        pythonLabel.setForeground(ok ? Skin.MUTED : Theme.STATUS_ERROR);
+        pythonLabel.setText(PythonInstaller.statusText(configured)
+                + (ok ? (configured.isEmpty() ? "" : "　指定：" + configured)
+                      : "　" + PythonRuntime.installHint()));
+        pythonButton.setText(ok ? "重新安装" : "安装 Python");
+    }
+
+    /** 一键安装 Python：公共实现见 PythonInstaller（设置页用的是同一份）。 */
+    private void installPython() {
+        PythonInstaller.install(this, config, pythonLabel, pythonButton, new Runnable() {
+            @Override
+            public void run() {
+                noticeUntil = System.currentTimeMillis() + 8000;
+                status.setText("Python 已安装 —— 正在拉起插件");
+                // Python 到位后把插件拉起来，玩家不用再点一次「启动全部」
+                if (config.getPluginSystemEnabled()) {
+                    Bootstrap.reloadPlugins(config, null);
+                }
+                refresh();
+            }
+        });
     }
 
     private void openDir() {
