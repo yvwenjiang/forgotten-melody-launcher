@@ -461,6 +461,39 @@ public final class ConfigStore {
         put("instance_jvm", versionId.trim(), args == null ? "" : args.trim());
     }
 
+    /** 本地 AI 分析：服务地址（必须回环）。空 = 不启用。 */
+    public String getAiEndpoint() {
+        return get("ai", "endpoint", "");
+    }
+
+    public void setAiEndpoint(String endpoint) {
+        put("ai", "endpoint", endpoint == null ? "" : endpoint.trim());
+    }
+
+    /** 本地 AI 分析：模型名（Ollama 的 qwen2.5:7b 等）。 */
+    public String getAiModel() {
+        return get("ai", "model", "");
+    }
+
+    public void setAiModel(String model) {
+        put("ai", "model", model == null ? "" : model.trim());
+    }
+
+    /** 每实例额外游戏参数（-Dfml.ignoreInvalidMinecraftCertificates=true 之类）。 */
+    public String getInstanceGameArgs(String versionId) {
+        if (versionId == null || versionId.trim().isEmpty()) {
+            return "";
+        }
+        return get("instance_game", versionId.trim(), "");
+    }
+
+    public void setInstanceGameArgs(String versionId, String args) {
+        if (versionId == null || versionId.trim().isEmpty()) {
+            return;
+        }
+        put("instance_game", versionId.trim(), args == null ? "" : args.trim());
+    }
+
     public String getInstanceDir(String versionId) {
         return get(SEC_INSTANCE, key(versionId), "");
     }

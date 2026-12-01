@@ -24,6 +24,8 @@ public final class Capabilities {
         // instance.read 同时允许读「核心信息 / 版本列表」：都是只读、不含令牌
         TABLE.put("instance.read", new String[]{"instance.scan", "instance.layout", "instance.get",
                 "version.list", "core.ping", "core.info"});
+        // 只读：把日志翻译成结论 / 瘦身喂给本地 AI；改不了任何文件
+        TABLE.put("diagnose.read", new String[]{"diagnose.analyzeLog", "diagnose.digest"});
         TABLE.put("instance.write", new String[]{"instance.create", "instance.delete", "instance.rename"});
         TABLE.put("version.install", new String[]{"version.install", "version.repair",
                 "version.verify"});

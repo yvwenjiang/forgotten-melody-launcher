@@ -37,14 +37,32 @@ public class PluginSystemTest {
         check(plugin.state() == PluginProcess.State.RUNNING, "插件状态 RUNNING");
         check(log.toString().contains("就绪"), "插件 initialize 完成（日志有「就绪」）");
 
-        // 触发事件：插件应把计数写进自己的数据目录
+        // 触发事件：插件应把计数写进自己的数据目录。
+        // 不能直接断言「=1」——插件数据按 user.home 持久化，重复跑会累加；
+        // 断言「比事件前大 1」才既能证明事件送达、又不依赖历史状态。
+        PluginStore store = new PluginStore("example-logic");
+        long before = asLong(store.read("count"));
         Map<String, Object> data = new LinkedHashMap<String, Object>();
         data.put("status", "launched");
         data.put("versionId", "1.20.1-forge-47.4.10");
-        engine.emit("launch.status", data);
-        Thread.sleep(1200);
-        Object count = new PluginStore("example-logic").read("count");
-        check(count != null && String.valueOf(count).contains("1"), "插件调用 plugin.data.write 落盘：" + count);
+        // 插件在子线程里 subscribe：initialize 回包 ≠ 已经订阅完成。
+        // 因此事件要重发到「计数变化」为止（最多 5 秒），否则首次运行必然失败。
+        long deadline = System.currentTimeMillis() + 5000;
+        while (System.currentTimeMillis() < deadline
+                && asLong(store.read("count")) == before) {
+            engine.emit("launch.status", data);
+            Thread.sleep(200);
+        }
+        Object count = store.read("count");
+        check(asLong(count) > before,
+                "插件收到 launch.status 并落盘（" + before + " → " + count + "）");
+
+        // 反向验证：没订阅的事件不该被计上
+        Map<String, Object> other = new LinkedHashMap<String, Object>();
+        other.put("status", "idle");
+        engine.emit("core.tick", other);
+        Thread.sleep(400);
+        check(asLong(store.read("count")) == asLong(count), "未订阅的事件不触发插件写盘");
 
         system.shutdown();
         check(!system.isRunning(), "shutdown 后插件系统停止");
@@ -61,6 +79,17 @@ public class PluginSystemTest {
             to.getParentFile().mkdirs();
             java.nio.file.Files.copy(from.toPath(), to.toPath(),
                     java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        }
+    }
+
+    static long asLong(Object value) {
+        if (value instanceof Number) {
+            return ((Number) value).longValue();
+        }
+        try {
+            return Long.parseLong(String.valueOf(value).replaceAll("\\..*$", ""));
+        } catch (NumberFormatException e) {
+            return -1;
         }
     }
 

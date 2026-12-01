@@ -335,6 +335,85 @@ Java（含启动器下载的），可一键设默认或打开安装目录。2014
   微软雅黑等中文字体没有这个字形；改为 `RetroFrame` 里用 Java2D 画两条圆头线。
   同类风险符号一并替换：`✖/⚠/✔/✘` → `[X]/[!]/[OK]`、列表里的 `⚠` → 「（未完成）」前缀。
 
+**v10.0.0.0-beta.10：按真实崩溃日志修「报错修复」，并留出本地 AI 分析接口**
+
+### 1) 从日志里找到的真根因（不是 Forge 的 `ExitTrappedException`）
+
+分析用户提供的日志包（Forge 1.7.10 + Java 8u511），真正的报错是：
+
+```
+Caused by: joptsimple.MissingRequiredOptionException:
+    Missing required option(s) ['userProperties']
+```
+
+`FMLSecurityManager$ExitTrappedException` 只是**后果**（Forge 捕获退出码后二次抛出的假象），
+原来的分析器把它当主因，修的方向就错了。现在的处理：
+
+| 问题 | 处理 |
+| --- | --- |
+| 启动参数缺 `--userProperties` | `MinecraftLauncher.repairLegacyAuthArgs` 自动补 `--userProperties {}`，并记进「本次启动已自动处理」 |
+| `-Dfml.*` 写进 JVM 参数（对游戏无效） | `JvmArgs` 把它们挪到「游戏参数」，UI 新增「游戏参数」输入框 |
+| `-javaagent:D:\xxx.jar` 指向不存在的文件 | 自动丢弃（**只在文件真的不存在时**），并说明原因 |
+| `-XX:+UseG1GC` 等玩家手写参数 | **绝不删除**：老 Java 8 没有 G1 时报 `Unrecognized VM option`，交给分析器给出可读结论而不是静默改坏 |
+
+自动纠正的结果会写进 `mclauncher-game.log`，并在游戏异常退出时的分析窗口顶部列出
+「本次启动已自动处理：…」，玩家能直接看到启动器动过什么。
+
+### 2) 报错分析：27 条规则全部带稳定 id + 新增 5 条
+
+`Finding`/`Rule` 都有 `id`（如 `launch.missing-user-properties`、`jvm.out-of-memory`），
+规则结果、自动修复、AI 分析、插件都能用同一个 id 对齐，不再靠中文标题猜。
+新增：`launch.missing-user-properties`、`jvm.unrecognized-option`、`launch.exit-trapped`、
+`jvm.security-manager-exit`、`loader.forge-fingerprint`。
+
+> 顺手修掉一个**被字符串重建搞坏的老 bug**：27 条规则里有 7 条的标题被并进了正则，
+> 导致 `jvm.out-of-memory` 等规则实际上是「正则 `OutOfMemoryError` + 标题 `, `」，
+> 永远匹配不到。现在全部还原并加了单测（内存不足、缺参数等按 id 断言）。
+
+### 3) 本地 AI 分析接口（第一版只有接口 + 一个可直接用的实现）
+
+接口 `LogAnalyzer.AiBackend`（`name()` / `available()` / `analyze(Context)`），
+配套 `Context`（瘦身日志 + 规则命中 + 版本信息）与 `AiAnswer`（结论/原因/步骤/置信度）。
+约束写死在代码里：
+
+- **只允许回环地址**：`isLoopback` 不通过就**根本不调用后端**（单测覆盖 `8.8.8.8` 被拒）；
+- **只发瘦身日志**：`digest()` 剥掉时间戳、限帧、只留异常/根因/tweak 首行；
+  22 000 字日志 → 1 320 字，提示词 1 811 字，**不含任何令牌**；
+- **失败必须回退**：任何异常 / 超时 / 离线都返回 `null`，规则结论照常显示。
+
+内置实现 `LogAnalyzer.LocalAi`：切到 `http://127.0.0.1:11434`（Ollama / llama.cpp / LM Studio
+的 OpenAI 兼容口），设置页「本地 AI」填地址与模型名即可，示例实测拿到结构化结论与 3 条步骤。
+
+### 4) 插件也能用：`diagnose.read` 能力 + 两个 JSON-RPC 方法
+
+- `diagnose.analyzeLog` → `{ok, findings[], rootCause, report}`
+- `diagnose.digest` → `{digest, chars, ruleHits[], rootCause, aiAvailable, aiBackend}`
+
+`instance.read` 之外单独开了只读能力 `diagnose.read`（改不了任何文件），
+第三方（含本地 AI 插件）不需要启动器 UI 就能诊断。
+
+### 5) 顺带修掉的两个真 bug
+
+- **插件收不到任何事件**：`Engine.pushTo` 没把会话传给推送器，而 `PluginProcess` 的推送器
+  条件正是 `target == dispatcher`，于是「谁都收不到」。现在 `emit → pushFrom(会话, 帧)`，
+  示例插件能正常收到 `launch.status` 并累加计数。
+- **`core.info` 的方法清单是写死的**，新增 `diagnose.*`、`plugin.ui.*` 后清单过期，
+  第三方看到的是旧列表。改为从 dispatcher **动态取**（并过滤当前会话的能力）。
+
+### 6) 测试
+
+- `LauncherTest` **210 → 229 项**：`JvmArgs`（丢缺文件 agent、保留手写 GC、挪 `-D` 游戏选项）、
+  `LogAnalyzer`（按 id 命中、digest 长度、内存不足）、AI 接口（回环白名单、未配置返回 null、
+  非回环绝不调用）、`ConfigStore`（游戏参数按实例隔离、AI 配置持久化）。
+- `PluginSystemTest` 6 → **7 项**：断言改成「比事件前大 1」（数据按 `user.home` 累积，
+  原断言「=1」第二次跑必挂），并反向验证未订阅事件不写盘；顺带修掉 subscribe 竞态。
+- 全套：`LauncherTest 229 + Rust 20 + Safety 98 + CoreService 11 + Plugin 7 + H5 11`，`test-all.sh` 约 40 s。
+- **发行版实测**：`java -jar dist/linux/launcher.jar --core-service` →
+  `diagnose.digest` 返回 1 320 字、4 条命中 id，`diagnose.analyzeLog` 给出的首行结论是
+  「游戏参数缺少 --userProperties」，与人工分析一致。
+
+体积：EXE **794 229 B（776 KB）**，Linux **734 720 B（718 KB）**，仍在 1 MB 预算内。
+
 **v10.0.0.0-beta.9：体积优化 + 插件管理页 + H5 插件示例 + 完整开发文档**
 
 ### 1) 体积：EXE 818 KB → 763 KB

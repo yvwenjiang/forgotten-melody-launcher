@@ -17,6 +17,8 @@ import java.awt.event.KeyEvent;
 /** 小尺寸提示窗：正文可滚动，避免超长服务端消息把窗口撑满屏幕。 */
 public final class MessageDialog extends JDialog {
 
+    private final JTextArea area;
+
     public MessageDialog(Window owner, String title, String message, boolean error) {
         super(owner, title, Dialog.ModalityType.APPLICATION_MODAL);
         JPanel root = new JPanel(new BorderLayout(0, 10));
@@ -27,7 +29,7 @@ public final class MessageDialog extends JDialog {
                 error ? new java.awt.Color(0xB4, 0x45, 0x36) : Skin.TEXT);
         root.add(head, BorderLayout.NORTH);
 
-        JTextArea area = Skin.textArea(message == null ? "未知错误" : message, false);
+        area = Skin.textArea(message == null ? "未知错误" : message, false);
         area.setRows(4);
         JScrollPane scroll = Skin.scroll(area);
         scroll.setPreferredSize(new Dimension(420, 132));
@@ -49,5 +51,14 @@ public final class MessageDialog extends JDialog {
         pack();
         setResizable(false);
         UiScale.fitToScreen(this, 360, 180);
+    }
+
+    /** 更新正文（后台分析完成后回填，例如本地 AI 结论）。 */
+    public void setMessage(String text) {
+        if (text == null) {
+            return;
+        }
+        area.setText(text);
+        area.setCaretPosition(0);
     }
 }

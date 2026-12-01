@@ -40,6 +40,7 @@ public final class VersionSettingsDialog extends JDialog {
     private final JComboBox<JavaRuntime> javaCombo = new JComboBox<JavaRuntime>();
     private final JTextArea report = Skin.textArea("", false);
     private final javax.swing.JTextField jvmArgsField = Skin.field("");
+    private final javax.swing.JTextField gameArgsField = Skin.field("");
 
     private boolean changed;
     private String initialJava = "";
@@ -132,18 +133,35 @@ public final class VersionSettingsDialog extends JDialog {
         c.gridwidth = 2;
         c.weightx = 1;
         jvmArgsField.setText(config.getInstanceJvmArgs(versionId));
-        jvmArgsField.setToolTipText("每实例额外 JVM 参数，空格分隔。"
-                + "GTNH 等 1.7.10 大型整合包建议："
-                + "-XX:+UseG1GC -XX:+UnlockExperimentalVMOptions -Dfml.ignoreInvalidMinecraftCertificates=true");
+        jvmArgsField.setToolTipText("每实例额外 JVM 参数，空格分隔。GTNH 等 1.7.10 大型整合包建议："
+                + "-XX:+UseG1GC -XX:+UnlockExperimentalVMOptions。"
+                + "启动器会自动移除指向不存在文件的 -javaagent 和 Java 9+ 才有的 GC 参数，"
+                + "并把 -D 开头的游戏选项挪到「游戏参数」。");
         form.add(jvmArgsField, c);
 
+        // gridy=3：紧接 JVM 参数（原来是 4，中间空了一行）
         c.gridx = 0;
         c.gridy = 3;
+        c.gridwidth = 1;
+        c.weightx = 0;
+        c.fill = GridBagConstraints.HORIZONTAL;
+        form.add(Skin.strong("游戏参数", 12f), c);
+        c.gridx = 1;
+        c.gridwidth = 2;
+        c.weightx = 1;
+        gameArgsField.setText(config.getInstanceGameArgs(versionId));
+        gameArgsField.setToolTipText("传给游戏的 -D 选项（不是 JVM 参数）。例如："
+                + "-Dfml.ignoreInvalidMinecraftCertificates=true -Dfml.ignorePatchDiscrepancies=true");
+        form.add(gameArgsField, c);
+        c.gridwidth = 1;
+
+        c.gridx = 0;
+        c.gridy = 4;
         c.gridwidth = 3;
         c.weightx = 1;
         c.fill = GridBagConstraints.BOTH;
         c.weighty = 1;
-        report.setRows(7);
+        report.setRows(6);
         JScrollPane scroll = Skin.scroll(report);
         scroll.setPreferredSize(new Dimension(500, 150));
         scroll.setBorder(BorderFactory.createLineBorder(Skin.LINE));
@@ -152,7 +170,7 @@ public final class VersionSettingsDialog extends JDialog {
         c.fill = GridBagConstraints.HORIZONTAL;
 
         c.gridx = 0;
-        c.gridy = 3;
+        c.gridy = 5;
         c.gridwidth = 3;
         form.add(Skin.muted("实例设置优先于启动设置；每个版本可以不同。", 10.5f), c);
 
@@ -171,7 +189,7 @@ public final class VersionSettingsDialog extends JDialog {
         setContentPane(root);
         GlassDialog.wrap(this);
         pack();
-        UiScale.fitToScreen(this, 560, 360);
+        UiScale.fitToScreen(this, 560, 430);
         javaCombo.addActionListener(e -> updateReport());
         updateReport();
     }
@@ -316,6 +334,7 @@ public final class VersionSettingsDialog extends JDialog {
     private void save() {
         config.setJavaForVersion(versionId, chosenPath());
         config.setInstanceJvmArgs(versionId, jvmArgsField.getText().trim());
+        config.setInstanceGameArgs(versionId, gameArgsField.getText().trim());
         config.save();
         changed = true;
         dispose();

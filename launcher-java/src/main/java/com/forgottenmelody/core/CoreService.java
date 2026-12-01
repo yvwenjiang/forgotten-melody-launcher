@@ -248,31 +248,19 @@ public final class CoreService {
             return out;
         }
 
+        /**
+         * 当前会话能调用的方法名。
+         *
+         * <p>必须<b>从 dispatcher 动态取</b>，不能写死：写死的列表在新增方法后会漏项，
+         * 第三方插件看到的是过期清单，会以为功能不存在（diagnose.* 就是这样漏掉的）。
+         */
         private List<String> methodNames() {
             List<String> names = new ArrayList<String>();
-            names.add("core.ping");
-            names.add("core.info");
-            names.add("core.authenticate");
-            names.add("instance.scan");
-            names.add("instance.layout");
-            names.add("instance.get");
-            names.add("version.list");
-            names.add("version.verify");
-            names.add("launch.plan");
-            names.add("launch.status");
-            names.add("launch.stop");
-            names.add("content.searchMods");
-            names.add("content.searchModpacks");
-            names.add("content.search");
-            names.add("content.installMod");
-            names.add("content.installModpack");
-            names.add("auth.listAccounts");
-            names.add("auth.selected");
-            names.add("event.subscribe");
-            names.add("event.unsubscribe");
-            names.add("plugin.data.read");
-            names.add("plugin.data.write");
-            names.add("plugin.data.list");
+            for (String name : dispatcher.registered()) {
+                if (dispatcher.allows(name)) {
+                    names.add(name);
+                }
+            }
             return names;
         }
 

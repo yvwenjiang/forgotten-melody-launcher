@@ -78,6 +78,12 @@ public final class MinecraftLauncher {
         public boolean strictVerify = true;
         /** 额外的 JVM 参数（空格分隔），用于 GTNH 这类需要特定 GC / 堆参数的整合包。 */
         public String extraJvmArgs = "";
+        /** 每实例额外游戏参数（例如 -Dfml.ignoreInvalidMinecraftCertificates=true）。 */
+        public String extraGameArgs = "";
+        /** 版本的 Minecraft 版本号（1.7.10 / 1.20.1），用于判断 JVM 参数是否适用于该 Java。 */
+        public String mcVersion = "";
+        /** 启动前的提示（参数被自动纠正等），由调用方打到界面上。 */
+        public java.util.List<String> launchLog = new java.util.ArrayList<String>();
     }
 
     private MinecraftLauncher() {
@@ -715,7 +721,8 @@ public final class MinecraftLauncher {
                 cmd.add(a);
             }
         }
-        return cmd;
+        addExtraGameArgs(cfg, cmd);
+        return repairLegacyAuthArgs(cmd, cfg);
     }
 
     /** 外置登录：把 authlib-injector 作为 Java agent 挂在最前面。 */
@@ -1515,15 +1522,48 @@ public final class MinecraftLauncher {
 
     // ---- 命令构建 ----
 
-    /** 追加每实例的自定义 JVM 参数（例如 GTNH 的 -XX:+UseG1GC -Xmx4G）。 */
+    /**
+     * 追加每实例的自定义 JVM 参数（例如 GTNH 的 -XX:+UseG1GC -Xmx4G）。
+     *
+     * <p>走 {@link JvmArgs#sanitize}：指向不存在文件的 -javaagent、Java 9+ 才有的 GC 参数、
+     * 以及本该放在游戏参数里的 {@code -Dxxx} 都会被处理掉——这正是
+     * {@code Missing required option(s) ['userProperties']} 的根因。
+     */
     private static void addExtraJvmArgs(Config cfg, List<String> cmd) {
-        if (cfg == null || cfg.extraJvmArgs == null) {
+        if (cfg == null || cfg.extraJvmArgs == null || cfg.extraJvmArgs.trim().isEmpty()) {
             return;
         }
-        for (String part : cfg.extraJvmArgs.trim().split("\\s+")) {
-            if (!part.isEmpty()) {
-                cmd.add(part);
-            }
+        JvmArgs.Result cleaned = JvmArgs.sanitize(cfg.extraJvmArgs, cfg.mcVersion);
+        for (String part : JvmArgs.split(cleaned.jvm)) {
+            cmd.add(part);
+        }
+    }
+
+    /**
+     * 只做「清理 + 挪位」，不产出命令行：让调用方在 buildCommand 之前就知道
+     * 哪些参数被纠正了（写进日志/界面），并把被挪出来的 -D 项并入游戏参数。
+     */
+    public static JvmArgs.Result prependExtraJvmArgs(Config cfg) {
+        JvmArgs.Result cleaned = new JvmArgs.Result();
+        if (cfg == null) {
+            return cleaned;
+        }
+        cleaned = JvmArgs.sanitize(cfg.extraJvmArgs, cfg.mcVersion);
+        cfg.extraJvmArgs = cleaned.jvm;
+        if (!cleaned.game.isEmpty()) {
+            String merged = cfg.extraGameArgs == null ? "" : cfg.extraGameArgs.trim();
+            cfg.extraGameArgs = (merged + " " + cleaned.game).trim();
+        }
+        return cleaned;
+    }
+
+    /** 追加每实例自定义游戏参数（在游戏参数末尾，放在 -- 之后 Minecraft 才认）。 */
+    private static void addExtraGameArgs(Config cfg, List<String> cmd) {
+        if (cfg == null || cfg.extraGameArgs == null || cfg.extraGameArgs.trim().isEmpty()) {
+            return;
+        }
+        for (String part : JvmArgs.split(cfg.extraGameArgs)) {
+            cmd.add(part);
         }
     }
 
@@ -1558,6 +1598,48 @@ public final class MinecraftLauncher {
             for (String a : splitArguments(substitute(vi.minecraftArguments, tokens))) {
                 cmd.add(a);
             }
+        }
+        addExtraGameArgs(cfg, cmd);
+        return repairLegacyAuthArgs(cmd, cfg);
+    }
+
+    /**
+     * 保证游戏参数里一定带 {@code --userProperties}。
+     *
+     * <p>1.7.10 / 1.12.2 这类老版本一旦缺这个参数，客户端会抛
+     * {@code MissingRequiredOptionException: Missing required option(s) ['userProperties']}，
+     * 看起来像「莫名其妙启动失败」。补全动作写进启动日志，玩家能在日志里看到原因。
+     */
+    private static List<String> repairLegacyAuthArgs(List<String> cmd, Config cfg) {
+        if (cmd == null || cmd.isEmpty()) {
+            return cmd;
+        }
+        int mainAt = -1;
+        for (int i = 1; i < cmd.size(); i++) {
+            String arg = cmd.get(i);
+            String prev = cmd.get(i - 1);
+            boolean afterClasspath = "-cp".equals(prev) || "-classpath".equals(prev)
+                    || (prev != null && prev.indexOf(File.pathSeparatorChar) >= 0
+                    && prev.contains(".jar"));
+            if (afterClasspath && arg.indexOf('.') > 0 && !arg.startsWith("-")
+                    && !arg.endsWith(".jar")) {
+                mainAt = i;
+                break;
+            }
+        }
+        if (mainAt < 0) {
+            return cmd;
+        }
+        for (int i = mainAt; i < cmd.size(); i++) {
+            if ("--userProperties".equals(cmd.get(i))) {
+                return cmd;
+            }
+        }
+        cmd.add("--userProperties");
+        cmd.add("{}");
+        if (cfg.launchLog != null) {
+            cfg.launchLog.add("启动参数缺少 --userProperties，已自动补全"
+                    + "（常见于老版本 / 第三方整合包的参数表）");
         }
         return cmd;
     }
@@ -1755,6 +1837,53 @@ public final class MinecraftLauncher {
     /** 启动器捕获的游戏运行日志位置（在启动器数据目录，不在 .minecraft 内）。 */
     public static File gameLogFile() {
         return new File(Paths.logs(), "mclauncher-game.log");
+    }
+
+    /**
+     * 最近一次启动的游戏日志文本（末尾最多 {@code maxBytes}），供报错分析使用。
+     *
+     * <p>启动器自己写的 {@code mclauncher-game.log} 会附带本次命令行，任何新文件都能读到；
+     * 若玩家是手动运行旧日志包，则回退读游戏目录的 {@code logs/latest.log}。
+     */
+    public static String recentGameLog(Config cfg, int maxBytes) {
+        StringBuilder sb = new StringBuilder();
+        File own = gameLogFile();
+        if (own.isFile()) {
+            sb.append(readTail(own, maxBytes));
+        }
+        File dir = cfg == null ? new File(".") : gameDirectory(cfg);
+        File latest = new File(new File(dir, "logs"), "latest.log");
+        if (sb.length() == 0 && latest.isFile()) {
+            sb.append(readTail(latest, maxBytes));
+        }
+        return sb.toString();
+    }
+
+    /** 读取文件末尾若干字节（按 UTF-8 解码）。 */
+    public static String readTail(File file, int maxBytes) {
+        if (file == null || !file.isFile()) {
+            return "";
+        }
+        java.io.RandomAccessFile raf = null;
+        try {
+            raf = new java.io.RandomAccessFile(file, "r");
+            long length = raf.length();
+            long skip = Math.max(0, length - Math.max(1024, maxBytes));
+            raf.seek(skip);
+            byte[] bytes = new byte[(int) (length - skip)];
+            raf.readFully(bytes);
+            return new String(bytes, java.nio.charset.Charset.forName("UTF-8"));
+        } catch (IOException e) {
+            return "";
+        } finally {
+            if (raf != null) {
+                try {
+                    raf.close();
+                } catch (IOException ignored) {
+                    // 关闭失败不影响分析
+                }
+            }
+        }
     }
 
     /** 实际当作游戏目录的路径：整合包实例目录优先。 */

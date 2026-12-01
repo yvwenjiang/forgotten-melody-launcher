@@ -95,6 +95,13 @@ public final class Dispatcher {
     }
 
     /** 是否允许调用该方法（未声明能力一律拒绝；全权会话只看有没有注册）。 */
+    /** 已注册的方法名（按注册顺序）；供 core.info 与插件自检用。 */
+    public java.util.Set<String> registered() {
+        synchronized (methods) {
+            return new java.util.LinkedHashSet<String>(methods.keySet());
+        }
+    }
+
     public boolean allows(String method) {
         if (capabilities == null) {
             return true;

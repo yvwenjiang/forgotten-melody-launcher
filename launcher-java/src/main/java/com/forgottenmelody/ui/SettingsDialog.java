@@ -44,6 +44,11 @@ public final class SettingsDialog extends JDialog {
     private final JLabel statusLabel = Theme.label(" ", 10.5f, Skin.MUTED);
     private final javax.swing.JCheckBox chineseBox =
             new javax.swing.JCheckBox("启动前把游戏语言设为简体中文（含强制 Unicode 字体）");
+    /** 本地 AI 分析（报错排查）：只允许回环地址，日志瘦身后才发送。 */
+    private final javax.swing.JTextField aiEndpointField = Skin.field("");
+    private final javax.swing.JTextField aiModelField = Skin.field("");
+    private final javax.swing.JLabel aiStatusLabel = Skin.muted("", 10.5f);
+
     private final javax.swing.JButton clearTranslateButton =
             Skin.button("清空翻译缓存", false);
     private final javax.swing.JCheckBox translateBox =
@@ -334,6 +339,12 @@ public final class SettingsDialog extends JDialog {
         translateBox.setFont(Theme.font(java.awt.Font.PLAIN, 11.5f));
         translateBox.setForeground(Skin.TEXT);
         translateBox.setSelected(config.getAutoTranslate());
+        aiEndpointField.setText(config.getAiEndpoint());
+        aiEndpointField.setToolTipText("留空 = 不启用。例如 http://127.0.0.1:11434（Ollama）。"
+                + "只接受本机回环地址，日志会先剔除堆栈与凭证再发送。");
+        aiModelField.setText(config.getAiModel());
+        aiModelField.setToolTipText("本地模型名，例如 qwen2.5:7b / llama3.1:8b");
+        updateAiStatus();
         serviceBox.setSelected(config.getCoreServiceEnabled());
         pluginBox.setSelected(config.getPluginSystemEnabled());
         serviceBox.setToolTipText("在 127.0.0.1 开一个 JSON-RPC 服务，Python/Node 等程序可直接调用"
@@ -438,6 +449,19 @@ public final class SettingsDialog extends JDialog {
         pluginsButton.setToolTipText("查看已安装插件、插件日志、本地服务端点与连接数");
         pluginsButton.addActionListener(e -> new PluginsDialog(this, config).setVisible(true));
         verifyRow.add(pluginsButton);
+        javax.swing.JPanel aiRow = new javax.swing.JPanel(new java.awt.FlowLayout(
+                java.awt.FlowLayout.LEFT, 4, 2));
+        aiRow.setOpaque(false);
+        aiRow.add(Skin.muted("本地 AI", 10.5f));
+        aiRow.add(aiEndpointField);
+        aiRow.add(Skin.muted("模型", 10.5f));
+        aiRow.add(aiModelField);
+        javax.swing.JButton aiTest = Skin.button("测试", false);
+        aiTest.setToolTipText("连接本机模型服务（Ollama / llama.cpp / LM Studio），只走回环地址");
+        aiTest.addActionListener(e -> testAi());
+        aiRow.add(aiTest);
+        aiRow.add(aiStatusLabel);
+        verifyRow.add(aiRow);
         verifyRow.add(clearTranslateButton);
         clearTranslateButton.setToolTipText("下次查看简介会重新翻译（用于旧版「只翻一半」的缓存）");
         clearTranslateButton.addActionListener(e -> {
@@ -540,6 +564,50 @@ public final class SettingsDialog extends JDialog {
         UiScale.fitToScreen(this, 640, getHeight());
     }
 
+    /** 状态文字：未配置 / 已配置 / 地址不是回环（会被拒绝）。 */
+    private void updateAiStatus() {
+        String endpoint = aiEndpointField.getText().trim();
+        if (endpoint.isEmpty()) {
+            aiStatusLabel.setText("未启用（只用规则分析）");
+            return;
+        }
+        if (!com.forgottenmelody.mc.LogAnalyzer.isLoopback(endpoint)) {
+            aiStatusLabel.setText("只支持本机地址，已被拒绝");
+            return;
+        }
+        String model = aiModelField.getText().trim();
+        aiStatusLabel.setText("已配置" + (model.isEmpty() ? "" : " · " + model));
+    }
+
+    /** 后台探测本地模型服务（不阻塞设置窗口）。 */
+    private void testAi() {
+        String endpoint = aiEndpointField.getText().trim();
+        if (endpoint.isEmpty()) {
+            aiStatusLabel.setText("请先填写地址，例如 http://127.0.0.1:11434");
+            return;
+        }
+        if (!com.forgottenmelody.mc.LogAnalyzer.isLoopback(endpoint)) {
+            aiStatusLabel.setText("只支持本机地址，已被拒绝");
+            return;
+        }
+        aiStatusLabel.setText("正在连接…");
+        final com.forgottenmelody.mc.LogAnalyzer.LocalAi probe =
+                new com.forgottenmelody.mc.LogAnalyzer.LocalAi(endpoint,
+                        aiModelField.getText().trim(), 3000);
+        Thread worker = new Thread(new Runnable() {
+            public void run() {
+                final boolean ok = probe.ping();
+                javax.swing.SwingUtilities.invokeLater(new Runnable() {
+                    public void run() {
+                        aiStatusLabel.setText(ok ? "服务在线" : "连不上（启动器仍可用规则分析）");
+                    }
+                });
+            }
+        }, "ai-probe");
+        worker.setDaemon(true);
+        worker.start();
+    }
+
     private void save() {
         File dir = new File(dirField.getText().trim());
         if (!dir.isDirectory() && !dir.mkdirs()) {
@@ -561,6 +629,10 @@ public final class SettingsDialog extends JDialog {
         config.setModSort(sortBox.isSelected());
         boolean serviceBefore = config.getCoreServiceEnabled();
         boolean pluginBefore = config.getPluginSystemEnabled();
+        config.setAiEndpoint(aiEndpointField.getText());
+        config.setAiModel(aiModelField.getText());
+        com.forgottenmelody.core.Bootstrap.applyAi(config);
+        updateAiStatus();
         config.setCoreServiceEnabled(serviceBox.isSelected());
         config.setPluginSystemEnabled(pluginBox.isSelected());
         config.setHardlinkReuse(hardlinkBox.isSelected());

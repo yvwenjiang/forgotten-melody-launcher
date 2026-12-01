@@ -106,6 +106,16 @@ public final class Engine {
     }
 
     private void pushTo(Dispatcher dispatcher, String frame) {
+        pushFrom(dispatcher, frame);
+    }
+
+    /**
+     * 把一帧交给推送器，并<b>告诉它这一帧属于哪个会话</b>。
+     *
+     * <p>推送器可能有多个（本地服务的每个连接、每个插件进程各一个），
+     * 不传会话就只能「谁都收到」或「谁都收不到」。
+     */
+    public void pushFrom(Dispatcher dispatcher, String frame) {
         List<Pusher> snapshot;
         synchronized (pushers) {
             snapshot = new ArrayList<Pusher>(pushers);
@@ -317,6 +327,58 @@ public final class Engine {
                 }
                 Map<String, Object> out = new LinkedHashMap<String, Object>();
                 out.put("stopped", stopped);
+                return out;
+            }
+        });
+
+        // ---- diagnose.* ----
+        dispatcher.register("diagnose.analyzeLog", new Dispatcher.Method() {
+            public Object call(Map<String, Object> params) throws Exception {
+                String versionId = Json.str(params.get("versionId"), config.getVersion());
+                String text = Json.str(params.get("log"), "");
+                int maxBytes = (int) Json.num(params.get("maxBytes"), 200000);
+                if (text.trim().isEmpty()) {
+                    MinecraftLauncher.Config cfg = plan(versionId, config.getMemoryMb());
+                    text = MinecraftLauncher.recentGameLog(cfg, maxBytes);
+                }
+                List<com.forgottenmelody.mc.LogAnalyzer.Finding> findings =
+                        com.forgottenmelody.mc.LogAnalyzer.analyze(text);
+                Map<String, Object> out = new LinkedHashMap<String, Object>();
+                out.put("versionId", versionId);
+                out.put("ok", findings.isEmpty());
+                out.put("chars", text.length());
+                List<Object> items = new ArrayList<Object>();
+                for (com.forgottenmelody.mc.LogAnalyzer.Finding finding : findings) {
+                    Map<String, Object> item = new LinkedHashMap<String, Object>();
+                    item.put("id", finding.id);
+                    item.put("title", finding.title);
+                    item.put("detail", finding.detail);
+                    item.put("suggestion", finding.suggestion);
+                    items.add(item);
+                }
+                out.put("findings", items);
+                out.put("rootCause", com.forgottenmelody.mc.LogAnalyzer.rootCauseLine(text));
+                out.put("report", com.forgottenmelody.mc.LogAnalyzer.report(findings, out.get("rootCause").toString()));
+                return out;
+            }
+        });
+        dispatcher.register("diagnose.digest", new Dispatcher.Method() {
+            public Object call(Map<String, Object> params) throws Exception {
+                String versionId = Json.str(params.get("versionId"), config.getVersion());
+                String text = Json.str(params.get("log"), "");
+                if (text.trim().isEmpty()) {
+                    text = MinecraftLauncher.recentGameLog(plan(versionId, config.getMemoryMb()), 200000);
+                }
+                Map<String, Object> out = new LinkedHashMap<String, Object>();
+                String digest = com.forgottenmelody.mc.LogAnalyzer.digest(text);
+                out.put("digest", digest);
+                out.put("chars", digest.length());
+                out.put("ruleHits", com.forgottenmelody.mc.LogAnalyzer.hitIds(
+                        com.forgottenmelody.mc.LogAnalyzer.analyze(text)));
+                out.put("rootCause", com.forgottenmelody.mc.LogAnalyzer.rootCauseLine(text));
+                out.put("aiAvailable", com.forgottenmelody.mc.LogAnalyzer.aiAvailable());
+                out.put("aiBackend", com.forgottenmelody.mc.LogAnalyzer.aiBackend() == null
+                        ? "" : com.forgottenmelody.mc.LogAnalyzer.aiBackend().name());
                 return out;
             }
         });

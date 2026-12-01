@@ -938,6 +938,89 @@ public class LauncherTest {
                 + "\"method\":\"content.searchMods\"}");
         check(notify == null, "JSON-RPC：通知（无 id）不回响应");
 
+        // ---------------- 报错分析：JvmArgs 清理 + LogAnalyzer 规则 id + 本地 AI 接口
+
+        com.forgottenmelody.mc.JvmArgs.Result r1 = com.forgottenmelody.mc.JvmArgs.sanitize(
+                "-javaagent:/nope/agent.jar -XX:+UseG1GC -Xmx4G", "1.7.10");
+        check(r1.jvm.contains("-Xmx4G") && !r1.jvm.contains("javaagent"),
+                "JvmArgs：丢弃指向不存在文件的 -javaagent");
+        check(r1.dropped.size() == 1 && r1.dropped.get(0).contains("没有这个文件"),
+                "JvmArgs：只丢缺文件的 -javaagent，不误删玩家手写的 GC 参数");
+        check(!r1.describe().isEmpty(), "JvmArgs：丢弃原因可读");
+        com.forgottenmelody.mc.JvmArgs.Result r2 = com.forgottenmelody.mc.JvmArgs.sanitize(
+                "-Dfml.ignoreInvalidMinecraftCertificates=true -Xmx2G", "1.7.10");
+        check(r2.game.contains("ignoreInvalidMinecraftCertificates"),
+                "JvmArgs：把 -D 游戏选项从 JVM 参数挪到游戏参数");
+        check(!r2.jvm.contains("ignoreInvalidMinecraftCertificates"),
+                "JvmArgs：挪走后不再留在 JVM 参数里");
+        com.forgottenmelody.mc.JvmArgs.Result r3 = com.forgottenmelody.mc.JvmArgs.sanitize(
+                "-XX:+UseG1GC", "1.20.1");
+        check(r3.jvm.contains("UseG1GC"), "JvmArgs：新版本保留 G1 参数");
+
+        String crashLog = "Caused by: joptsimple.MissingRequiredOptionException:"
+                + " Missing required option(s) ['userProperties']\n"
+                + "Exception in thread \"main\" java.lang.OutOfMemoryError: Java heap space";
+        java.util.List<com.forgottenmelody.mc.LogAnalyzer.Finding> findings =
+                com.forgottenmelody.mc.LogAnalyzer.analyze(crashLog);
+        java.util.List<String> diagIds = com.forgottenmelody.mc.LogAnalyzer.hitIds(findings);
+        check(diagIds.contains("launch.missing-user-properties"),
+                "LogAnalyzer：识别出缺少 --userProperties");
+        check(diagIds.contains("jvm.out-of-memory"), "LogAnalyzer：识别出内存不足");
+        check(com.forgottenmelody.mc.LogAnalyzer.hit("jvm.out-of-memory", findings),
+                "LogAnalyzer：可按 id 查询命中");
+        String digest = com.forgottenmelody.mc.LogAnalyzer.digest(crashLog);
+        check(digest.contains("MissingRequiredOptionException") && digest.length() < 3000,
+                "LogAnalyzer：digest 保留根因且足够短（" + digest.length() + " 字）");
+
+        check(com.forgottenmelody.mc.LogAnalyzer.isLoopback("http://127.0.0.1:11434"),
+                "AI：回环地址被接受");
+        check(!com.forgottenmelody.mc.LogAnalyzer.isLoopback("http://10.0.0.5:11434"),
+                "AI：非回环地址被拒绝");
+        check(com.forgottenmelody.mc.LogAnalyzer.analyzeWithAi(null) == null,
+                "AI：未配置后端时返回 null（回退规则分析）");
+        com.forgottenmelody.mc.LogAnalyzer.Context ctx = com.forgottenmelody.mc.LogAnalyzer
+                .aiContext(crashLog, findings, "1.7.10", "Forge", "1.8.0_511");
+        String prompt = ctx.toPrompt(com.forgottenmelody.mc.LogAnalyzer.AI_SYSTEM_PROMPT);
+        check(prompt.contains("1.7.10") && prompt.contains("MissingRequiredOptionException"),
+                "AI：提示词带上版本与根因");
+        final boolean[] called = new boolean[1];
+        com.forgottenmelody.mc.LogAnalyzer.setAiBackend(
+                new com.forgottenmelody.mc.LogAnalyzer.AiBackend() {
+                    public String name() { return "test"; }
+                    public boolean available() { return true; }
+                    public com.forgottenmelody.mc.LogAnalyzer.AiAnswer analyze(
+                            com.forgottenmelody.mc.LogAnalyzer.Context c) {
+                        called[0] = true;
+                        com.forgottenmelody.mc.LogAnalyzer.AiAnswer a =
+                                new com.forgottenmelody.mc.LogAnalyzer.AiAnswer();
+                        a.summary = "缺少 --userProperties";
+                        return a;
+                    }
+                });
+        com.forgottenmelody.mc.LogAnalyzer.AiAnswer answer =
+                com.forgottenmelody.mc.LogAnalyzer.analyzeWithAi(ctx);
+        check(answer != null && called[0] && "test".equals(answer.backend),
+                "AI：后端可用时返回结论并标注后端名");
+        check(com.forgottenmelody.mc.LogAnalyzer.formatAi(answer).contains("本地 AI 分析"),
+                "AI：结论带「本地 AI 分析」标识");
+        ctx.endpoint = "http://8.8.8.8:11434";
+        called[0] = false;
+        check(com.forgottenmelody.mc.LogAnalyzer.analyzeWithAi(ctx) == null && !called[0],
+                "AI：非回环地址根本不会调用后端");
+        com.forgottenmelody.mc.LogAnalyzer.setAiBackend(null);
+
+        com.forgottenmelody.config.ConfigStore argConfig =
+                new com.forgottenmelody.config.ConfigStore();
+        argConfig.setInstanceGameArgs("1.7.10", "-Dfoo=bar");
+        check("-Dfoo=bar".equals(argConfig.getInstanceGameArgs("1.7.10"))
+                        && "".equals(argConfig.getInstanceGameArgs("1.20.1")),
+                "ConfigStore：游戏参数按实例隔离");
+        argConfig.setAiEndpoint("http://127.0.0.1:11434");
+        argConfig.setAiModel("qwen2.5:7b");
+        check("http://127.0.0.1:11434".equals(argConfig.getAiEndpoint())
+                        && "qwen2.5:7b".equals(argConfig.getAiModel()),
+                "ConfigStore：本地 AI 地址与模型可持久化");
+
         System.out.println("\n全部通过：" + passed + " 项");
     }
 }

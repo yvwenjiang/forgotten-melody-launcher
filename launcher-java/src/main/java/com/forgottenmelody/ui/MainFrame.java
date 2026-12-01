@@ -104,6 +104,8 @@ public final class MainFrame extends JFrame {
     /** 最近一次启动使用的 Java / 版本（游戏退出后写入经验库）。 */
     private String lastLaunchJava = "";
     private String lastLaunchVersion = "";
+    /** 本次启动时启动器的自动处理记录（参数纠正、补全 --userProperties 等）。 */
+    private java.util.List<String> lastLaunchNotes = new java.util.ArrayList<String>();
     private volatile boolean stoppingGame;
 
     private final ExecutorService workers = Executors.newCachedThreadPool(new ThreadFactory() {
@@ -1002,6 +1004,22 @@ public final class MainFrame extends JFrame {
         // 启动路径默认只校验大小（快）；下载/安装/校验修复才做全量 SHA-1
         cfg.strictVerify = config.getStrictVerify() && config.getVerifyOnLaunch();
         cfg.extraJvmArgs = config.getInstanceJvmArgs(version);
+        cfg.extraGameArgs = config.getInstanceGameArgs(version);
+        cfg.mcVersion = com.forgottenmelody.mc.Paths.readVersionMeta(gameDir, version) == null
+                ? "" : com.forgottenmelody.mc.Paths.readVersionMeta(gameDir, version)[1];
+        java.util.List<String> launchNotes = new java.util.ArrayList<String>();
+        cfg.launchLog = launchNotes;
+        lastLaunchNotes = launchNotes;
+        com.forgottenmelody.mc.JvmArgs.Result cleanedArgs =
+                com.forgottenmelody.mc.MinecraftLauncher.prependExtraJvmArgs(cfg);
+        if (cleanedArgs.changed()) {
+            for (String note : cleanedArgs.dropped) {
+                log(note);
+            }
+            if (!cleanedArgs.game.isEmpty()) {
+                log("已把 JVM 参数里的游戏选项挪到游戏参数：" + cleanedArgs.game);
+            }
+        }
         lastLaunchJava = cfg.javaPath;
         lastLaunchVersion = version;
         config.setVersion(version);
@@ -1109,6 +1127,13 @@ public final class MainFrame extends JFrame {
                     }
                     String analysis = LogAnalyzer.report(LogAnalyzer.analyze(combined),
                             LogAnalyzer.rootCauseLine(combined));
+                    if (!lastLaunchNotes.isEmpty()) {
+                        StringBuilder notes = new StringBuilder();
+                        for (String note : lastLaunchNotes) {
+                            notes.append("· ").append(note).append('\n');
+                        }
+                        analysis = "本次启动已自动处理：" + notes + "\n" + analysis;
+                    }
                     java.util.List<LogAnalyzer.Finding> findings = LogAnalyzer.analyze(combined);
                     RepairDialog.show(MainFrame.this, config, gameDir,
                             selectedVersion() == null ? config.getVersion() : selectedVersion(),

@@ -61,6 +61,7 @@ public final class Bootstrap {
         }
         engine = new Engine(config);
         lastError = "";
+        applyAi(config);
         seedExamples(config);
         if (config.getCoreServiceEnabled()) {
             try {
@@ -86,6 +87,23 @@ public final class Bootstrap {
             }
         }, "bootstrap-shutdown");
         Runtime.getRuntime().addShutdownHook(hook);
+    }
+
+    /**
+     * 按配置装上（或卸下）本地 AI 分析后端。
+     *
+     * <p>只注册接口实现，不主动探测——探测放在后台线程里由 UI 触发，
+     * 避免设置页打开时卡住。
+     */
+    public static synchronized void applyAi(ConfigStore config) {
+        String endpoint = config == null ? "" : config.getAiEndpoint();
+        if (endpoint == null || endpoint.trim().isEmpty()) {
+            com.forgottenmelody.mc.LogAnalyzer.setAiBackend(null);
+            return;
+        }
+        String model = config.getAiModel();
+        com.forgottenmelody.mc.LogAnalyzer.setAiBackend(
+                new com.forgottenmelody.mc.LogAnalyzer.LocalAi(endpoint, model, 20000));
     }
 
     /** 运行中重载插件（设置页 / 插件管理页的「重新加载」按钮）。 */
