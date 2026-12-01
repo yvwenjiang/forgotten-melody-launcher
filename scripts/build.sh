@@ -25,6 +25,13 @@ if [[ -x "$HOME/.cargo/bin/rustup" ]]; then
 fi
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+
+# zopfli（可选）装在 build/py/lib/python*/site-packages，比 zlib -9 多压 3–5%
+for _d in "$ROOT/build/py/lib"/python*/site-packages; do
+    [[ -d "$_d" ]] && export PYTHONPATH="$_d${PYTHONPATH:+:$PYTHONPATH}"
+done
+
+
 DIST="$ROOT/dist"
 BUILD="$ROOT/build"
 mkdir -p "$DIST/linux" "$DIST/windows" "$BUILD"
@@ -43,6 +50,8 @@ case "$OSTYPE" in
 esac
 
 echo "== [1/6] 构建 Rust 下载核心 =="
+# 若 build-native.sh 已产出规范化的小体积库（nightly build-std + immediate-abort，
+# 比默认构建小 40% 左右），直接用它，避免这里再编一个大一倍的版本覆盖掉。
 NIGHTLY=0
 if rustup toolchain list 2>/dev/null | grep -q nightly \
         && rustup component list --toolchain nightly 2>/dev/null | grep -qE "rust-src.*\(installed\)"; then
@@ -83,6 +92,15 @@ echo "     -> dist/linux/$LIB"
 
 # Linux/macOS 发行目录不再放未压缩的 .so：压成 .deflate（221 KB → 约 90 KB），
 # 运行时由 NativeCore 解到缓存目录再 System.load。
+# 同时留一份未压缩的原生库到 dist/native/：package.sh 打 Linux 包时用它，
+# 这样「单文件构建」和「发行包」用的是同一份二进制。
+_NV="$(sed -n 's/.*LAUNCHER_VERSION = "\([^"]*\)".*/\1/p' \
+    "$ROOT/launcher-java/core/src/main/java/com/forgottenmelody/mc/MinecraftLauncher.java")"
+_NA="$(uname -m)"
+if [[ -n "$_NV" && ( "$_NA" == x86_64 || "$_NA" == aarch64 ) ]]; then
+    mkdir -p "$ROOT/dist/native"
+    cp -f "$DIST/linux/$LIB" "$ROOT/dist/native/mc_download-$_NV-linux-$_NA.so"
+fi
 python3 "$ROOT/scripts/deflate.py" "$DIST/linux/$LIB" "$DIST/linux/$LIB.deflate"
 rm -f "$DIST/linux/$LIB"
 

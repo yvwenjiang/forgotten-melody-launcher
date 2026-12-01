@@ -4,10 +4,13 @@
 ; Windows 安装包模板（NSIS 3.x）。由 scripts/package.sh 用 @占位符@ 替换后
 ; 交给 wine 里的 makensis 编译，所以在 Linux 上也能出 Windows 安装包。
 ;
+; 两种安装包共用这个模板，靠 @WITH_JAVA@ 区分：
+;   @WITH_JAVA@ = 1  安装时**在线下载** Java 运行时（约 40 MB，装到 $INSTDIR\jre）
+;   @WITH_JAVA@ = 0  不装 Java，用系统已有的（Launch4j 按注册表/PATH 查找）
+;
 ; 关键设计：
 ;   1. 装到 %LOCALAPPDATA%\Programs\...，RequestExecutionLevel user —— 全程不弹 UAC；
-;   2. 自带一份 Temurin JRE（解到 $INSTDIR\jre），Launch4j 的 <jre><path>jre</path>
-;      直接指向它，所以玩家机器上**不需要预先装 Java**；
+;   2. 安装包本身只有 ~1 MB：JRE 不在包内，靠 install-java.ps1 现场下载；
 ;   3. 卸载信息写 HKCU，控制面板「应用和功能」里能正常卸载。
 
 Unicode true
@@ -26,12 +29,13 @@ SetCompressorDictSize 32
 !define APP_EXE "@APP_EXE@"
 !define SHORTCUT_NAME "@SHORTCUT_NAME@"
 !define PAYLOAD "@PAYLOAD@"
-!define JRE_SRC "@JRE_SRC@"
 !define ICON "@ICON@"
 !define OUT_FILE "@OUT_FILE@"
 !define INSTALL_SUBDIR "@INSTALL_SUBDIR@"
 !define CONSOLE_APP @CONSOLE_APP@
-!define UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APP_ID}"
+!define WITH_JAVA @WITH_JAVA@
+!define ARCH_TAG "@ARCH_TAG@"
+!define UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APP_ID}${ARCH_TAG}"
 !define APP_KEY "Software\${APP_ID}"
 
 VIProductVersion "@VERSION@.0"
@@ -48,7 +52,7 @@ OutFile "${OUT_FILE}"
 InstallDir "$LOCALAPPDATA\Programs\${INSTALL_SUBDIR}"
 InstallDirRegKey HKCU "${APP_KEY}" "InstallDir"
 RequestExecutionLevel user
-BrandingText "${PRODUCT_NAME} ${PRODUCT_VERSION}"
+BrandingText "${PRODUCT_NAME} ${PRODUCT_VERSION} (${ARCH_TAG})"
 ShowInstDetails show
 ShowUninstDetails show
 
@@ -56,7 +60,12 @@ ShowUninstDetails show
 !define MUI_ICON "${ICON}"
 !define MUI_UNICON "${ICON}"
 !define MUI_WELCOMEPAGE_TITLE "${PRODUCT_NAME}"
-!define MUI_WELCOMEPAGE_TEXT "将安装 ${PRODUCT_NAME} ${PRODUCT_VERSION}。$\r$\n$\r$\n本安装包自带 Java 运行时（Temurin JRE），你的系统不需要预先安装 Java。$\r$\n$\r$\n全程安装在当前用户目录下，不会请求管理员权限。"
+!if ${WITH_JAVA} == 1
+    !define WELCOME_TEXT "将安装 ${PRODUCT_NAME} ${PRODUCT_VERSION}（${ARCH_TAG}）。$\r$\n$\r$\n本安装包会在安装时**在线下载** Java 运行时（Temurin JRE 8，约 40 MB），因此需要联网；下载完成后本机无需单独安装 Java。$\r$\n$\r$\n如果你已经装过 Java 8+，可以改用带 -nojava 后缀的安装包。$\r$\n$\r$\n全程安装在当前用户目录下，不会请求管理员权限。"
+!else
+    !define WELCOME_TEXT "将安装 ${PRODUCT_NAME} ${PRODUCT_VERSION}（${ARCH_TAG}）。$\r$\n$\r$\n本安装包**不包含也不下载** Java。请确认系统已安装 Java 8 或更高版本，否则启动器无法运行（Java 下载地址：https://adoptium.net/）。$\r$\n$\r$\n全程安装在当前用户目录下，不会请求管理员权限。"
+!endif
+!define MUI_WELCOMEPAGE_TEXT "${WELCOME_TEXT}"
 
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_LICENSE "@LICENSE@"
@@ -80,15 +89,8 @@ Section "启动器（必需）" SEC_MAIN
     SetOutPath "$INSTDIR"
     File /r "${PAYLOAD}\*.*"
 
-    ; 自带的 Java 运行时：解到 $INSTDIR\jre
-    SetOutPath "$INSTDIR\jre"
-    File /r "${JRE_SRC}\*.*"
-    SetOutPath "$INSTDIR"
-
-    ; 卸载器
     WriteUninstaller "$INSTDIR\uninstall.exe"
 
-    ; 注册表：卸载信息 + 应用路径
     WriteRegStr HKCU "${APP_KEY}" "InstallDir" "$INSTDIR"
     WriteRegStr HKCU "${APP_KEY}" "Version" "${PRODUCT_VERSION}"
     WriteRegStr HKCU "${UNINST_KEY}" "DisplayName" "${PRODUCT_NAME}"
@@ -106,6 +108,21 @@ Section "启动器（必需）" SEC_MAIN
     WriteRegDWORD HKCU "${UNINST_KEY}" "EstimatedSize" "$0"
 SectionEnd
 
+!if ${WITH_JAVA} == 1
+Section "下载并安装 Java 运行时（需要联网）" SEC_JAVA
+    SectionIn RO
+    DetailPrint "正在准备 Java 运行时…"
+    ; 用 PowerShell 下载并解压：NSIS 自带的 NSISdl 不支持 HTTPS，
+    ; 而 Adoptium 只提供 https，所以借道系统自带的 PowerShell 5.1。
+    nsExec::ExecToLog 'powershell -NoProfile -ExecutionPolicy Bypass -File "$INSTDIR\install-java.ps1"'
+    Pop $0
+    ${If} $0 != 0
+        MessageBox MB_ICONEXCLAMATION|MB_OK "Java 运行时自动安装失败（返回码 $0）。$\r$\n$\r$\n启动器仍然装好了，但需要你手动安装 Java 8+（https://adoptium.net/），或者改用带 -nojava 后缀的安装包。"
+    ${EndIf}
+    Delete "$INSTDIR\install-java.ps1"
+SectionEnd
+!endif
+
 Section "创建开始菜单快捷方式" SEC_STARTMENU
     CreateDirectory "$SMPROGRAMS\${PRODUCT_NAME}"
     CreateShortCut "$SMPROGRAMS\${PRODUCT_NAME}\${SHORTCUT_NAME}.lnk" "$INSTDIR\${APP_EXE}" "" "$INSTDIR\${APP_EXE}" 0
@@ -117,7 +134,10 @@ Section "创建桌面快捷方式" SEC_DESKTOP
 SectionEnd
 
 !insertmacro MUI_FUNCTION_DESCRIPTION_BEGIN
-!insertmacro MUI_DESCRIPTION_TEXT ${SEC_MAIN} "启动器本体与自带的 Java 运行时（约 100 MB）。"
+!insertmacro MUI_DESCRIPTION_TEXT ${SEC_MAIN} "启动器本体与许可文件。"
+!if ${WITH_JAVA} == 1
+    !insertmacro MUI_DESCRIPTION_TEXT ${SEC_JAVA} "在线下载 Temurin JRE 8（约 40 MB）并解到安装目录的 jre\ 下，不写注册表、不改 PATH。"
+!endif
 !insertmacro MUI_DESCRIPTION_TEXT ${SEC_STARTMENU} "在开始菜单创建程序组。"
 !insertmacro MUI_DESCRIPTION_TEXT ${SEC_DESKTOP} "在桌面创建快捷方式。"
 !insertmacro MUI_FUNCTION_DESCRIPTION_END
@@ -135,6 +155,7 @@ Section "Uninstall"
     Delete "$INSTDIR\*.jar"
     Delete "$INSTDIR\*.exe"
     Delete "$INSTDIR\*.cmd"
+    Delete "$INSTDIR\*.ps1"
     Delete "$INSTDIR\*.dll"
     Delete "$INSTDIR\*.deflate"
     Delete "$INSTDIR\*.txt"

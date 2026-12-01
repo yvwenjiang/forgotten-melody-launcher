@@ -42,20 +42,50 @@ java -jar launcher-core.jar --core-service 127.0.0.1:25580
 | 终端 TUI | ANSI 真彩、可在 SSH 里用 | `forgotten-melody-tui` | `forgotten-melody-tui.cmd` |
 | 本地网页 | 浏览器操作 | `forgotten-melody-web` | `forgotten-melody-web.cmd` |
 
-每种界面都有这些包（`dist/release/`，也挂在 GitHub Release 上）：
+**两种 CPU 架构**：`x86_64`（Intel/AMD）与 `aarch64`（ARM64：树莓派、ARM 服务器、
+Apple Silicon 虚拟机、Windows on ARM）。
+
+### Linux
 
 | 格式 | 适用系统 | 安装方式 |
 | --- | --- | --- |
 | `.deb` | Debian / Ubuntu / Deepin / UOS | `sudo apt install ./forgotten-melody_10.0.0_amd64.deb` |
-| `.rpm` | Fedora / RHEL / openSUSE / 麒麟 | `sudo dnf install ./forgotten-melody-10.0.0-1.x86_64.rpm` |
+| `.rpm` | Fedora / RHEL / openSUSE / 麒麟（仅 x86_64） | `sudo dnf install ./forgotten-melody-10.0.0-1.x86_64.rpm` |
 | `.pkg.tar.zst` | Arch / Manjaro / EndeavourOS | `sudo pacman -U forgotten-melody-10.0.0-1-x86_64.pkg.tar.zst` |
-| `.tar.gz` | 任意发行版 | 解压 → 运行里面的 `.sh` |
-| `.AppImage` | 任意发行版（桌面 / 网页界面） | `chmod +x` → 双击 |
-| `-win64-setup.exe` | Windows 10/11 x64 | 双击，**自带 Java 运行时**，装完即可用 |
+| `.tar.gz` | 任意发行版，解压即用 | 运行解压目录里的 `.sh` |
+| `.AppImage` | 任意发行版（仅 x86_64） | `chmod +x` 后双击 |
 
-Windows 安装包**自带一份 Temurin JRE 8**（解到安装目录的 `jre\`，不写注册表、不改 `PATH`、
-不需要管理员权限），所以玩家机器上不用预先装 Java。Linux 包声明了对系统 JRE 的依赖，
-由包管理器装好。
+包名里带 `amd64`/`arm64`（deb）或 `x86_64`/`aarch64`（其它）。ARM64 没有 `.rpm`
+和 `.AppImage`：前者需要能识别该平台表的 rpmbuild，后者需要 aarch64 的 AppImage
+runtime——这两样本仓库目前不具备，ARM64 用户请用 `.deb` / `.pkg.tar.zst` / `.tar.gz`。
+
+### Windows
+
+| 文件 | 说明 |
+| --- | --- |
+| `*-windows-x86_64-setup.exe` | 安装包，**安装时在线下载 Java**（约 40 MB，装到安装目录的 `jre\`） |
+| `*-windows-x86_64-nojava-setup.exe` | 安装包，**不下载 Java**，用系统已有的 Java 8+ |
+| `*-windows-x86_64-portable.exe` | 单文件，双击即用，不安装（需要系统有 Java 8+） |
+| `*-windows-aarch64-*` | 同上三件，给 Windows on ARM |
+
+安装包只有 **0.9 MB**：JRE 不在包里，安装时用 PowerShell 从 Adoptium 官方 API 拉取。
+装到 `%LOCALAPPDATA%\Programs\...`，全程不弹 UAC，卸载项写 HKCU。
+
+### 只要零件
+
+不想装整包，或者要自己写界面/嵌进别的程序，可以直接取这些：
+
+| 文件 | 内容 |
+| --- | --- |
+| `forgotten-melody-core-10.0.0.jar` | 业务层（无界面，可 `--core-service`） |
+| `forgotten-melody-ui-10.0.0.jar` | Swing 界面（与 core 同目录即可 `java -jar`） |
+| `forgotten-melody-tui-10.0.0.jar` | 终端界面模块（`--ui-module`） |
+| `forgotten-melody-web-10.0.0.jar` | 网页界面模块（`--ui-module`） |
+| `mc_download-10.0.0-linux-{x86_64,aarch64}.so` | Rust 下载核心 |
+| `mc_download-10.0.0-windows-{x86_64,aarch64}.dll` | Rust 下载核心 |
+| `*.deflate` | 同上的预压缩版（启动器自己会解压，省磁盘） |
+
+原生库也可以完全不用：删掉它启动器会回退到纯 Java 的 HTTP 实现，功能一样、下载慢一些。
 
 ## 1. 和别的启动器比，差别在哪
 
@@ -67,7 +97,7 @@ Windows 安装包**自带一份 Temurin JRE 8**（解到安装目录的 `jre\`�
 
 | 维度 | 本启动器 | HMCL / Prism | PCL2 | 官方启动器 |
 | --- | --- | --- | --- | --- |
-| 分发包体积 | **846 KB**（单 EXE；另有自带 JRE 的 Windows 安装包 26 MB） | ~15 MB + 需自备 JRE | ~10 MB（.NET 自包含更大） | ~数 MB + 完整 MSIX 运行时 |
+| 分发包体积 | **846 KB**（单 EXE；Windows 安装包 0.9 MB，安装时在线取 Java） | ~15 MB + 需自备 JRE | ~10 MB（.NET 自包含更大） | ~数 MB + 完整 MSIX 运行时 |
 | 需要预装 Java 才能**打开界面** | 需要（Java 8+），**但不捆绑 JRE**——省下的 40 MB 换成「游戏用哪个版本就用时装哪个」 | 需要 | 不需要（.NET） | 不需要 |
 | 游戏需要的 JRE | 界面内一键从 Adoptium 装到 `~/.forgotten-melody/jre/` | 支持 | 支持 | 由官方运行时托管 |
 | 界面可否替换 | **可以**（`--ui-module`，换 TUI/网页/自研） | 只能改皮肤/主题 | 只能改主题 | 否 |
@@ -459,10 +489,12 @@ plugin_ipc.py
 # 完整构建（Linux 上交叉产出 Windows EXE）
 ./scripts/build.sh              # 加 --no-exe 只出 JAR
 
+# 原生库（4 个平台组合：linux/windows × x86_64/aarch64）
+./scripts/build-native.sh       # → dist/native/
+
 # 发行包（需要的外部工具会自动下到 build/toolchain/，不需要 root）
 ./scripts/get-tools.sh all      # rpmbuild / NSIS / appimagetool
-./scripts/get-tools.sh jre      # Windows 安装包自带的 Temurin JRE（40 MB）
-./scripts/package.sh            # → dist/release/ 17 个包
+./scripts/package.sh            # → dist/release/ 53 个文件
 
 # 测试
 ./scripts/test-all.sh           # 全部自动化测试
@@ -480,21 +512,22 @@ plugin_ipc.py
 | `dist/modules/rtml-tui.jar` | 55 025 B | 终端界面模块 |
 | `dist/modules/voxel-web.jar` | 60 969 B | 网页界面模块 |
 
-发行包（`dist/release/`，17 个文件，合计 91 MB）：
+发行包（`dist/release/`，53 个文件，合计 33 MB）：
 
-| 类 | 文件 |
-| --- | --- |
-| Debian 系 | `forgotten-melody{,-tui,-web}_10.0.0_amd64.deb` |
-| Red Hat 系 | `forgotten-melody{,-tui,-web}-10.0.0-1.x86_64.rpm` |
-| Arch 系 | `forgotten-melody{,-tui,-web}-10.0.0-1-x86_64.pkg.tar.zst` |
-| 便携 | `forgotten-melody{,-tui,-web}-10.0.0-linux-x86_64.tar.gz` |
-| AppImage | `forgotten-melody{,-web}-10.0.0-x86_64.AppImage` |
-| Windows | `forgotten-melody{,-tui,-web}-10.0.0-win64-setup.exe`（自带 JRE） |
+| 类 | 数量 | 文件 |
+| --- | --- | --- |
+| 零件 | 12 | 4 个 JAR + 4 个原生库 + 4 个 `.deflate` |
+| Debian 系 | 6 | `forgotten-melody{,-tui,-web}_10.0.0_{amd64,arm64}.deb` |
+| Red Hat 系 | 3 | `…-1.x86_64.rpm` |
+| Arch 系 | 6 | `…-1-{x86_64,aarch64}.pkg.tar.zst` |
+| 便携 tar | 6 | `…-linux-{x86_64,aarch64}.tar.gz` |
+| AppImage | 2 | `…-x86_64.AppImage` |
+| Windows | 18 | 3 界面 × 2 架构 × {在线装 Java, 不装 Java, 便携} |
 
 打包原理、各格式的元数据字段、验证方式见 [`docs/发行版打包.md`](docs/发行版打包.md)；
 构建细节、体积预算、完整测试清单见 [`docs/构建与测试.md`](docs/构建与测试.md)。
 
-**测试现状：458 项断言，全绿**（单元 226 + Rust 20 + 安全 98 + 服务 11 +
+**测试现状：458 项断言 + 241 项发行包验证，全绿**（单元 226 + Rust 20 + 安全 98 + 服务 11 +
 核心服务地址回归 12 + 插件 7 + H5 11 + 拆分包约束 19 + 界面模块 18 +
 Python 运行时 29 + AI 插件 7），另有 85 项发行包验证。
 

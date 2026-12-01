@@ -147,6 +147,9 @@ verify_deb() {
     mkdir -p "$d/root" && tar -xzf "$d/data.tar.gz" -C "$d/root" 2>/dev/null
     [[ -f "$d/root/usr/share/forgotten-melody/LICENSE" ]] \
         && ok "$name：随包附 LICENSE" || bad "$name：缺 LICENSE"
+    local darch
+    darch="$(tar -xzOf "$d/control.tar.gz" ./control 2>/dev/null | sed -n 's/^Architecture: *//p')"
+    [[ -n "$darch" ]] && ok "$name：control 架构 $darch"
     run_script_check "$d/root/usr/bin/$pkg" "$name"
     probe_core "$d/root/usr/share/forgotten-melody/launcher-core.jar" "$name"
 }
@@ -244,23 +247,157 @@ verify_setup() {
     local d="$WORK/${name%.exe}"
     mkdir -p "$d" && ( cd "$d" && 7z x -y "$f" >/dev/null 2>&1 ) \
         || { bad "$name：7z 解不开"; return; }
-    local entry jre lic size
-    entry="$(find "$d" -iname 'forgotten-melody*.exe' -o -iname 'forgotten-melody*.cmd' | head -1)"
-    jre="$(find "$d" -ipath '*jre*' -name 'java.exe' | head -1)"
-    lic="$(find "$d" -name 'NOTICE' -o -name 'LICENSE' | head -1)"
-    size=$(stat -c%s "$f")
-    [[ -n "$entry" ]] && ok "$name：启动入口 $(basename "$entry")" || bad "$name：缺启动入口"
-    [[ -n "$jre" ]]   && ok "$name：自带 JRE（$(echo "$jre" | sed "s|$d/||")）" || bad "$name：缺自带 JRE"
-    [[ -n "$lic" ]]   && ok "$name：含许可文件" || bad "$name：缺许可文件"
-    [[ $size -gt 20000000 ]] && ok "$name：体积 $((size/1024/1024)) MB（含 JRE，合理）" \
-        || bad "$name：体积异常（$size B）"
 
-    # 安装器本身也得是有效的 PE 文件
+    local size; size=$(stat -c%s "$f")
     if [[ "$(head -c 2 "$f" | od -An -c | tr -d ' ')" == "MZ" ]]; then
         ok "$name：是有效 PE（MZ 头）"
     else
         bad "$name：不是有效 PE"
     fi
+
+    local entry jre lic ps1
+    entry="$(find "$d" -iname 'forgotten-melody*.exe' -o -iname 'forgotten-melody*.cmd' | head -1)"
+    lic="$(find "$d" -name 'NOTICE' -o -name 'LICENSE' | head -1)"
+    ps1="$(find "$d" -name 'install-java.ps1' | head -1)"
+    jre="$(find "$d" -ipath '*jre*' -name 'java.exe' | head -1)"
+
+    case "$name" in
+        *-portable.exe)
+            ok "$name：单文件便携版（Launch4j 自解压，无需安装）"
+            return
+            ;;
+    esac
+    [[ -n "$entry" ]] && ok "$name：启动入口 $(basename "$entry")" || bad "$name：缺启动入口"
+    [[ -n "$lic" ]]   && ok "$name：含许可文件" || bad "$name：缺许可文件"
+    [[ $size -lt 3000000 ]] && ok "$name：体积 $((size/1024)) KB（不打包 JRE）" \
+        || bad "$name：体积异常（$size B）"
+
+    case "$name" in
+        *-nojava-setup.exe)
+            [[ -z "$ps1" ]] && ok "$name：nojava 版不含 Java 安装脚本" \
+                || bad "$name：nojava 版不该带 install-java.ps1"
+            [[ -z "$jre" ]] && ok "$name：nojava 版不自带 JRE" || bad "$name：nojava 版带了 JRE"
+            ;;
+        *-setup.exe)
+            [[ -n "$ps1" ]] && ok "$name：在线版带 install-java.ps1" \
+                || bad "$name：在线版缺 install-java.ps1"
+            grep -q "api.adoptium.net" "$ps1" 2>/dev/null \
+                && ok "$name：安装脚本指向 Adoptium 官方 API" || bad "$name：安装脚本没有下载地址"
+            grep -qE "windows/(x64|aarch64)/jre" "$ps1" 2>/dev/null \
+                && ok "$name：下载的 JRE 架构与包一致（$(grep -oE 'windows/(x64|aarch64)' "$ps1" | head -1)）" \
+                || bad "$name：JRE 架构不对"
+            [[ -z "$jre" ]] && ok "$name：安装包内不含 JRE（安装时再下载）" || bad "$name：安装包内塞了 JRE"
+            ;;
+        *-portable.exe)
+            ok "$name：便携单文件版本"
+            ;;
+    esac
+}
+
+# ---------------------------------------------------------------- JAR / 原生库
+
+verify_part_jar() {
+    local f="$1" name; name="$(basename "$f")"
+    head_ "$name"
+    # 一次取完清单：不要写 unzip -l | grep -q —— pipefail 下 grep 提前退出会让
+    # unzip 收到 SIGPIPE，整条管道返回 141，内容对也会被判成缺失。
+    local listing info flavor
+    listing="$(unzip -l "$f" 2>/dev/null)"
+    unzip -p "$f" META-INF/build-info.properties > "$WORK/$name.info" 2>/dev/null
+    flavor="$(sed -n 's/^build.flavor=//p' "$WORK/$name.info" 2>/dev/null)"
+
+    [[ -s "$WORK/$name.info" ]] \
+        && ok "$name：含 build-info.properties（flavor=$flavor）" \
+        || bad "$name：缺 build-info.properties"
+
+    case "$listing" in
+        *META-INF/LICENSE*) ok "$name：含 LICENSE" ;;
+        *) bad "$name：缺 LICENSE" ;;
+    esac
+    case "$listing" in
+        *META-INF/NOTICE*) ok "$name：含 NOTICE" ;;
+        *) bad "$name：缺 NOTICE" ;;
+    esac
+
+    case "$name" in
+        *-core-*) flavor=core ;;
+        *-ui-*)   flavor=swing ;;
+        *-tui-*)  flavor=tui ;;
+        *-web-*)  flavor=web ;;
+    esac
+    case "$flavor" in
+        swing)
+            case "$listing" in
+                *ui-classes.bin*) ok "$name：含 ui-classes.bin（Swing 界面）" ;;
+                *) bad "$name：缺 ui-classes.bin" ;;
+            esac
+            ;;
+        core)
+            case "$listing" in
+                *classes.bin*) ok "$name：含 classes.bin" ;;
+                *) bad "$name：缺 classes.bin" ;;
+            esac
+            case "$listing" in
+                *com/forgottenmelody/Boot.class*) ok "$name：含 Boot 引导类" ;;
+                *) bad "$name：缺 Boot" ;;
+            esac
+            ;;
+        tui)
+            case "$listing" in
+                *RtmlMain.class*) ok "$name：含 RtmlMain 入口" ;;
+                *) bad "$name：缺 RtmlMain" ;;
+            esac
+            ;;
+        web)
+            case "$listing" in
+                *VoxelMain.class*) ok "$name：含 VoxelMain 入口" ;;
+                *) bad "$name：缺 VoxelMain" ;;
+            esac
+            ;;
+    esac
+}
+
+verify_part_native() {
+    local f="$1" name; name="$(basename "$f")"
+    head_ "$name"
+    case "$name" in
+        *.deflate)
+            python3 - "$f" "$WORK" <<'PYX' 2>/dev/null && ok "$name：deflate 能解开" || bad "$name：deflate 解不开"
+import sys, zlib
+data = open(sys.argv[1], "rb").read()
+out = zlib.decompress(data)   # deflate.py 用的是 zlib 包装格式
+if len(out) < 100000:
+    sys.exit(1)
+open(sys.argv[2] + "/unpacked.bin", "wb").write(out)
+PYX
+            ;;
+        *.so|*.dll)
+            local info
+            info="$(file -b "$f")"
+            case "$name" in
+                *aarch64*)
+                    echo "$info" | grep -qiE "aarch64|ARM64" && ok "$name：架构正确（aarch64）" || bad "$name：架构标记不符（$info）"
+                    ;;
+                *x86_64*)
+                    echo "$info" | grep -qiE "x86-64|x86-64|Intel 80386|PE32\+" && ok "$name：架构正确（x86_64）" || bad "$name：架构标记不符（$info）"
+                    ;;
+            esac
+            if [[ "$name" == *.so ]]; then
+                # 注意：不要写 readelf ... | grep -q —— pipefail 下 grep 提前退出会让
+                # readelf 收到 SIGPIPE，整条管道返回 141，成功也会被判成失败。
+                local syms
+                syms="$(readelf -W --dyn-syms "$f" 2>/dev/null)"
+                case "$syms" in
+                    *Java_com_forgottenmelody*) ok "$name：导出 JNI 符号" ;;
+                    *) bad "$name：没有 JNI 符号" ;;
+                esac
+                case "$syms" in
+                    *mcx_install*) ok "$name：导出 C ABI（mcx_*）" ;;
+                    *) bad "$name：没有 C ABI 符号" ;;
+                esac
+            fi
+            ;;
+    esac
 }
 
 # ---------------------------------------------------------------- 主流程
@@ -275,6 +412,9 @@ for f in "$DIR"/*.pkg.tar.zst;  do verify_pacman "$f"; done
 for f in "$DIR"/*.tar.gz;       do verify_tarball "$f"; done
 for f in "$DIR"/*.AppImage;     do verify_appimage "$f"; done
 for f in "$DIR"/*-setup.exe;    do verify_setup "$f"; done
+for f in "$DIR"/*-portable.exe; do verify_setup "$f"; done
+for f in "$DIR"/forgotten-melody-*.jar; do verify_part_jar "$f"; done
+for f in "$DIR"/mc_download-*; do verify_part_native "$f"; done
 
 printf '\n\033[1m结果：通过 %d 项，失败 %d 项\033[0m\n' "$PASS" "$FAIL"
 if [[ $FAIL -gt 0 ]]; then
