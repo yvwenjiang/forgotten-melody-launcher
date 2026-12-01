@@ -6,7 +6,7 @@
 > 界面、核心、插件三者之间是真正的进程/模块边界，不是「一个大 jar 里的分包」。
 
 ```bash
-# 全部功能，一个文件，不需要装 Java
+# 全部功能，一个文件（启动器自身需要系统已有 Java 8+；游戏用的 JRE 由它自己装）
 忘却的旋律 · 大肥鱼版.exe
 
 # 同一个 EXE 里，界面可以被换掉
@@ -42,7 +42,8 @@ java -jar launcher-core.jar --core-service 127.0.0.1:25580
 | 维度 | 本启动器 | HMCL / Prism | PCL2 | 官方启动器 |
 | --- | --- | --- | --- | --- |
 | 分发包体积 | **845 KB**（单 EXE，含 JRE 自动探测与下载） | ~15 MB + 需自备 JRE | ~10 MB（.NET 自包含更大） | ~数 MB + 完整 MSIX 运行时 |
-| 需要预装 Java 才能**打开界面** | 不需要（先开界面，装游戏时再解决 Java） | 需要 | 不需要 | 不需要 |
+| 需要预装 Java 才能**打开界面** | 需要（Java 8+），**但不捆绑 JRE**——省下的 40 MB 换成「游戏用哪个版本就用时装哪个」 | 需要 | 不需要（.NET） | 不需要 |
+| 游戏需要的 JRE | 界面内一键从 Adoptium 装到 `~/.forgotten-melody/jre/` | 支持 | 支持 | 由官方运行时托管 |
 | 界面可否替换 | **可以**（`--ui-module`，换 TUI/网页/自研） | 只能改皮肤/主题 | 只能改主题 | 否 |
 | 无界面运行 | **可以**（`--core-service`，Socket + JSON-RPC 2.0） | 否 | 否 | 否 |
 | 别的语言能驱动核心吗 | **能**（Python / Node / Rust / C# 直接连） | 否 | 否 | 否 |
@@ -67,10 +68,13 @@ java -jar launcher-core.jar --core-service 127.0.0.1:25580
 
 ## 2. 特殊功能
 
-### 2.1 单文件 845 KB，且「先开界面，后装 Java」
+### 2.1 单文件 845 KB：不捆绑运行时，改用时装
 
-大部分启动器把「Java 运行时」当成前置条件：找不到 Java 就直接弹错误。这个反过来——
-界面本身只用 Java 8 的 Swing/Java2D，所以**只要有 JVM 就能打开**；进了界面之后：
+先说清楚：**启动器自己也要 Java**（Java 8+ 即可打开界面，`launch4j-single.xml`
+里 `minVersion=1.8.0`、`bundledJre64Bit=false`）。它省掉的不是「Java 这个依赖」，
+而是**把 JRE 打进安装包**这 40 MB——换成「游戏要用哪个版本，就用时装哪个」。
+
+装完之后，界面里能干这些事（针对的是**给 Minecraft 用的** JRE）：
 
 - 「设置 → Java 运行时」里点**自动下载**，走 Adoptium 官方 API 拉 Temurin JRE，
   解压到 `~/.forgotten-melody/jre/<主版本>/`，不做注册表、不改 `PATH`；
@@ -436,7 +440,7 @@ plugin_ipc.py
 
 | 文件 | 体积 | 用途 |
 | --- | --- | --- |
-| `dist/windows/忘却的旋律.exe` | 845 178 B | 单文件 Windows 版（无需 Java 即可打开界面） |
+| `dist/windows/忘却的旋律.exe` | 845 178 B | 单文件 Windows 版（内嵌 JAR + DLL，需系统有 Java 8+） |
 | `dist/linux/launcher-core.jar` | 330 379 B | 业务层（无界面，可 `--core-service`） |
 | `dist/linux/launcher-ui.jar` | 265 334 B | Swing 界面（需 core 同目录） |
 | `dist/linux/launcher.jar` | 589 747 B | 便捷包：core + ui 合体 |
