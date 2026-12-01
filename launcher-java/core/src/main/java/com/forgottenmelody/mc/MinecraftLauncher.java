@@ -46,11 +46,11 @@ import java.util.zip.ZipFile;
 public final class MinecraftLauncher {
 
     public static final String LAUNCHER_NAME = "MClauncher";
-    public static final String LAUNCHER_VERSION = "10.0.0.0";
+    public static final String LAUNCHER_VERSION = "10.0.0";
     /** 界面/日志里展示的启动器版本（与发行标签一致）。 */
-    public static final String LAUNCHER_UI_VERSION = "10.0.0.0";
-    /** 发行通道：v10.0.0.0 正式版之前的测试版。 */
-    public static final String LAUNCHER_CHANNEL = "测试版";
+    public static final String LAUNCHER_UI_VERSION = "10.0.0";
+    /** 发行通道：v10 正式版。 */
+    public static final String LAUNCHER_CHANNEL = "正式版";
     public static final String LIBRARIES_BASE = "https://libraries.minecraft.net/";
     public static final String RESOURCES_BASE = "https://resources.download.minecraft.net/";
 

@@ -30,7 +30,8 @@ else
 fi
 mkdir -p "$TOOLS"
 javac --release 8 -nowarn -encoding UTF-8 -cp "$CLASSES" -d "$TOOLS" \
-    tools/CoreServiceTest.java tools/PluginSystemTest.java tools/H5PluginTest.java \
+    tools/CoreServiceTest.java tools/CoreServiceCliTest.java \
+    tools/PluginSystemTest.java tools/H5PluginTest.java \
     tools/AiPluginTest.java tools/PythonRuntimeTest.java tools/SplitTest.java \
     tools/UiModuleTest.java
 
@@ -38,6 +39,8 @@ if [[ "$WHAT" == "all" || "$WHAT" == "core" ]]; then
     rm -rf /tmp/plugin-test-home-core /tmp/plugin-test-home-plugin
 echo "== 本地 JSON-RPC 服务 =="
     java -Duser.home=/tmp/plugin-test-home-core -cp "$CLASSES:$TOOLS" CoreServiceTest
+    echo "== --core-service 指定地址（回归：Boot 曾把参数丢掉） =="
+    java -cp "$CLASSES:$TOOLS" CoreServiceCliTest "$CLASSES"
 fi
 
 if [[ "$WHAT" == "all" || "$WHAT" == "plugin" ]]; then

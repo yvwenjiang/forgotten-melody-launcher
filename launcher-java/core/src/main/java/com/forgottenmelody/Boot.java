@@ -68,7 +68,11 @@ public final class Boot {
         if (args.length >= 1 && "--core-service".equals(args[0])) {
             // 只按名字找 CoreService（proguard.pro 有 keep）；它自己 new ConfigStore
             Class<?> headless = Class.forName("com.forgottenmelody.core.CoreService", true, effective);
-            headless.getMethod("main", String[].class).invoke(null, (Object) new String[0]);
+            // 把 --core-service 之后的参数原样传下去（host:port / :port / 纯端口），
+            // 早先这里传的是空数组，命令行给的地址被静默丢弃，只能回落到配置里的端口。
+            String[] rest = new String[args.length - 1];
+            System.arraycopy(args, 1, rest, 0, rest.length);
+            headless.getMethod("main", String[].class).invoke(null, (Object) rest);
             return;
         }
         // 独立界面模块（ui-modules/ 下的额外 UI）：

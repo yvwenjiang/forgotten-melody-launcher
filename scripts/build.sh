@@ -157,6 +157,11 @@ PACK_SRC="${OBFUSCATED:-$CLASSES}"
 
 echo "== [4/6] 打包两个 JAR（core + ui） =="
 # 资源（图片/皮肤）只属于界面，放 ui jar；原生下载核心放 core jar。
+# 版本号只有一个来源：MinecraftLauncher.LAUNCHER_VERSION
+L4J_VERSION="$(sed -n 's/.*LAUNCHER_VERSION = "\([^"]*\)".*/\1/p' \
+    "$ROOT/launcher-java/core/src/main/java/com/forgottenmelody/mc/MinecraftLauncher.java")"
+[[ -n "$L4J_VERSION" ]] || L4J_VERSION="10.0.0"
+
 RES="$BUILD/resources"
 rm -rf "$RES" && mkdir -p "$RES"
 cp -r "$ROOT/launcher-java/ui/src/main/resources/." "$RES/" 2>/dev/null || true
@@ -166,7 +171,26 @@ cp -f "$ROOT/LICENSE" "$ROOT/NOTICE" "$RES/META-INF/" 2>/dev/null || true
 # 不带界面资源，但许可与第三方说明必须跟着每个 JAR 走（LGPL 第 4 条）
 EMPTY_RES="$BUILD/resources-empty"
 rm -rf "$EMPTY_RES" && mkdir -p "$EMPTY_RES/META-INF"
+cp -f "$RES/META-INF/build-info.properties" "$EMPTY_RES/META-INF/" 2>/dev/null || true
 cp -f "$ROOT/LICENSE" "$ROOT/NOTICE" "$EMPTY_RES/META-INF/" 2>/dev/null || true
+# 构建标识（发行物内部自证是哪次构建，重命名文件名也丢不掉）
+BUILD_COMMIT="$(cd "$ROOT" && git rev-parse --short HEAD 2>/dev/null || echo unknown)"
+[[ -n "$(cd "$ROOT" && git status --porcelain 2>/dev/null)" ]] && BUILD_COMMIT="$BUILD_COMMIT-dirty"
+BUILD_TIME="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+for d in "$RES" "$EMPTY_RES"; do
+    mkdir -p "$d/META-INF"
+    cat > "$d/META-INF/build-info.properties" <<INFO
+# 由 scripts/build.sh 生成（开发/单文件构建）。正式发行包由 scripts/package.sh 生成。
+build.project=forgotten-melody
+build.version=$L4J_VERSION
+build.channel=dev
+build.flavor=multi
+build.platform=$(uname -s | tr 'A-Z' 'a-z')-$(uname -m)
+build.commit=$BUILD_COMMIT
+build.time=$BUILD_TIME
+build.author=yvwenjiang
+INFO
+done
 
 WIN_NATIVE="$BUILD/native-windows"
 mkdir -p "$WIN_NATIVE"
@@ -231,6 +255,10 @@ if [[ "$DO_EXE" -eq 1 ]]; then
         java -cp "$CORE_CLASSES" com.forgottenmelody.util.AssetCipher \
             open "$ROOT/assets/encrypted/icon.ico.enc" "$EXE_ICON"
         sed -e "s|<jar>launcher.exe.jar</jar>|<jar>$BUILD/launcher.exe.jar</jar>|" \
+            -e "s|<fileVersion>[^<]*</fileVersion>|<fileVersion>$L4J_VERSION.0</fileVersion>|" \
+            -e "s|<productVersion>[^<]*</productVersion>|<productVersion>$L4J_VERSION.0</productVersion>|" \
+            -e "s|<txtFileVersion>[^<]*</txtFileVersion>|<txtFileVersion>$L4J_VERSION</txtFileVersion>|" \
+            -e "s|<txtProductVersion>[^<]*</txtProductVersion>|<txtProductVersion>$L4J_VERSION</txtProductVersion>|" \
             -e "s|<outfile>忘却的旋律.exe</outfile>|<outfile>$DIST/windows/忘却的旋律.exe</outfile>|" \
             -e "s|<icon>build/mclauncher.ico</icon>|<icon>$EXE_ICON</icon>|" \
             "$ROOT/scripts/launch4j-single.xml" > "$BUILD/launch4j-single.xml"
@@ -238,10 +266,8 @@ if [[ "$DO_EXE" -eq 1 ]]; then
             net.sf.launch4j.Main "$BUILD/launch4j-single.xml" 2>&1 \
             | grep -E "Successfully created|BuilderException|ExecException|Error" || true
         if [[ -f "$DIST/windows/忘却的旋律.exe" ]]; then
-            # 发行文件上带作者署名（同一个文件，两个名字，方便传播时一眼认出）
-            cp -f "$DIST/windows/忘却的旋律.exe" "$DIST/windows/忘却的旋律 · 大肥鱼版.exe"
+            # 发行文件不再带作者后缀；署名改由 EXE 版本信息与包元数据承载
             echo "     -> dist/windows/忘却的旋律.exe"
-            echo "     -> dist/windows/忘却的旋律 · 大肥鱼版.exe"
         else
             echo "     !!! EXE 生成失败（见上面的 Launch4j 输出）"
         fi

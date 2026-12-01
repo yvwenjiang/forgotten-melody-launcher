@@ -1,0 +1,146 @@
+; 忘却的旋律启动器重制版 — Copyright (C) 2025 yvwenjiang 及贡献者
+; 本文件以 GNU 宽通用公共许可证第 3 版或更新版本（LGPL-3.0-or-later）授权。
+;
+; Windows 安装包模板（NSIS 3.x）。由 scripts/package.sh 用 @占位符@ 替换后
+; 交给 wine 里的 makensis 编译，所以在 Linux 上也能出 Windows 安装包。
+;
+; 关键设计：
+;   1. 装到 %LOCALAPPDATA%\Programs\...，RequestExecutionLevel user —— 全程不弹 UAC；
+;   2. 自带一份 Temurin JRE（解到 $INSTDIR\jre），Launch4j 的 <jre><path>jre</path>
+;      直接指向它，所以玩家机器上**不需要预先装 Java**；
+;   3. 卸载信息写 HKCU，控制面板「应用和功能」里能正常卸载。
+
+Unicode true
+SetCompressor /SOLID lzma
+SetCompressorDictSize 32
+
+!include "MUI2.nsh"
+!include "FileFunc.nsh"
+!include "LogicLib.nsh"
+
+!define PRODUCT_NAME "@PRODUCT_TITLE@"
+!define PRODUCT_VERSION "@VERSION@"
+!define PRODUCT_PUBLISHER "@AUTHOR@"
+!define PRODUCT_WEB_SITE "https://github.com/yvwenjiang/forgotten-melody-launcher"
+!define APP_ID "@PKG_ID@"
+!define APP_EXE "@APP_EXE@"
+!define SHORTCUT_NAME "@SHORTCUT_NAME@"
+!define PAYLOAD "@PAYLOAD@"
+!define JRE_SRC "@JRE_SRC@"
+!define ICON "@ICON@"
+!define OUT_FILE "@OUT_FILE@"
+!define INSTALL_SUBDIR "@INSTALL_SUBDIR@"
+!define CONSOLE_APP @CONSOLE_APP@
+!define UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APP_ID}"
+!define APP_KEY "Software\${APP_ID}"
+
+VIProductVersion "@VERSION@.0"
+VIAddVersionKey /LANG=2052 "ProductName" "${PRODUCT_NAME}"
+VIAddVersionKey /LANG=2052 "FileDescription" "${PRODUCT_NAME} 安装程序"
+VIAddVersionKey /LANG=2052 "FileVersion" "${PRODUCT_VERSION}"
+VIAddVersionKey /LANG=2052 "ProductVersion" "${PRODUCT_VERSION}"
+VIAddVersionKey /LANG=2052 "CompanyName" "${PRODUCT_PUBLISHER}"
+VIAddVersionKey /LANG=2052 "LegalCopyright" "LGPL-3.0-or-later; ${PRODUCT_PUBLISHER}"
+VIAddVersionKey /LANG=2052 "OriginalFilename" "${OUT_FILE}"
+
+Name "${PRODUCT_NAME} ${PRODUCT_VERSION}"
+OutFile "${OUT_FILE}"
+InstallDir "$LOCALAPPDATA\Programs\${INSTALL_SUBDIR}"
+InstallDirRegKey HKCU "${APP_KEY}" "InstallDir"
+RequestExecutionLevel user
+BrandingText "${PRODUCT_NAME} ${PRODUCT_VERSION}"
+ShowInstDetails show
+ShowUninstDetails show
+
+!define MUI_ABORTWARNING
+!define MUI_ICON "${ICON}"
+!define MUI_UNICON "${ICON}"
+!define MUI_WELCOMEPAGE_TITLE "${PRODUCT_NAME}"
+!define MUI_WELCOMEPAGE_TEXT "将安装 ${PRODUCT_NAME} ${PRODUCT_VERSION}。$\r$\n$\r$\n本安装包自带 Java 运行时（Temurin JRE），你的系统不需要预先安装 Java。$\r$\n$\r$\n全程安装在当前用户目录下，不会请求管理员权限。"
+
+!insertmacro MUI_PAGE_WELCOME
+!insertmacro MUI_PAGE_LICENSE "@LICENSE@"
+!insertmacro MUI_PAGE_COMPONENTS
+!insertmacro MUI_PAGE_DIRECTORY
+!insertmacro MUI_PAGE_INSTFILES
+!define MUI_FINISHPAGE_RUN "$INSTDIR\${APP_EXE}"
+!define MUI_FINISHPAGE_RUN_TEXT "立即启动 ${SHORTCUT_NAME}"
+!insertmacro MUI_PAGE_FINISH
+
+!insertmacro MUI_UNPAGE_CONFIRM
+!insertmacro MUI_UNPAGE_INSTFILES
+
+!insertmacro MUI_LANGUAGE "SimpChinese"
+!insertmacro MUI_LANGUAGE "English"
+
+; ---------------------------------------------------------------- 安装
+
+Section "启动器（必需）" SEC_MAIN
+    SectionIn RO
+    SetOutPath "$INSTDIR"
+    File /r "${PAYLOAD}\*.*"
+
+    ; 自带的 Java 运行时：解到 $INSTDIR\jre
+    SetOutPath "$INSTDIR\jre"
+    File /r "${JRE_SRC}\*.*"
+    SetOutPath "$INSTDIR"
+
+    ; 卸载器
+    WriteUninstaller "$INSTDIR\uninstall.exe"
+
+    ; 注册表：卸载信息 + 应用路径
+    WriteRegStr HKCU "${APP_KEY}" "InstallDir" "$INSTDIR"
+    WriteRegStr HKCU "${APP_KEY}" "Version" "${PRODUCT_VERSION}"
+    WriteRegStr HKCU "${UNINST_KEY}" "DisplayName" "${PRODUCT_NAME}"
+    WriteRegStr HKCU "${UNINST_KEY}" "DisplayVersion" "${PRODUCT_VERSION}"
+    WriteRegStr HKCU "${UNINST_KEY}" "DisplayIcon" "$INSTDIR\${APP_EXE}"
+    WriteRegStr HKCU "${UNINST_KEY}" "Publisher" "${PRODUCT_PUBLISHER}"
+    WriteRegStr HKCU "${UNINST_KEY}" "URLInfoAbout" "${PRODUCT_WEB_SITE}"
+    WriteRegStr HKCU "${UNINST_KEY}" "UninstallString" "$INSTDIR\uninstall.exe"
+    WriteRegStr HKCU "${UNINST_KEY}" "QuietUninstallString" "$INSTDIR\uninstall.exe /S"
+    WriteRegDWORD HKCU "${UNINST_KEY}" "NoModify" 1
+    WriteRegDWORD HKCU "${UNINST_KEY}" "NoRepair" 1
+
+    ${GetSize} "$INSTDIR" "/S=0K" $0 $1 $2
+    IntFmt $0 "0x%08X" $0
+    WriteRegDWORD HKCU "${UNINST_KEY}" "EstimatedSize" "$0"
+SectionEnd
+
+Section "创建开始菜单快捷方式" SEC_STARTMENU
+    CreateDirectory "$SMPROGRAMS\${PRODUCT_NAME}"
+    CreateShortCut "$SMPROGRAMS\${PRODUCT_NAME}\${SHORTCUT_NAME}.lnk" "$INSTDIR\${APP_EXE}" "" "$INSTDIR\${APP_EXE}" 0
+    CreateShortCut "$SMPROGRAMS\${PRODUCT_NAME}\卸载 ${PRODUCT_NAME}.lnk" "$INSTDIR\uninstall.exe"
+SectionEnd
+
+Section "创建桌面快捷方式" SEC_DESKTOP
+    CreateShortCut "$DESKTOP\${SHORTCUT_NAME}.lnk" "$INSTDIR\${APP_EXE}" "" "$INSTDIR\${APP_EXE}" 0
+SectionEnd
+
+!insertmacro MUI_FUNCTION_DESCRIPTION_BEGIN
+!insertmacro MUI_DESCRIPTION_TEXT ${SEC_MAIN} "启动器本体与自带的 Java 运行时（约 100 MB）。"
+!insertmacro MUI_DESCRIPTION_TEXT ${SEC_STARTMENU} "在开始菜单创建程序组。"
+!insertmacro MUI_DESCRIPTION_TEXT ${SEC_DESKTOP} "在桌面创建快捷方式。"
+!insertmacro MUI_FUNCTION_DESCRIPTION_END
+
+; ---------------------------------------------------------------- 卸载
+
+Section "Uninstall"
+    Delete "$DESKTOP\${SHORTCUT_NAME}.lnk"
+    Delete "$SMPROGRAMS\${PRODUCT_NAME}\${SHORTCUT_NAME}.lnk"
+    Delete "$SMPROGRAMS\${PRODUCT_NAME}\卸载 ${PRODUCT_NAME}.lnk"
+    RMDir "$SMPROGRAMS\${PRODUCT_NAME}"
+
+    ; 只删安装目录里我们放的东西，不碰玩家数据（数据在 ~/.forgotten-melody 与 .minecraft）
+    RMDir /r "$INSTDIR\jre"
+    Delete "$INSTDIR\*.jar"
+    Delete "$INSTDIR\*.exe"
+    Delete "$INSTDIR\*.cmd"
+    Delete "$INSTDIR\*.dll"
+    Delete "$INSTDIR\*.deflate"
+    Delete "$INSTDIR\*.txt"
+    Delete "$INSTDIR\*.md"
+    RMDir "$INSTDIR"
+
+    DeleteRegKey HKCU "${UNINST_KEY}"
+    DeleteRegKey HKCU "${APP_KEY}"
+SectionEnd

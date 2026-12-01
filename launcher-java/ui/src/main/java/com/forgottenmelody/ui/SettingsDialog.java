@@ -107,7 +107,7 @@ public final class SettingsDialog extends JDialog {
         JPanel head = new JPanel(new BorderLayout(0, 2));
         head.setOpaque(false);
         head.add(Skin.strong("启动设置", 16f), BorderLayout.NORTH);
-        head.add(Theme.label("忘却的旋律启动器重制版 · 大肥鱼（下载最快 · 体积最小）",
+        head.add(Theme.label("忘却的旋律启动器重制版（下载最快 · 体积最小）",
                 10f, Skin.MUTED), BorderLayout.SOUTH);
         root.add(head, BorderLayout.NORTH);
 

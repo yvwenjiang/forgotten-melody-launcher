@@ -211,7 +211,7 @@ public final class RetroFrame extends JFrame {
         // 左下角水印
         watermark = new JLabel("MineCraft Launcher 5.31 · v"
                 + MinecraftLauncher.LAUNCHER_UI_VERSION + " " + MinecraftLauncher.LAUNCHER_CHANNEL
-                + " · 重制 by 大肥鱼");
+                + " · 重制版");
         watermark.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 14));
         watermark.setForeground(new Color(0xFF, 0x00, 0x00));
         watermark.setBounds(10, getHeight() - 10 - 18, 520, 18);
@@ -461,6 +461,6 @@ public final class RetroFrame extends JFrame {
 
     static String title() {
         return "忘却的旋律启动器 v" + MinecraftLauncher.LAUNCHER_UI_VERSION + " "
-                + MinecraftLauncher.LAUNCHER_CHANNEL + " · 大肥鱼";
+                + MinecraftLauncher.LAUNCHER_CHANNEL;
     }
 }

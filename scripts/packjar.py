@@ -144,6 +144,24 @@ def collect_native(native_path):
         return (os.path.basename(path), handle.read())
 
 
+def read_version():
+    """版本号只有一个来源：MinecraftLauncher.LAUNCHER_VERSION。"""
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..",
+                        "launcher-java", "core", "src", "main", "java",
+                        "com", "forgottenmelody", "mc", "MinecraftLauncher.java")
+    try:
+        with open(path, encoding="utf-8") as handle:
+            for line in handle:
+                if "LAUNCHER_VERSION" in line and '"' in line:
+                    return line.split('"')[1]
+    except OSError:
+        pass
+    return "10.0.0"
+
+
+VERSION = read_version()
+
+
 def main():
     args = [a for a in sys.argv[1:] if not a.startswith("--")]
     native = None
@@ -170,11 +188,11 @@ def main():
     manifest = (
         "Manifest-Version: 1.0\r\n"
         f"Main-Class: {MAIN_CLASS}\r\n"
-        "Implementation-Title: Forgotten Melody Launcher (DaFeiYu Remake) "
-        "\u5fd8\u5374\u7684\u65cb\u5f8b\u542f\u52a8\u5668\uff08\u5927\u80a5\u9c7c\u91cd\u5236\u7248\uff09\r\n"
-        "Implementation-Version: 10.0.0.0\r\n"
-        "Implementation-Vendor: DaFeiYu (\u5927\u80a5\u9c7c)\r\n"
-        "Implementation-Vendor-Id: cn.dafeiyu.forgottenmelody\r\n"
+        "Implementation-Title: Forgotten Melody Launcher "
+        "\u5fd8\u5374\u7684\u65cb\u5f8b\u542f\u52a8\u5668\uff08\u91cd\u5236\u7248\uff09\r\n"
+        f"Implementation-Version: {VERSION}\r\n"
+        "Implementation-Vendor: yvwenjiang\r\n"
+        "Implementation-Vendor-Id: forgotten-melody\r\n"
         # JDK 24+（JEP 472）对 System.loadLibrary 会打印「restricted method」警告；
         # 在清单里声明本 jar 允许原生访问（Java 8–23 会忽略这个属性），
         # 让 java -jar launcher.jar 与单 EXE 都不再刷这行警告。

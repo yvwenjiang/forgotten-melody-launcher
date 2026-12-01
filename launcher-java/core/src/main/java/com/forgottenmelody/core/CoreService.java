@@ -304,8 +304,41 @@ public final class CoreService {
      * {@code Class.forName("...ConfigStore")} 反射拿——混淆后类名会变。
      * Boot 只按名字找得到本类（proguard.pro 里有 keep）。
      */
+    /**
+     * 无头服务入口。{@code args[0]} 可给监听地址：
+     * {@code 127.0.0.1:25580}、{@code :25580} 或纯端口 {@code 25580}；
+     * 不给则用配置里的（默认只绑回环，端口 0 表示让系统分配）。
+     */
     public static void main(String[] args) throws Exception {
-        headless(new ConfigStore());
+        ConfigStore config = new ConfigStore();
+        if (args != null && args.length > 0 && args[0] != null && !args[0].trim().isEmpty()) {
+            String raw = args[0].trim();
+            String host = raw;
+            String portText = "";
+            int colon = raw.lastIndexOf(':');
+            if (colon >= 0) {
+                host = raw.substring(0, colon);
+                portText = raw.substring(colon + 1);
+            } else if (raw.matches("\\d+")) {
+                host = "";
+                portText = raw;
+            }
+            if (host.isEmpty()) {
+                host = config.getCoreServiceBind();
+            }
+            int port;
+            try {
+                port = Integer.parseInt(portText);
+            } catch (NumberFormatException ignored) {
+                port = config.getCoreServicePort();
+            }
+            if (port < 0 || port > 65535) {
+                throw new IllegalArgumentException("端口超出范围：" + portText);
+            }
+            config.setCoreServiceBind(host);
+            config.setCoreServicePort(port);
+        }
+        headless(config);
     }
 
     /** 无头模式最小入口：{@code boot --core-service} 用。 */

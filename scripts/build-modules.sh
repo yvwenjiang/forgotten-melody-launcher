@@ -21,6 +21,9 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 CORE_CLASSES="${1:-$ROOT/build/classes-core}"
 OUT_DIR="${2:-$ROOT/dist/modules}"
+VERSION="$(sed -n 's/.*LAUNCHER_VERSION = "\([^"]*\)".*/\1/p' \
+    "$ROOT/launcher-java/core/src/main/java/com/forgottenmelody/mc/MinecraftLauncher.java")"
+[[ -n "$VERSION" ]] || VERSION="10.0.0"
 
 # voxel-web 的品牌标记由 tools/GenBrand.java 生成（自有美术，属 LGPL）。
 # 兜一层：这两个文件被清掉过，缺了会让网页显示破图。
@@ -73,7 +76,7 @@ build_module() {
         echo "Manifest-Version: 1.0"
         echo "Main-Class: $main"
         echo "Implementation-Title: Forgotten Melody Launcher UI Module - $name"
-        echo "Implementation-Version: 10.0.0.0"
+        echo "Implementation-Version: $VERSION"
         echo "Implementation-Vendor: DaFeiYu"
         echo ""
     } > "$manifest"

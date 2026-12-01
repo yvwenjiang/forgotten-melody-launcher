@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  忘却的旋律启动器 · 安装版 EXE 配置（Launch4j 3.50）
+
+  与 launch4j-single.xml 的唯一区别：<jre><path>jre</path>，强制使用安装目录里
+  自带的那份 Temurin JRE，因此玩家机器上不需要预装 Java。由 scripts/package.sh
+  用占位符替换 jar / outfile / icon 后编译。
+
+  注意：Launch4j 在 Linux 上用自带的 windres 编译资源时对非 ASCII 支持不稳定，
+  因此 EXE 的资源字符串用英文；启动后的窗口标题仍是中文（由 Swing 设置）。
+
+  与 launch4j.xml（三文件版）的区别：
+    - <dontWrapJar>false</dontWrapJar>：JAR 直接嵌进 EXE，只分发一个文件；
+    - 原生下载核心 mc_download.dll 放在 launcher.jar 的 native/ 目录里，
+      首次运行时由 NativeCore 释放到 %USERPROFILE%\.forgotten-melody\cache\native\ 再加载。
+
+  构建（Linux/macOS/Windows 均可，需要 Launch4j 的 workdir：head/ bin/ w32api/）：
+    java -cp launch4j-3.50.jar:launch4j-core.jar net.sf.launch4j.Main scripts/launch4j-single.xml
+-->
+<launch4jConfig>
+    <dontWrapJar>false</dontWrapJar>
+    <headerType>gui</headerType>
+    <jar>launcher.exe.jar</jar>
+    <outfile>forgotten-melody.exe</outfile>
+    <errTitle>Forgotten Melody Launcher</errTitle>
+    <cmdLine></cmdLine>
+    <chdir>.</chdir>
+    <priority>normal</priority>
+    <downloadUrl>https://www.java.com/zh-CN/download/</downloadUrl>
+    <supportUrl></supportUrl>
+    <stayAlive>false</stayAlive>
+    <restartOnCrash>false</restartOnCrash>
+    <manifest></manifest>
+    <!-- 由 build.sh 改写成 build/mclauncher.ico（从 assets/encrypted/icon.ico.enc 临时还原） -->
+    <icon>build/mclauncher.ico</icon>
+    <jre>
+        <path>jre</path>
+        <bundledJre64Bit>false</bundledJre64Bit>
+        <bundledJreAsFallback>false</bundledJreAsFallback>
+        <minVersion>1.8.0</minVersion>
+        <maxVersion></maxVersion>
+        <jdkPreference>preferJre</jdkPreference>
+        <runtimeBits>64/32</runtimeBits>
+    </jre>
+    <versionInfo>
+        <fileVersion>10.0.0.0</fileVersion>
+        <txtFileVersion>10.0.0</txtFileVersion>
+        <fileDescription>Forgotten Melody Launcher - Rust download core, strict verify, plugins</fileDescription>
+        <copyright>Copyright (C) 2025 yvwenjiang and contributors. LGPL-3.0-or-later.</copyright>
+        <productVersion>10.0.0.0</productVersion>
+        <txtProductVersion>10.0.0</txtProductVersion>
+        <productName>Forgotten Melody Launcher</productName>
+        <companyName>yvwenjiang</companyName>
+        <internalName>forgotten-melody-installed</internalName>
+        <originalFilename>forgotten-melody.exe</originalFilename>
+        <trademarks>forgotten-melody</trademarks>
+        <language>SIMPLIFIED_CHINESE</language>
+    </versionInfo>
+</launch4jConfig>

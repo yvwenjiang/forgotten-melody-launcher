@@ -1,13 +1,13 @@
-# 忘却的旋律启动器重制版 · 大肥鱼版
+# 忘却的旋律启动器重制版
 
-> 一个 **845 KB 的单文件 Windows 启动器**，同时是一个**能脱离界面运行的启动核心**。
+> V10 正式版。一个 **846 KB 的单文件 Windows 启动器**，同时是一个**能脱离界面运行的启动核心**。
 >
 > Java 8 写的复古 Swing 界面 + Rust 写的下载引擎 + Python 插件系统，
 > 界面、核心、插件三者之间是真正的进程/模块边界，不是「一个大 jar 里的分包」。
 
 ```bash
 # 全部功能，一个文件（启动器自身需要系统已有 Java 8+；游戏用的 JRE 由它自己装）
-忘却的旋律 · 大肥鱼版.exe
+忘却的旋律.exe
 
 # 同一个 EXE 里，界面可以被换掉
 java -jar launcher-core.jar --ui-module rtml-tui.jar      # 终端 TUI
@@ -21,6 +21,7 @@ java -jar launcher-core.jar --core-service 127.0.0.1:25580
 
 ## 目录
 
+- [下载与安装](#下载与安装)
 - [1. 和别的启动器比，差别在哪](#1-和别的启动器比差别在哪)
 - [2. 特殊功能](#2-特殊功能)
 - [3. 架构](#3-架构)
@@ -30,6 +31,31 @@ java -jar launcher-core.jar --core-service 127.0.0.1:25580
 - [7. 许可](#7-许可)
 
 ---
+
+## 下载与安装
+
+三个界面**分别是独立的发行版**，可以同时装（包名不同、`/usr/bin` 下的命令也不同）：
+
+| 界面 | 形式 | Linux 命令 | Windows 入口 |
+| --- | --- | --- | --- |
+| 内置 Swing（桌面） | 复古窗口界面 | `forgotten-melody` | `忘却的旋律.exe` / 开始菜单 |
+| 终端 TUI | ANSI 真彩、可在 SSH 里用 | `forgotten-melody-tui` | `forgotten-melody-tui.cmd` |
+| 本地网页 | 浏览器操作 | `forgotten-melody-web` | `forgotten-melody-web.cmd` |
+
+每种界面都有这些包（`dist/release/`，也挂在 GitHub Release 上）：
+
+| 格式 | 适用系统 | 安装方式 |
+| --- | --- | --- |
+| `.deb` | Debian / Ubuntu / Deepin / UOS | `sudo apt install ./forgotten-melody_10.0.0_amd64.deb` |
+| `.rpm` | Fedora / RHEL / openSUSE / 麒麟 | `sudo dnf install ./forgotten-melody-10.0.0-1.x86_64.rpm` |
+| `.pkg.tar.zst` | Arch / Manjaro / EndeavourOS | `sudo pacman -U forgotten-melody-10.0.0-1-x86_64.pkg.tar.zst` |
+| `.tar.gz` | 任意发行版 | 解压 → 运行里面的 `.sh` |
+| `.AppImage` | 任意发行版（桌面 / 网页界面） | `chmod +x` → 双击 |
+| `-win64-setup.exe` | Windows 10/11 x64 | 双击，**自带 Java 运行时**，装完即可用 |
+
+Windows 安装包**自带一份 Temurin JRE 8**（解到安装目录的 `jre\`，不写注册表、不改 `PATH`、
+不需要管理员权限），所以玩家机器上不用预先装 Java。Linux 包声明了对系统 JRE 的依赖，
+由包管理器装好。
 
 ## 1. 和别的启动器比，差别在哪
 
@@ -41,7 +67,7 @@ java -jar launcher-core.jar --core-service 127.0.0.1:25580
 
 | 维度 | 本启动器 | HMCL / Prism | PCL2 | 官方启动器 |
 | --- | --- | --- | --- | --- |
-| 分发包体积 | **845 KB**（单 EXE，含 JRE 自动探测与下载） | ~15 MB + 需自备 JRE | ~10 MB（.NET 自包含更大） | ~数 MB + 完整 MSIX 运行时 |
+| 分发包体积 | **846 KB**（单 EXE；另有自带 JRE 的 Windows 安装包 26 MB） | ~15 MB + 需自备 JRE | ~10 MB（.NET 自包含更大） | ~数 MB + 完整 MSIX 运行时 |
 | 需要预装 Java 才能**打开界面** | 需要（Java 8+），**但不捆绑 JRE**——省下的 40 MB 换成「游戏用哪个版本就用时装哪个」 | 需要 | 不需要（.NET） | 不需要 |
 | 游戏需要的 JRE | 界面内一键从 Adoptium 装到 `~/.forgotten-melody/jre/` | 支持 | 支持 | 由官方运行时托管 |
 | 界面可否替换 | **可以**（`--ui-module`，换 TUI/网页/自研） | 只能改皮肤/主题 | 只能改主题 | 否 |
@@ -68,7 +94,7 @@ java -jar launcher-core.jar --core-service 127.0.0.1:25580
 
 ## 2. 特殊功能
 
-### 2.1 单文件 845 KB：不捆绑运行时，改用时装
+### 2.1 单文件 846 KB：不捆绑运行时，改用时装
 
 先说清楚：**启动器自己也要 Java**（Java 8+ 即可打开界面，`launch4j-single.xml`
 里 `minVersion=1.8.0`、`bundledJre64Bit=false`）。它省掉的不是「Java 这个依赖」，
@@ -82,7 +108,7 @@ java -jar launcher-core.jar --core-service 127.0.0.1:25580
   `~/.jdks`、JetBrains Toolbox、`/opt`、`/usr/local`，按 `bin/java` 与 JDK 的 `release`
   文件双重识别，实测能找出普通检测漏掉的 `~/tools/jdk17`（10 秒内完成，带进度）。
 
-体积是怎么压到 845 KB 的：Java 侧 ProGuard 只做 shrink（**关闭 optimize**，因为
+体积是怎么压到 846 KB 的：Java 侧 ProGuard 只做 shrink（**关闭 optimize**，因为
 optimize 会改名，而双 blob 拆分依赖包路径）、Rust 侧 `opt-level="z"` + `lto` +
 `codegen-units=1` + `strip` + nightly 的 `panic="immediate-abort"`、原生库在包里以
 deflate 存放，运行时才解到临时目录再 `System.load`。体积明细见
@@ -408,7 +434,7 @@ plugin_ipc.py
 | --- | --- | --- |
 | Java 版本 | **锁定 Java 8 字节码**（major 52） | 玩家机器上的 Java 8 是最常见的；自己用新版 JDK 开发，产出仍能在 8 上跑 |
 | 打包 JRE | **不打包** | 一个 JRE 40 MB，比整个启动器大 48 倍；改成「用时再装」 |
-| 打包 Python | **不打包** | 同上，36 MB vs 845 KB；Windows 一键装，其它平台给命令 |
+| 打包 Python | **不打包** | 同上，36 MB vs 846 KB；Windows 一键装，其它平台给命令 |
 | 打包插件 | **不打包** | 示例插件 30 KB 不该进 EXE；而且删掉的示例不该随新版本复活 |
 | ProGuard | **shrink 开、optimize 关、包名保留** | optimize 会改名，而双 blob 拆分依赖包路径 |
 | 版本隔离默认 | **完全隔离** | 玩家装第二个版本时才会意识到「不隔离会互相污染」，那时已经晚了 |
@@ -427,30 +453,50 @@ plugin_ipc.py
 ## 5. 构建与运行
 
 ```bash
+# 编译（两个阶段：core 的 classpath 里没有 ui，反向依赖会编译失败）
+./scripts/compile-java.sh build/classes --separate
+
 # 完整构建（Linux 上交叉产出 Windows EXE）
 ./scripts/build.sh              # 加 --no-exe 只出 JAR
-./scripts/build-modules.sh      # 附加界面模块 → dist/modules/
+
+# 发行包（需要的外部工具会自动下到 build/toolchain/，不需要 root）
+./scripts/get-tools.sh all      # rpmbuild / NSIS / appimagetool
+./scripts/get-tools.sh jre      # Windows 安装包自带的 Temurin JRE（40 MB）
+./scripts/package.sh            # → dist/release/ 17 个包
 
 # 测试
-./scripts/selftest.sh           # 单元测试 + 渲染 + 打包校验
-./scripts/test-all.sh           # 上面全部 + Safety/CoreService/Plugin/Split/UiModule
+./scripts/test-all.sh           # 全部自动化测试
+./scripts/verify-packages.sh    # 逐个解开发行包、跑起来、连一次 JSON-RPC
 ```
 
-产物：
+核心产物：
 
 | 文件 | 体积 | 用途 |
 | --- | --- | --- |
-| `dist/windows/忘却的旋律.exe` | 845 178 B | 单文件 Windows 版（内嵌 JAR + DLL，需系统有 Java 8+） |
-| `dist/linux/launcher-core.jar` | 330 379 B | 业务层（无界面，可 `--core-service`） |
-| `dist/linux/launcher-ui.jar` | 265 334 B | Swing 界面（需 core 同目录） |
-| `dist/linux/launcher.jar` | 589 747 B | 便捷包：core + ui 合体 |
-| `dist/modules/rtml-tui.jar` | 55 024 B | 终端界面模块 |
-| `dist/modules/voxel-web.jar` | 60 967 B | 网页界面模块 |
+| `dist/windows/忘却的旋律.exe` | 846 258 B | 单文件 Windows 版（内嵌 JAR + DLL，需系统有 Java 8+） |
+| `dist/linux/launcher-core.jar` | 331 611 B | 业务层（无界面，可 `--core-service`） |
+| `dist/linux/launcher-ui.jar` | 265 541 B | Swing 界面（需 core 同目录） |
+| `dist/linux/launcher.jar` | 590 831 B | 便捷包：core + ui 合体 |
+| `dist/modules/rtml-tui.jar` | 55 025 B | 终端界面模块 |
+| `dist/modules/voxel-web.jar` | 60 969 B | 网页界面模块 |
 
+发行包（`dist/release/`，17 个文件，合计 91 MB）：
+
+| 类 | 文件 |
+| --- | --- |
+| Debian 系 | `forgotten-melody{,-tui,-web}_10.0.0_amd64.deb` |
+| Red Hat 系 | `forgotten-melody{,-tui,-web}-10.0.0-1.x86_64.rpm` |
+| Arch 系 | `forgotten-melody{,-tui,-web}-10.0.0-1-x86_64.pkg.tar.zst` |
+| 便携 | `forgotten-melody{,-tui,-web}-10.0.0-linux-x86_64.tar.gz` |
+| AppImage | `forgotten-melody{,-web}-10.0.0-x86_64.AppImage` |
+| Windows | `forgotten-melody{,-tui,-web}-10.0.0-win64-setup.exe`（自带 JRE） |
+
+打包原理、各格式的元数据字段、验证方式见 [`docs/发行版打包.md`](docs/发行版打包.md)；
 构建细节、体积预算、完整测试清单见 [`docs/构建与测试.md`](docs/构建与测试.md)。
 
-**测试现状：446 项断言，全绿**（单元 226 + Rust 20 + 安全 98 + 服务 11 +
-插件 7 + H5 11 + 拆分包约束 19 + 界面模块 18 + Python 运行时 29 + AI 插件 7）。
+**测试现状：458 项断言，全绿**（单元 226 + Rust 20 + 安全 98 + 服务 11 +
+核心服务地址回归 12 + 插件 7 + H5 11 + 拆分包约束 19 + 界面模块 18 +
+Python 运行时 29 + AI 插件 7），另有 85 项发行包验证。
 
 ---
 
@@ -481,7 +527,8 @@ mclauncher/
 | [`docs/插件开发指南.md`](docs/插件开发指南.md) | 插件协议、能力白名单、事件、Python 从哪来、常见死锁 |
 | [`docs/报错分析与本地AI.md`](docs/报错分析与本地AI.md) | 27 条规则、`digest` 格式、为什么 AI 在插件侧 |
 | [`docs/更新日志.md`](docs/更新日志.md) | 每个版本加了什么、踩了什么坑（长篇） |
-| [`docs/构建与测试.md`](docs/构建与测试.md) | 构建、打包、体积预算、测试清单、完整目录树 |
+| [`docs/发行版打包.md`](docs/发行版打包.md) | 17 个发行包怎么生成、元数据、自带 JRE、验证方式 |
+| [`docs/构建与测试.md`](docs/构建与测试.md) | 构建、体积预算、测试清单、完整目录树 |
 | [`docs/逆向分析报告.md`](docs/逆向分析报告.md) | 原版 EXE 的语言判定、资源清单、UI 文案偏移、功能流程 |
 | `docs/忘却的旋律启动器重制版 · 技术路线白皮书.txt` | 原始需求（技术路线） |
 | `docs/插件系统与扩展模块实施白皮书.txt` | 原始需求（插件系统） |
