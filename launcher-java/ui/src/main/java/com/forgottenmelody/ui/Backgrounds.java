@@ -1,3 +1,12 @@
+/*
+ * 忘却的旋律启动器重制版 — Copyright (C) 2025 yvwenjiang 及贡献者
+ *
+ * 本文件以 GNU 宽通用公共许可证第 3 版或更新版本（LGPL-3.0-or-later）授权。
+ * 全文见项目根目录 LICENSE；第三方组件与原版素材的版权说明见 NOTICE。
+ *
+ * 本程序不含任何担保，甚至不含适销性或特定用途适用性的默示担保。
+ */
+
 package com.forgottenmelody.ui;
 
 import javax.imageio.ImageIO;
@@ -22,6 +31,11 @@ import java.util.Map;
  *   <li>多路兜底：类路径 → 系统类加载器 → 从启动器 jar 直接读 → jar 同目录文件；</li>
  *   <li>彻底失败时返回一张预先画好的渐变图，保证界面永远有背景（不会出黑块）。</li>
  * </ol>
+ *
+ * <p>资源有两套名字：{@code /bgskin.jpg} 和 {@code /bgskin.jpg.enc}。前者是玩家
+ * 自己放的普通图片，后者是仓库内随包发行的封装素材（见
+ * {@link com.forgottenmelody.util.AssetCipher}，版权的说明也写在那里）。
+ * 先找明文，找不到再找封装版——这样自定义背景永远优先于内置素材。
  */
 final class Backgrounds {
 
@@ -70,6 +84,18 @@ final class Backgrounds {
     }
 
     private static BufferedImage load(String path) {
+        BufferedImage image = readName(path);
+        if (image != null) {
+            return image;
+        }
+        // 内置素材以封装形式随包发行（assets/encrypted → resources/*.enc）
+        if (!path.endsWith(".enc")) {
+            return readName(path + ".enc");
+        }
+        return null;
+    }
+
+    private static BufferedImage readName(String path) {
         String name = path.startsWith("/") ? path.substring(1) : path;
         // 1) 自己的类加载器（打包后由 Boot 的 PackedClassLoader 委托给系统加载器）
         BufferedImage image = read(Backgrounds.class.getResourceAsStream(path));
@@ -153,6 +179,8 @@ final class Backgrounds {
             if (bytes.length == 0) {
                 return null;
             }
+            // 封装素材在这里还原；普通图片原样返回
+            bytes = com.forgottenmelody.util.AssetCipher.open(bytes);
             try {
                 return ImageIO.read(new ByteArrayInputStream(bytes));
             } catch (Throwable ignored) {

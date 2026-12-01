@@ -27,7 +27,8 @@
     <stayAlive>false</stayAlive>
     <restartOnCrash>false</restartOnCrash>
     <manifest></manifest>
-    <icon>assets/original/mclauncher.ico</icon>
+    <!-- 由 build.sh 改写成 build/mclauncher.ico（从 assets/encrypted/icon.ico.enc 临时还原） -->
+    <icon>build/mclauncher.ico</icon>
     <jre>
         <path></path>
         <bundledJre64Bit>false</bundledJre64Bit>

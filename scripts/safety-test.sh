@@ -1,4 +1,9 @@
 #!/usr/bin/env bash
+# 忘却的旋律启动器重制版 — Copyright (C) 2025 yvwenjiang 及贡献者
+#
+# 本文件以 GNU 宽通用公共许可证第 3 版或更新版本（LGPL-3.0-or-later）授权。
+# 全文见项目根目录 LICENSE；第三方组件与原版素材的版权说明见 NOTICE。
+
 # 安全性实测：把已实装 + 实验室功能在沙盘目录里跑一遍，校验「不会损坏玩家目录/存档」。
 #
 #   ./scripts/safety-test.sh                      # 沙盘场景（离线快通路），约 5 秒

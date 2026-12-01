@@ -1,0 +1,87 @@
+忘却的旋律启动器重制版（忘却的旋律 · 大肥鱼版）
+Copyright (C) 2025 yvwenjiang 及贡献者
+
+本项目的**代码**以 GNU 宽通用公共许可证第 3 版（LGPL-3.0-or-later）授权，
+全文见根目录 `LICENSE`。简而言之：
+
+- 你可以把它用在闭源项目里，只要你遵循 LGPL 第 4 条（动态链接、或提供
+  重新链接的手段），并且把对本项目代码的修改按 LGPL 公开；
+- 你分发二进制时必须附上 `LICENSE` 与本 `NOTICE`，并指明获取源码的方式；
+- 我们不提供任何担保（LGPL 第 15、16 条）。
+
+本文件说明**哪些东西不属于上面的授权**。这一节比授权本身更重要。
+
+────────────────────────────────────────────────────────────────────────
+
+一、原版「忘却的旋律」的美术素材 —— 不属于本项目，不适用 LGPL
+
+    assets/encrypted/mclauncher.ico.enc   原版启动器图标
+    assets/encrypted/icon.ico.enc         原版启动器图标（发行用）
+    assets/encrypted/mclauncher.png.enc   原版窗口图标
+    assets/encrypted/bgskin.jpg.enc       原版界面背景（皮肤）
+    assets/encrypted/banner.jpg.enc       原版横幅
+
+这些素材由**原版「忘却的旋律」的作者**创作，版权归原作者所有，
+**All rights reserved**。本项目只是为了让重制版的观感与原版保持一致而
+复用它们，**无权替原作者再授权**，因此它们不在 LGPL-3.0 的覆盖范围内。
+
+为了让这些素材不被图片查看器、图床、素材站直接抓取和二次收录，它们
+以封装容器（`com.forgottenmelody.util.AssetCipher`，AES-128-GCM）存放，
+文件名带 `.enc`。请如实理解这个措施的性质：**这不是技术保护**。口令就
+写在 `AssetCipher.java` 里，任何人都能还原出原始图片。它只表达一件事——
+这些字节不是本项目可以授出的美术资源。
+
+如果原作者希望这些素材从本项目移除，或希望换用自己的作品，请提 issue，
+我们会立刻删除并在下个版本改用程序化生成的替代图形。删掉
+`assets/encrypted/` 整个目录不会让启动器不可用：`ui/Backgrounds` 会退回
+到程序化绘制的渐变背景。
+
+`tools/GenBrand.java` 生成的 `ui-modules/voxel-web/.../logo.png`、
+`favicon.png` 是**本项目自己画的**，属于 LGPL 覆盖范围。
+
+────────────────────────────────────────────────────────────────────────
+
+二、第三方组件
+
+| 组件 | 位置 | 许可 | 与本项目的关系 |
+| --- | --- | --- | --- |
+| nyquest / nyquest-preset 0.4 | `native-rust/Cargo.toml` | MIT / Apache-2.0 | 依赖库（未修改） |
+| jni 0.21 | `native-rust/Cargo.toml` | MIT / Apache-2.0 | 依赖库（未修改） |
+| Launch4j | `scripts/get-launch4j.sh` | BSD-3-Clause | 构建期工具，不随源码分发 |
+| RTML Launcher | `ui-modules/rtml-tui` | **GPL-3.0** | 终端界面的布局与配色**衍生自**该项目，见 `ui-modules/rtml-tui/COPYING` |
+| Voxel Launcher | `ui-modules/voxel-web` | **MIT** | 网页界面的样式表衍生自该项目，见 `ui-modules/voxel-web/LICENSE` |
+| python-build-standalone | 无（构建产物下载） | MPL-2.0 | 用户点「安装 Python」时下载，不与本项目一起分发 |
+
+关于 `ui-modules/rtml-tui`：它是 GPL-3.0 的衍生作品，**保持 GPL-3.0**，
+不会因为放在这个仓库里就变成 LGPL。它与主程序通过独立的
+`URLClassLoader` 加载、以公开的 `com.forgottenmelody.api` 门面通信，
+是「聚合」而非「合并」，因此仓库整体可以是 LGPL-3.0。如果你要分发
+包含 rtml-tui 的整体包，那个包需要按 GPL-3.0 处理；只要分发
+`launcher-core.jar` / `launcher-ui.jar`，就只需要遵守 LGPL-3.0。
+
+────────────────────────────────────────────────────────────────────────
+
+三、本项目原创的部分（LGPL-3.0-or-later）
+
+除上述两类以外的全部内容：
+
+- `launcher-java/`（core + ui）、`native-rust/` 的全部源码；
+- `ui-modules/` 中除「衍生自 RTML / Voxel 的部分」以外的代码；
+- `plugins/`、`scripts/`、`tools/`、`docs/` 下的全部文件；
+- 界面配色、图标绘制、包装脚本、文档。
+
+这些都是独立完成的实现（原版 EXE 的**行为**被观察和记录，见
+`docs/逆向分析报告.md`，但没有复制它的代码——原版是 Delphi 程序，
+本项目是 Java + Rust，二进制层面不存在复用）。
+
+────────────────────────────────────────────────────────────────────────
+
+四、为什么选 LGPL-3.0 而不是 GPL-3.0
+
+启动器是这个生态里的**基础设施**：有人想把它嵌进自己的启动器、有人想
+在它上面做付费整合包分发、有人只想改界面不公开业务代码。GPL-3.0 会
+把这些用法全部堵死，而它们并不会伤害玩家或原作者。LGPL-3.0 保留了
+真正的自由——**改了我们代码的人必须把改动公开**——同时允许闭源集成。
+
+如果你希望更宽松，可以在自己的 fork 里换 MIT；但请保留这份 NOTICE 的
+第一部分，因为素材的版权不在我们手上，我们无权替你放宽。

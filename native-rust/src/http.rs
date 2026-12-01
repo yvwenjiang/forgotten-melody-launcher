@@ -1,3 +1,8 @@
+// 忘却的旋律启动器重制版 — Copyright (C) 2025 yvwenjiang 及贡献者
+//
+// 本文件以 GNU 宽通用公共许可证第 3 版或更新版本（LGPL-3.0-or-later）授权。
+// 全文见项目根目录 LICENSE；第三方组件与原版素材的版权说明见 NOTICE。
+
 //! 阻塞式 HTTP 客户端：GET 文本/二进制、相对重定向解析、失败重试。
 //!
 //! 与 Java 侧 `HttpUtil` 对应，供 Rust 核心（版本清单、版本 JSON、资源索引）使用。

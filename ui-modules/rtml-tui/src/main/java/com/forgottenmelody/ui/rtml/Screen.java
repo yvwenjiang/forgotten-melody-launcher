@@ -1,4 +1,14 @@
 /*
+ * 忘却的旋律启动器重制版 · 终端界面模块 — Copyright (C) 2025 yvwenjiang 及贡献者
+ *
+ * 本模块的布局与配色衍生自 RTML Launcher（GPL-3.0），因此本模块整体保持
+ * GNU 通用公共许可证第 3 版（GPL-3.0），而不是仓库其余部分的 LGPL-3.0。
+ * 全文见同目录 COPYING；说明见项目根目录 NOTICE。
+ *
+ * 本程序不含任何担保，甚至不含适销性或特定用途适用性的默示担保。
+ */
+
+/*
  * rtml-tui —— 忘却的旋律启动器的 RTML 风格终端界面（附加模块）。
  * 界面布局与主题参考 RTML（https://github.com/MEKCCK/RTML，GPL-3.0）。
  * 本文件按 GPL-3.0 分发，完整许可证见模块目录 COPYING。

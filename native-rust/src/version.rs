@@ -1,3 +1,8 @@
+// 忘却的旋律启动器重制版 — Copyright (C) 2025 yvwenjiang 及贡献者
+//
+// 本文件以 GNU 宽通用公共许可证第 3 版或更新版本（LGPL-3.0-or-later）授权。
+// 全文见项目根目录 LICENSE；第三方组件与原版素材的版权说明见 NOTICE。
+
 //! 版本元数据：下载源重写、版本 JSON 解析、`inheritsFrom` 链合并、规则判定、Maven 路径。
 //!
 //! 对应并取代 Java 侧 `DownloadSource` / `VersionManifest` / `VersionInfo` 的职责。

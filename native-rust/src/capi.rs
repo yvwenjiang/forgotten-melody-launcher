@@ -1,3 +1,8 @@
+// 忘却的旋律启动器重制版 — Copyright (C) 2025 yvwenjiang 及贡献者
+//
+// 本文件以 GNU 宽通用公共许可证第 3 版或更新版本（LGPL-3.0-or-later）授权。
+// 全文见项目根目录 LICENSE；第三方组件与原版素材的版权说明见 NOTICE。
+
 //! 纯 C ABI：让 `mc_download.dll` / `libmc_download.so` 可以**脱离启动器单独发布**
 //! 并被其它程序（C / C++ / Rust / Python ctypes / 游戏服务端工具）直接调用。
 //!

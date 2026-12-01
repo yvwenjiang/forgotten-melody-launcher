@@ -1,4 +1,9 @@
 #!/usr/bin/env bash
+# 忘却的旋律启动器重制版 — Copyright (C) 2025 yvwenjiang 及贡献者
+#
+# 本文件以 GNU 宽通用公共许可证第 3 版或更新版本（LGPL-3.0-or-later）授权。
+# 全文见项目根目录 LICENSE；第三方组件与原版素材的版权说明见 NOTICE。
+
 # 忘却的旋律启动器 · Linux/macOS 构建脚本
 #
 #   ./scripts/build.sh                 # Rust 核心 + Java JAR + 单文件 Windows EXE
@@ -155,8 +160,13 @@ echo "== [4/6] 打包两个 JAR（core + ui） =="
 RES="$BUILD/resources"
 rm -rf "$RES" && mkdir -p "$RES"
 cp -r "$ROOT/launcher-java/ui/src/main/resources/." "$RES/" 2>/dev/null || true
+# LGPL 第 4 条：分发二进制时必须附许可与第三方说明
+mkdir -p "$RES/META-INF"
+cp -f "$ROOT/LICENSE" "$ROOT/NOTICE" "$RES/META-INF/" 2>/dev/null || true
+# 不带界面资源，但许可与第三方说明必须跟着每个 JAR 走（LGPL 第 4 条）
 EMPTY_RES="$BUILD/resources-empty"
-rm -rf "$EMPTY_RES" && mkdir -p "$EMPTY_RES"
+rm -rf "$EMPTY_RES" && mkdir -p "$EMPTY_RES/META-INF"
+cp -f "$ROOT/LICENSE" "$ROOT/NOTICE" "$EMPTY_RES/META-INF/" 2>/dev/null || true
 
 WIN_NATIVE="$BUILD/native-windows"
 mkdir -p "$WIN_NATIVE"
@@ -216,9 +226,13 @@ if [[ "$DO_EXE" -eq 1 ]]; then
         cp -f "$MERGED" "$BUILD/launcher.exe.jar"
         "$ROOT/scripts/get-launch4j.sh"
         L4J="$BUILD/launch4j"
+        # EXE 图标是原版素材，仓库里只有封装版；这里临时还原到 build/（不入库）
+        EXE_ICON="$BUILD/mclauncher.ico"
+        java -cp "$CORE_CLASSES" com.forgottenmelody.util.AssetCipher \
+            open "$ROOT/assets/encrypted/icon.ico.enc" "$EXE_ICON"
         sed -e "s|<jar>launcher.exe.jar</jar>|<jar>$BUILD/launcher.exe.jar</jar>|" \
             -e "s|<outfile>忘却的旋律.exe</outfile>|<outfile>$DIST/windows/忘却的旋律.exe</outfile>|" \
-            -e "s|<icon>assets/original/mclauncher.ico</icon>|<icon>$ROOT/assets/icon/mclauncher.ico</icon>|" \
+            -e "s|<icon>build/mclauncher.ico</icon>|<icon>$EXE_ICON</icon>|" \
             "$ROOT/scripts/launch4j-single.xml" > "$BUILD/launch4j-single.xml"
         java -cp "$L4J/launch4j.jar:$L4J/launch4j-core.jar:$L4J/lib/xstream.jar:$L4J/lib/xmlpull.jar:$L4J/lib/kxml2.jar" \
             net.sf.launch4j.Main "$BUILD/launch4j-single.xml" 2>&1 \
