@@ -42,6 +42,9 @@ java -jar launcher-core.jar --core-service 127.0.0.1:25580
 | 终端 TUI | ANSI 真彩、可在 SSH 里用 | `forgotten-melody-tui` | `forgotten-melody-tui.cmd` |
 | 本地网页 | 浏览器操作 | `forgotten-melody-web` | `forgotten-melody-web.cmd` |
 
+三个界面**业务能力完全对齐**：都能装游戏版本（含 Forge/Fabric/NeoForge/Quilt 与
+OptiFine）、都能在线下载模组 / 资源包 / 光影 / 整合包，差别只在呈现方式。
+
 **两种 CPU 架构**：`x86_64`（Intel/AMD）与 `aarch64`（ARM64：树莓派、ARM 服务器、
 Apple Silicon 虚拟机、Windows on ARM）。
 
@@ -222,8 +225,8 @@ ui-modules/*.jar    ← 终端 TUI / 本地网页 / 你自己写的
 
 | 模块 | 形态 | 特点 |
 | --- | --- | --- |
-| `rtml-tui` | ANSI 真彩终端界面 | 纯 SSH 可用；页面化布局；`--snapshot` 可渲染单帧做测试 |
-| `voxel-web` | 本地网页（JDK 自带 HttpServer） | `/api/*` 全走 core 门面；`X-Voxel` 头做 CSRF 防护；端口占用自动 +1 重试 |
+| `rtml-tui` | ANSI 真彩终端界面 | 纯 SSH 可用；页面化布局；`--snapshot` 可渲染单帧做测试；版本安装向导 + 模组/资源包/光影/整合包在线下载 |
+| `voxel-web` | 本地网页（JDK 自带 HttpServer） | `/api/*` 全走 core 门面；`X-Voxel` 头做 CSRF 防护；端口占用自动 +1 重试；远程版本可浏览点选，四类内容在线下载 |
 
 想换 JavaFX / SWT / Electron？写一个带 `main` 的 jar，调 `com.forgottenmelody.api.Facade`
 就行，详见 [`docs/附加界面模块.md`](docs/附加界面模块.md)。
@@ -524,8 +527,8 @@ plugin_ipc.py
 | `dist/linux/launcher-core.jar` | 331 611 B | 业务层（无界面，可 `--core-service`） |
 | `dist/linux/launcher-ui.jar` | 265 541 B | Swing 界面（需 core 同目录） |
 | `dist/linux/launcher.jar` | 590 831 B | 便捷包：core + ui 合体 |
-| `dist/modules/rtml-tui.jar` | 55 025 B | 终端界面模块 |
-| `dist/modules/voxel-web.jar` | 60 969 B | 网页界面模块 |
+| `dist/modules/rtml-tui.jar` | 73 918 B | 终端界面模块 |
+| `dist/modules/voxel-web.jar` | 68 751 B | 网页界面模块 |
 
 发行包（`dist/release/`，53 个文件，合计 33 MB）：
 

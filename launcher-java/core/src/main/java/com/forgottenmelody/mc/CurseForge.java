@@ -216,6 +216,30 @@ public final class CurseForge {
 
     /** classId：6 = 模组。 */
     public static final int CLASS_MODS = 6;
+    /** classId：12 = 资源包。 */
+    public static final int CLASS_RESOURCE_PACKS = 12;
+    /** classId：4471 = 整合包。 */
+    public static final int CLASS_MODPACKS = 4471;
+    /** classId：6552 = 光影。 */
+    public static final int CLASS_SHADERS = 6552;
+
+    /** 内容类型 → CurseForge classId。未知类型按模组处理。 */
+    public static int classIdOf(String type) {
+        if (type == null) {
+            return CLASS_MODS;
+        }
+        String t = type.trim().toLowerCase(java.util.Locale.ROOT);
+        if ("resourcepack".equals(t) || "resourcepacks".equals(t)) {
+            return CLASS_RESOURCE_PACKS;
+        }
+        if ("modpack".equals(t) || "modpacks".equals(t)) {
+            return CLASS_MODPACKS;
+        }
+        if ("shader".equals(t) || "shaders".equals(t)) {
+            return CLASS_SHADERS;
+        }
+        return CLASS_MODS;
+    }
 
     private CurseForge() {
     }
@@ -327,8 +351,16 @@ public final class CurseForge {
     public static List<Modrinth.Project> search(String apiKey, String query, String loader,
                                                 String mcVersion, String sort, int offset,
                                                 int limit) throws IOException {
+        return search(apiKey, query, loader, mcVersion, sort, offset, limit, CLASS_MODS);
+    }
+
+    /** 带内容分类的搜索：整合包 4471、资源包 12、光影 6552。 */
+    public static List<Modrinth.Project> search(String apiKey, String query, String loader,
+                                                String mcVersion, String sort, int offset,
+                                                int limit, int classId) throws IOException {
         try {
-            return searchViaProxy(effectiveKey(apiKey), query, loader, mcVersion, sort, offset, limit);
+            return searchViaProxy(effectiveKey(apiKey), query, loader, mcVersion, sort, offset,
+                    limit, classId);
         } catch (IOException e) {
             // 搜不到 / 接口挂了：如果玩家粘的是 ID / 链接 / slug，直接定位项目
             Modrinth.Project single = lookupProject(query);
@@ -346,11 +378,19 @@ public final class CurseForge {
                                                          final String loader, final String mcVersion,
                                                          final String sort, final int offset,
                                                          final int limit) throws IOException {
+        return searchViaProxy(apiKey, query, loader, mcVersion, sort, offset, limit, CLASS_MODS);
+    }
+
+    private static List<Modrinth.Project> searchViaProxy(final String apiKey, final String query,
+                                                         final String loader, final String mcVersion,
+                                                         final String sort, final int offset,
+                                                         final int limit, final int classId)
+            throws IOException {
         return attempt(apiKey, new Channel<List<Modrinth.Project>>() {
             @Override
             public List<Modrinth.Project> run(String base) throws IOException {
                 StringBuilder url = new StringBuilder(base).append("/mods/search?gameId=")
-                        .append(MINECRAFT_GAME_ID).append("&classId=").append(CLASS_MODS)
+                        .append(MINECRAFT_GAME_ID).append("&classId=").append(classId)
                         .append("&pageSize=").append(Math.max(1, Math.min(50, limit)))
                         .append("&index=").append(Math.max(0, offset));
                 // MCIM 镜像在没有 sortField 时会返回一堆不相关的结果，必须显式带上排序

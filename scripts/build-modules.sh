@@ -19,7 +19,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-CORE_CLASSES="${1:-$ROOT/build/classes-core}"
+CORE_CLASSES="$(cd "$(dirname "${1:-$ROOT/build/classes-core}")" && pwd)/$(basename "${1:-$ROOT/build/classes-core}")"
 OUT_DIR="${2:-$ROOT/dist/modules}"
 VERSION="$(sed -n 's/.*LAUNCHER_VERSION = "\([^"]*\)".*/\1/p' \
     "$ROOT/launcher-java/core/src/main/java/com/forgottenmelody/mc/MinecraftLauncher.java")"
@@ -77,7 +77,7 @@ build_module() {
         echo "Main-Class: $main"
         echo "Implementation-Title: Forgotten Melody Launcher UI Module - $name"
         echo "Implementation-Version: $VERSION"
-        echo "Implementation-Vendor: DaFeiYu"
+        echo "Implementation-Vendor: yvwenjiang"
         echo ""
     } > "$manifest"
 

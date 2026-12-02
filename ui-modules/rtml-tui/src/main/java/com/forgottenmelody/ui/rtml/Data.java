@@ -547,12 +547,120 @@ final class Data {
         status = "正在结束游戏 …";
     }
 
-    private static String shortMessage(Throwable t) {
+    static String shortMessage(Throwable t) {
         String message = t.getMessage();
         if (message == null || message.trim().isEmpty()) {
             message = t.getClass().getSimpleName();
         }
         return message.length() > 120 ? message.substring(0, 119) + "…" : message;
+    }
+
+    // -------------------------------------------------------- 内容浏览（面板）
+
+    /** 在线搜索内容。返回项目列表（字段见 FacadeContent.projectJson）。 */
+    List<Map<String, Object>> searchContent(String type, String query, String source) {
+        java.util.Map<String, Object> body = new LinkedHashMap<String, Object>();
+        body.put("type", Browse.facadeType(type));
+        body.put("query", query);
+        body.put("source", source);
+        body.put("id", facade.selectedId());
+        body.put("limit", Integer.valueOf(30));
+        status = "正在搜索 " + query;
+        return asMapList(facade.content.search(body));
+    }
+
+    /** 某个项目下匹配当前实例（游戏版本 + 加载器）的文件列表。 */
+    List<Map<String, Object>> contentFiles(String type, String source,
+                                           Map<String, Object> project) {
+        Entry entry = selected(facade.selectedId());
+        java.util.Map<String, Object> body = new LinkedHashMap<String, Object>();
+        body.put("source", source);
+        body.put("projectId", String.valueOf(project.get("id")));
+        body.put("cfId", project.get("cfId"));
+        body.put("loader", entry == null ? "" : entry.loader);
+        body.put("mc", entry == null ? "" : entry.mcVersion);
+        body.put("instance", entry == null ? "" : entry.id);
+        return asMapList(facade.content.versions(body));
+    }
+
+    /** 从项目 + 文件安装内容（模组/资源包/光影）。 */
+    void installContent(String type, String source, Map<String, Object> project,
+                        Map<String, Object> file) {
+        java.util.Map<String, Object> body = new LinkedHashMap<String, Object>();
+        body.put("id", facade.selectedId());
+        body.put("source", source);
+        body.put("type", Browse.facadeType(type));
+        body.put("projectId", String.valueOf(project.get("id")));
+        body.put("versionId", String.valueOf(file.get("id")));
+        body.put("cfId", project.get("cfId"));
+        body.put("cfModId", file.get("cfId"));
+        body.put("cfFileId", file.get("cfFileId"));
+        body.put("title", String.valueOf(project.get("title")));
+        facade.content.installContent(body);
+        status = "正在安装 " + project.get("title");
+    }
+
+    /** 在线安装整合包（Modrinth / CurseForge）。 */
+    void installModpackOnline(String source, String projectId, String versionId,
+                              long cfFileId, long cfModId, String title) {
+        java.util.Map<String, Object> body = new LinkedHashMap<String, Object>();
+        body.put("source", source);
+        body.put("projectId", projectId == null ? "" : projectId);
+        body.put("versionId", versionId == null ? "" : versionId);
+        body.put("cfFileId", Long.valueOf(cfFileId));
+        body.put("cfModId", Long.valueOf(cfModId));
+        body.put("title", title == null || title.isEmpty() ? projectId : title);
+        facade.content.installModpack(body);
+        status = "正在安装整合包 " + body.get("title");
+    }
+
+    /** 远程可安装的 Minecraft 版本。 */
+    List<Map<String, Object>> remoteVersionList(boolean snapshots) {
+        List<Map<String, Object>> out = new ArrayList<Map<String, Object>>();
+        for (Object o : facade.install.remoteVersions(snapshots)) {
+            if (o instanceof Map) {
+                @SuppressWarnings("unchecked")
+                Map<String, Object> m = (Map<String, Object>) o;
+                out.add(m);
+            }
+        }
+        return out;
+    }
+
+    /** 某个加载器在指定 MC 版本下的可用版本。 */
+    List<Map<String, Object>> loaderVersionList(String loader, String mc) {
+        List<Map<String, Object>> out = new ArrayList<Map<String, Object>>();
+        for (Object o : facade.install.loaderVersions(loader, mc)) {
+            Map<String, Object> m = new LinkedHashMap<String, Object>();
+            if (o instanceof Map) {
+                @SuppressWarnings("unchecked")
+                Map<String, Object> raw = (Map<String, Object>) o;
+                m.putAll(raw);
+                Object version = raw.get("version") == null ? raw.get("id") : raw.get("version");
+                m.put("id", version);
+                m.put("label", raw.get("label") == null ? version : raw.get("label"));
+            } else {
+                m.put("id", o);
+                m.put("label", o);
+            }
+            out.add(m);
+        }
+        return out;
+    }
+
+    private static List<Map<String, Object>> asMapList(List<Object> raw) {
+        List<Map<String, Object>> out = new ArrayList<Map<String, Object>>();
+        if (raw == null) {
+            return out;
+        }
+        for (Object o : raw) {
+            if (o instanceof Map) {
+                @SuppressWarnings("unchecked")
+                Map<String, Object> m = (Map<String, Object>) o;
+                out.add(m);
+            }
+        }
+        return out;
     }
 
     // ------------------------------------------------------------------ 杂项

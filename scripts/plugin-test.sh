@@ -69,4 +69,12 @@ if [[ "$WHAT" == "all" || "$WHAT" == "plugin" ]]; then
 fi
 
 echo
+echo "== voxel-web 前端渲染（node，无浏览器） =="
+if command -v node >/dev/null 2>&1; then
+    node "$ROOT/tools/web-render-test.js"
+else
+    echo "     没有 node，跳过（只影响前端模板自检，不影响启动器）"
+fi
+
+echo
 echo "附加模块测试通过 ✓（耗时 ${SECONDS}s）"

@@ -197,7 +197,7 @@ public final class FacadeContent {
             List<Modrinth.Project> projects;
             if ("curseforge".equals(source)) {
                 projects = CurseForge.search(facade.config.getCurseForgeKey(), query, loader, mc,
-                        sort, offset, limit);
+                        sort, offset, limit, CurseForge.classIdOf(normalizeType(type)));
             } else {
                 Modrinth.Sort s = Modrinth.Sort.RELEVANCE;
                 for (Modrinth.Sort candidate : Modrinth.Sort.values()) {

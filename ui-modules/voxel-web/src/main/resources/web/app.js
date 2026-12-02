@@ -21,6 +21,13 @@ const S = {
   contentVersions: [],
   contentBusy: false,
   remote: [],
+  remoteType: 'release',
+  remoteQuery: '',
+  installMc: '',
+  installLoader: 'vanilla',
+  installLoaderVersion: '',
+  installOptifine: false,
+  installOptifineVersion: '',
   loaderVersions: [],
   optifine: [],
   javaList: [],
@@ -292,12 +299,25 @@ function renderVersions() {
   const st = S.state;
   const items = st.instances || [];
   const cur = current();
-  const mcOptions = S.remote.map((v) => `<option value="${esc(v.id)}">${esc(v.id)} · ${esc(v.type || '')}</option>`).join('');
+  const type = S.remoteType || 'release';
+  const query = (S.remoteQuery || '').trim().toLowerCase();
+  const remoteAll = S.remote || [];
+  const remote = remoteAll
+    .filter((v) => type === 'all' || !v.type || v.type === type || (type === 'release' && v.type === 'release'))
+    .filter((v) => !query || String(v.id).toLowerCase().includes(query));
+  const shown = remote.slice(0, 60);
   const lvOptions = S.loaderVersions.map((v) => {
     const ver = typeof v === 'string' ? v : (v.version || v.id || '');
     return `<option value="${esc(ver)}">${esc(ver)}</option>`;
   }).join('');
-  const ofOptions = S.optifine.map((v) => `<option value="${esc(v.versionId || v.patch)}">${esc(v.label || v.patch || v.versionId)}</option>`).join('');
+  const lvChips = S.loaderVersions.slice(0, 30).map((v) => {
+    const ver = typeof v === 'string' ? v : (v.version || v.id || '');
+    return `<button class="tag blue chip-pick" data-act="pickLoaderVersion" data-value="${esc(ver)}">${esc(ver)}</button>`;
+  }).join('');
+  const ofChips = (S.optifine || []).slice(0, 30).map((v) => {
+    const ver = v.versionId || v.patch || '';
+    return `<button class="tag green chip-pick" data-act="pickOptifine" data-value="${esc(ver)}">${esc(v.label || ver)}</button>`;
+  }).join('');
   const selected = cur ? `
     <div class="card pad" style="margin-top:12px">
       <div class="flex between center wrap gap8">
@@ -319,39 +339,64 @@ function renderVersions() {
   return `<div class="settings-page">
     <div class="section">
       <div class="section-head">
-        <h2>安装新版本</h2>
+        <h2>下载游戏版本</h2>
         <div class="flex gap8">
-          <button class="btn sm" data-act="loadRemote">刷新版本列表</button>
+          <button class="btn sm" data-act="loadRemote">从官方源刷新</button>
           <button class="btn sm" data-act="importForeign">导入外部实例</button>
         </div>
       </div>
       <div class="card pad">
+        <div class="flex between center wrap gap8" style="margin-bottom:10px">
+          <b style="font-size:13px">远程版本 <span class="muted" style="font-weight:400">${remote.length} / ${remoteAll.length}</span></b>
+          <div class="flex gap6 wrap">
+            ${[['release', '正式版'], ['snapshot', '快照'], ['all', '全部']].map(([id, label]) =>
+              `<button class="tab ${type === id ? 'active' : ''}" data-act="pickRemoteType" data-value="${id}">${label}</button>`).join('')}
+            <input class="input" id="remoteQuery" style="max-width:170px" placeholder="筛选版本号…" value="${esc(S.remoteQuery || '')}">
+          </div>
+        </div>
+        ${!remoteAll.length ? '<p class="muted" style="font-size:12px">还没有远程版本列表，点右上角「从官方源刷新」。</p>' : ''}
+        ${shown.length ? `<div class="chip-row">${shown.map((v) => `<button
+            class="tag ${v.id === S.installMc ? 'green' : 'grey'} chip-pick ${v.id === S.installMc ? 'sel' : ''}"
+            data-act="pickMc" data-value="${esc(v.id)}">${esc(v.id)}${v.type === 'snapshot' ? ' · 快照' : ''}</button>`).join('')}</div>`
+          : (remoteAll.length ? '<p class="muted" style="font-size:12px">没有匹配的版本。</p>' : '')}
+        ${remote.length > shown.length ? `<p class="muted" style="font-size:11.5px;margin-top:6px">只显示前 ${shown.length} 个，用筛选框缩小范围。</p>` : ''}
+      </div>
+      <div class="card pad" style="margin-top:12px">
         <div class="install-box">
-          <div class="field"><label>Minecraft 版本</label>
-            <input class="input" id="instMc" list="mcList" placeholder="1.20.1" value="${esc(S.installMc || '1.20.1')}">
-            <datalist id="mcList">${mcOptions}</datalist></div>
+          <div class="field"><label>选中版本</label>
+            <input class="input" id="instMc" list="mcList" placeholder="点上面的版本，或直接输入"
+              value="${esc(S.installMc || '')}">
+            <datalist id="mcList">${remoteAll.map((v) => `<option value="${esc(v.id)}">${esc(v.id)}</option>`).join('')}</datalist></div>
           <div class="field"><label>模组加载器</label>
             <select class="input" id="instLoader" data-change="loader">
-              <option value="vanilla">原版</option><option value="fabric">Fabric</option>
-              <option value="quilt">Quilt</option><option value="forge">Forge</option>
-              <option value="neoforge">NeoForge</option>
+              <option value="vanilla" ${S.installLoader === 'vanilla' ? 'selected' : ''}>原版</option>
+              <option value="fabric" ${S.installLoader === 'fabric' ? 'selected' : ''}>Fabric</option>
+              <option value="quilt" ${S.installLoader === 'quilt' ? 'selected' : ''}>Quilt</option>
+              <option value="forge" ${S.installLoader === 'forge' ? 'selected' : ''}>Forge</option>
+              <option value="neoforge" ${S.installLoader === 'neoforge' ? 'selected' : ''}>NeoForge</option>
             </select></div>
           <div class="field"><label>加载器版本</label>
-            <input class="input" id="instLoaderVersion" list="lvList" placeholder="留空自动选择">
+            <input class="input" id="instLoaderVersion" list="lvList" placeholder="留空自动选择"
+              value="${esc(S.installLoaderVersion || '')}">
             <datalist id="lvList">${lvOptions}</datalist></div>
           <div class="field"><label>OptiFine（可选）</label>
-            <input class="input" id="instOptifineVersion" list="ofList" placeholder="留空不装">
-            <datalist id="ofList">${ofOptions}</datalist></div>
+            <input class="input" id="instOptifineVersion" list="ofList" placeholder="留空不装"
+              value="${esc(S.installOptifineVersion || '')}">
+            <datalist id="ofList">${(S.optifine || []).map((v) => `<option value="${esc(v.versionId || v.patch)}">${esc(v.label || '')}</option>`).join('')}</datalist></div>
         </div>
+        ${lvChips ? `<div style="margin-top:10px"><span class="muted" style="font-size:12px">可选加载器版本：</span>
+          <div class="chip-row" style="margin-top:6px">${lvChips}</div></div>` : ''}
+        ${ofChips ? `<div style="margin-top:10px"><span class="muted" style="font-size:12px">OptiFine 版本：</span>
+          <div class="chip-row" style="margin-top:6px">${ofChips}</div></div>` : ''}
         <div class="flex gap8 center wrap" style="margin-top:12px">
-          <label class="switch"><input type="checkbox" id="instOptifine"><i></i></label>
+          <label class="switch"><input type="checkbox" id="instOptifine" ${S.installOptifine ? 'checked' : ''}><i></i></label>
           <span class="muted" style="font-size:12px">同时安装 OptiFine</span>
           <span style="flex:1"></span>
           <button class="btn sm" data-act="loadLoaderVersions">查询加载器版本</button>
           <button class="btn primary" data-act="installVersion">开始安装</button>
         </div>
         <p class="muted" style="font-size:11.5px;margin:10px 0 0">
-          原版加加载器会创建独立实例；OptiFine 与 Forge 的搭配会自动处理。安装过程显示在右下角任务面板。
+          原版加加载器会创建独立实例；OptiFine 与 Forge 的搭配会自动处理。进度显示在右下角任务面板。
         </p>
       </div>
     </div>
@@ -448,13 +493,16 @@ function renderContent() {
           <button class="btn sm danger" data-act="deleteContent" data-kind="${tab}"
             data-file="${esc(item.file || item.name)}">删除</button>
         </div>`).join('')}
-        ${tab === 'modpack' ? `<div style="margin-top:10px">
-          <p class="muted" style="font-size:12px">整合包会安装为新实例，并自动下载其中列出的模组。</p>
-          <div class="search-row"><input class="input" id="packPath" placeholder="本地整合包 .zip / .mrpack 路径">
+        ${tab === 'modpack' ? `<div class="card pad" style="margin-top:10px;background:var(--surface-2,#f6f7f9)">
+          <b style="font-size:12.5px">整合包会安装成一个新实例</b>
+          <p class="muted" style="font-size:12px;margin:6px 0 0">装完会自动选到这个实例，里面列出的模组会一并下载。
+            也可以装本地文件（.zip / .mrpack）。</p>
+          <div class="search-row" style="margin-top:10px"><input class="input" id="packPath" placeholder="本地整合包 .zip / .mrpack 路径">
             <button class="btn" data-act="installLocalPack">安装本地整合包</button></div>
+          ${S.packInstallNote ? `<p class="muted" style="font-size:11.5px;margin-top:8px">${esc(S.packInstallNote)}</p>` : ''}
         </div>` : ''}
-        ${searchable && tab !== 'modpack' ? `<div class="search-row" style="margin-top:14px">
-          <input class="input" id="contentQuery" value="${esc(S.contentQuery)}" placeholder="搜索 ${esc(tabs.find((x) => x[0] === tab)[1])}…">
+        ${searchable ? `<div class="search-row" style="margin-top:14px">
+          <input class="input" id="contentQuery" value="${esc(S.contentQuery)}" placeholder="搜索${esc(tabs.find((x) => x[0] === tab)[1])}…">
           <select class="input" id="contentSource" style="max-width:150px">
             <option value="modrinth" ${S.contentSource === 'modrinth' ? 'selected' : ''}>Modrinth</option>
             <option value="curseforge" ${S.contentSource === 'curseforge' ? 'selected' : ''}>CurseForge</option>
@@ -913,6 +961,19 @@ async function doAction(name, el) {
       return;
     case 'installContentFile': {
       const project = S.contentProject || {};
+      if (S.contentTab === 'modpack') {
+        const pack = await api('/api/content/modpack', {
+          id: S.selected, source: project.source || S.contentSource, projectId: project.id,
+          versionId: el.dataset.version, cfId: project.cfId || 0,
+          cfFileId: el.dataset.cffile || 0, title: project.title,
+        });
+        S.packInstallNote = pack.ok === false ? ('安装失败：' + (pack.message || ''))
+          : '已开始安装整合包，完成后会自动切换到该实例。';
+        toast(pack.message || '已开始安装整合包', pack.ok !== false);
+        await refresh(false);
+        if (S.view === 'content') render();
+        return;
+      }
       const result = await api('/api/content/install', {
         id: S.selected, source: project.source || S.contentSource, type: S.contentTab,
         projectId: project.id, versionId: el.dataset.version,
@@ -1026,11 +1087,41 @@ async function doAction(name, el) {
       const optifineVersion = ($('#instOptifineVersion') || {}).value || '';
       if (!mc.trim()) { toast('请填写 Minecraft 版本', false); return; }
       S.installMc = mc.trim();
+      S.installLoader = loader;
+      S.installLoaderVersion = loaderVersion.trim();
+      S.installOptifine = optifineOn;
+      S.installOptifineVersion = optifineVersion.trim();
       const body = { mc: mc.trim(), loader: loader, loaderVersion: loaderVersion.trim() };
       if (optifineOn) { body.optifine = true; body.optifineVersion = optifineVersion.trim(); }
       const result = await api('/api/install/version', body);
       toast(result.message || '已开始安装', result.ok !== false);
       await refresh(true);
+      return;
+    }
+    case 'pickRemoteType':
+      S.remoteType = el.dataset.value || 'release';
+      render();
+      return;
+    case 'pickMc': {
+      S.installMc = el.dataset.value || '';
+      // 选完版本立刻查一次加载器版本，省得再点一次
+      if ((S.installLoader || 'vanilla') !== 'vanilla') await loadLoaderVersions();
+      else render();
+      return;
+    }
+    case 'pickLoaderVersion': {
+      S.installLoaderVersion = el.dataset.value || '';
+      const input = $('#instLoaderVersion');
+      if (input) input.value = S.installLoaderVersion;
+      render();
+      return;
+    }
+    case 'pickOptifine': {
+      S.installOptifineVersion = el.dataset.value || '';
+      S.installOptifine = true;
+      const input = $('#instOptifineVersion');
+      if (input) input.value = S.installOptifineVersion;
+      render();
       return;
     }
     case 'loadRemote':
@@ -1224,6 +1315,26 @@ function bind() {
   $('#memChip').addEventListener('click', () => {
     S.view = 'settings';
     render();
+  });
+
+  document.addEventListener('input', (event) => {
+    const id = event.target && event.target.id;
+    if (id === 'remoteQuery' || id === 'instMc' || id === 'instLoaderVersion'
+        || id === 'instOptifineVersion') {
+      if (id === 'remoteQuery') S.remoteQuery = event.target.value;
+      // 只重画列表区，避免把输入框本身重建掉（保持焦点和光标位置）
+      const row = document.querySelector('.chip-row');
+      if (id === 'remoteQuery' && row) {
+        const type = S.remoteType || 'release';
+        const q = (S.remoteQuery || '').trim().toLowerCase();
+        const list = (S.remote || [])
+          .filter((v) => type === 'all' || !v.type || v.type === type)
+          .filter((v) => !q || String(v.id).toLowerCase().includes(q))
+          .slice(0, 60);
+        row.innerHTML = list.map((v) => `<button class="tag ${v.id === S.installMc ? 'green sel' : 'grey'} chip-pick"
+          data-act="pickMc" data-value="${esc(v.id)}">${esc(v.id)}${v.type === 'snapshot' ? ' · 快照' : ''}</button>`).join('');
+      }
+    }
   });
 
   document.addEventListener('keydown', (event) => {

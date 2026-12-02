@@ -68,39 +68,11 @@ public final class UiModuleTest {
 
     private static void testRtmlTui(File core, File module, File home) throws Exception {
         System.out.println("== rtml-tui（终端界面） ==");
+        // 内容页/版本页都要「有选中版本」才画得出来，先放一个最小版本的 json。
+        createFakeInstance(home);
         int width = 90;
         int height = 20;
-        List<String> command = new ArrayList<String>();
-        command.add(javaBinary());
-        command.add("-Duser.home=" + home.getAbsolutePath());
-        command.add("-jar");
-        command.add(core.getAbsolutePath());
-        command.add("--ui-module");
-        command.add(module.getAbsolutePath());
-        command.add("--snapshot");
-        command.add("--width");
-        command.add(String.valueOf(width));
-        command.add("--height");
-        command.add(String.valueOf(height));
-
-        ProcessBuilder builder = new ProcessBuilder(command);
-        builder.redirectErrorStream(true);
-        Process process = builder.start();
-        StringBuilder out = new StringBuilder();
-        BufferedReader reader = new BufferedReader(
-                new InputStreamReader(process.getInputStream(), StandardCharsets.UTF_8));
-        String line;
-        while ((line = reader.readLine()) != null) {
-            out.append(line).append('\n');
-        }
-        boolean finished = process.waitFor(60, java.util.concurrent.TimeUnit.SECONDS);
-        if (!finished) {
-            process.destroyForcibly();
-        }
-        check(finished, "快照模式在 60 秒内结束");
-        check(process.exitValue() == 0, "退出码为 0（实际 " + process.exitValue() + "）");
-
-        String text = out.toString();
+        String text = snapshot(core, module, home, width, height, "--view", "home");
         check(!text.contains("Exception") && !text.contains("\tat "),
                 "输出里没有异常堆栈");
         String[] lines = text.split("\n", -1);
@@ -120,6 +92,56 @@ public final class UiModuleTest {
                         && text.contains("账号") && text.contains("设置"),
                 "底部键位条含五个页面");
         check(text.contains("实例"), "左侧实例面板存在");
+
+        // 内容页：四个可下载分类 + 新增的整合包分类
+        String content = snapshot(core, module, home, width, height, "--view", "content");
+        check(content.contains("模组") && content.contains("资源包") && content.contains("光影"),
+                "内容页有模组/资源包/光影分类");
+        check(content.contains("整合包"), "内容页有整合包分类（在线下载整合包）");
+
+        // 版本页与帮助页：版本向导入口
+        String versions = snapshot(core, module, home, width, height, "--view", "versions");
+        check(versions.contains("版本列表"), "版本页列出本地版本");
+        String help = snapshot(core, module, home, width, height, "--view", "help");
+        check(help.contains("向导"), "帮助页说明了版本向导（n）");
+        check(help.contains("内容页") && help.contains("搜索"), "帮助页说明了内容页的在线下载入口");
+    }
+
+    /** 渲染一帧快照并返回纯文本（失败时把退出码写进输出，交由 check 判定）。 */
+    private static String snapshot(File core, File module, File home, int width, int height,
+                                   String... extra) throws Exception {
+        List<String> command = new ArrayList<String>();
+        command.add(javaBinary());
+        command.add("-Duser.home=" + home.getAbsolutePath());
+        command.add("-jar");
+        command.add(core.getAbsolutePath());
+        command.add("--ui-module");
+        command.add(module.getAbsolutePath());
+        command.add("--snapshot");
+        command.add("--width");
+        command.add(String.valueOf(width));
+        command.add("--height");
+        command.add(String.valueOf(height));
+        for (String item : extra) {
+            command.add(item);
+        }
+        ProcessBuilder builder = new ProcessBuilder(command);
+        builder.redirectErrorStream(true);
+        Process process = builder.start();
+        StringBuilder out = new StringBuilder();
+        BufferedReader reader = new BufferedReader(
+                new InputStreamReader(process.getInputStream(), StandardCharsets.UTF_8));
+        String line;
+        while ((line = reader.readLine()) != null) {
+            out.append(line).append('\n');
+        }
+        boolean finished = process.waitFor(60, java.util.concurrent.TimeUnit.SECONDS);
+        if (!finished) {
+            process.destroyForcibly();
+        }
+        check(finished, "快照模式在 60 秒内结束");
+        check(process.exitValue() == 0, "退出码为 0（实际 " + process.exitValue() + "）");
+        return out.toString();
     }
 
     // ---------------------------------------------------------------- voxel-web
@@ -156,6 +178,12 @@ public final class UiModuleTest {
 
             check(httpCode(base + "/style.css") == 200, "静态资源 /style.css 可访问");
             check(httpCode(base + "/app.js") == 200, "静态资源 /app.js 可访问");
+            String js = httpGet(base + "/app.js", true);
+            check(js.contains("pickRemoteType") && js.contains("pickMc"),
+                    "前端有远程版本浏览（正式版/快照筛选 + 点选版本）");
+            check(js.contains("/api/content/modpack") && js.contains("installLocalPack"),
+                    "前端能在线安装整合包（含本地整合包）");
+            check(js.contains("chip-pick"), "版本/加载器版本是可点的胶囊，不必手打");
             // 品牌标记是自有美术（tools/GenBrand.java 生成）；缺了页面会显示破图
             check(httpCode(base + "/logo.png") == 200, "品牌标记 /logo.png 可访问");
             check(httpCode(base + "/favicon.png") == 200, "品牌标记 /favicon.png 可访问");
@@ -185,6 +213,20 @@ public final class UiModuleTest {
     }
 
     // ---------------------------------------------------------------- 工具
+
+    /** 造一个能被扫描到的最小实例（只有 json，没有库文件）。 */
+    private static void createFakeInstance(File home) throws Exception {
+        File dir = new File(home, ".minecraft/versions/1.20.1-test");
+        if (!dir.isDirectory() && !dir.mkdirs()) {
+            throw new IllegalStateException("无法创建 " + dir);
+        }
+        File json = new File(dir, "1.20.1-test.json");
+        String body = "{\"id\":\"1.20.1-test\",\"type\":\"release\","
+                + "\"mainClass\":\"net.minecraft.client.main.Main\","
+                + "\"time\":\"2024-01-01T00:00:00+00:00\","
+                + "\"releaseTime\":\"2024-01-01T00:00:00+00:00\"}";
+        java.nio.file.Files.write(json.toPath(), body.getBytes(StandardCharsets.UTF_8));
+    }
 
     private static String javaBinary() {
         String home = System.getProperty("java.home");

@@ -1318,3 +1318,36 @@ html[data-theme="dark"][data-bg="on"] .quick-card { background: rgba(38, 38, 38,
 /* 8) 日志页标题行控件分组，避免 2 下拉 + 3 按钮挤成一团 */
 .head-controls { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 .head-sep { width: 1px; height: 20px; background: var(--border-strong); margin: 0 2px; }
+
+/* ---------------------------------------------------------------- 版本选择胶囊
+ * 「下载游戏版本」页把远程版本、加载器版本、OptiFine 版本都做成可点的胶囊，
+ * 比单纯的下拉框更容易看清有哪些可选值（原来只有 datalist，要点开才知道）。
+ */
+.chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 4px;
+  max-height: 210px;
+  overflow-y: auto;
+  padding: 2px;
+}
+
+.chip-pick {
+  cursor: pointer;
+  border: 1px solid transparent;
+  font-family: inherit;
+  transition: border-color .12s, transform .12s;
+}
+
+.chip-pick:hover {
+  border-color: var(--accent, #4f7cff);
+  transform: translateY(-1px);
+}
+
+.chip-pick.sel {
+  border-color: var(--accent, #4f7cff);
+  box-shadow: 0 0 0 1px var(--accent, #4f7cff) inset;
+}
+
+.flex.gap6 { gap: 6px; }

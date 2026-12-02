@@ -23,6 +23,7 @@ import com.forgottenmelody.mc.MinecraftLauncher;
 import com.forgottenmelody.mc.Mods;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -74,6 +75,9 @@ final class App {
     private String toast = "";
     private long toastUntil;
     private boolean quitConfirm;
+
+    /** 浏览面板（在线安装 / 版本向导）；null 表示没打开。 */
+    private Browse browse;
 
     private String overlay;
     private String overlayTitle = "";
@@ -151,6 +155,9 @@ final class App {
         drawBottom();
         if (toastUntil > 0 && !toast.isEmpty()) {
             drawToast();
+        }
+        if (browse != null) {
+            drawBrowse();
         }
         if (overlay != null) {
             drawOverlay();
@@ -458,7 +465,8 @@ final class App {
                 "资源包 " + counts.get("resourcepack"),
                 "光影 " + counts.get("shader"),
                 "存档 " + counts.get("world"),
-                "截图 " + counts.get("screenshot")
+                "截图 " + counts.get("screenshot"),
+                "整合包"
         };
         int tx = x;
         for (int i = 0; i < tabs.length; i++) {
@@ -485,6 +493,19 @@ final class App {
         if (contentTab != 0) {
             List<Map<String, Object>> files = data.files(entry, contentTab);
             if (files.isEmpty()) {
+                if (contentTab == 5) {
+                    // 整合包不是「实例目录里的文件」：装完会变成一个**新实例**，
+                    // 所以这一页只放安装入口，不列文件。
+                    textAt(x, listTop, "整合包会安装成一个新实例，装完自动切过去", w,
+                            theme.text(), false);
+                    textAt(x, listTop + 1, "里面列出的模组会一并下载，不必再手动补依赖", w,
+                            theme.textDim(), false);
+                    textAt(x, listTop + 3, "s 在线搜索整合包（Modrinth / CurseForge）", w,
+                            theme.textDim(), false);
+                    textAt(x, listTop + 4, "k 安装本地 .zip / .mrpack · p 看已安装实例", w,
+                            theme.textDim(), false);
+                    return;
+                }
                 textAt(x, listTop + 1, "这个分类还没有文件", w, theme.textDim(), false);
                 textAt(x, listTop + 2, "s 在线搜索安装 · k 安装本地文件 · d 打开目录 · Delete 删除",
                         w, theme.textDim(), false);
@@ -742,12 +763,12 @@ final class App {
                 {"Enter", "执行当前项（启动 / 切换 / 编辑）"},
                 {"← →", "内容页切换分类；设置页调整数值"},
                 {"f", "启动选中的版本"},
-                {"i", "安装新版本（MC|加载器|版本|OptiFine）"},
+                {"n / i", "版本页：安装向导 / 一行写 MC|加载器|版本|OptiFine"},
                 {"v / p", "校验 / 自动修复选中版本"},
                 {"m / g", "重命名实例 / 生成启动脚本"},
                 {"j / Delete", "导入外部实例 / 删除版本（版本页）"},
                 {"M", "安装本地整合包（新实例）"},
-                {"s / k / c", "内容页：搜索安装 / 本地安装 / 补依赖"},
+                {"s / k / c", "内容页：在线搜索下载 / 本地安装 / 补全依赖"},
                 {"Delete", "内容页：删除选中模组或文件"},
                 {"e / w", "账号页：外置登录 / 微软正版登录"},
                 {"a", "日志页：诊断崩溃"},
@@ -755,7 +776,7 @@ final class App {
                 {"x", "结束正在运行的游戏（账号页为删除）"},
                 {"r", "重新扫描本地版本"},
                 {"d / o", "打开实例目录 / 游戏目录"},
-                {"n", "新建离线账号"},
+                {"n", "其它页：新建离线账号"},
                 {"t", "切换配色主题"},
                 {"q", "退出（再按一次确认）"}
         };
@@ -857,11 +878,250 @@ final class App {
                 new Screen.Style(theme.textBright(), theme.surface()));
     }
 
+    // ------------------------------------------------------------ 浏览面板
+
+    /** 打开「在线安装内容」面板：先问关键词，回车后进搜索结果。 */
+    private void openBrowse(String query) {
+        String type = contentTab == 1 ? "resourcepack" : contentTab == 2 ? "shader"
+                : contentTab == 5 ? "modpack" : "mod";
+        browse = new Browse(Browse.Mode.CONTENT, type, "modrinth");
+        browse.search(data, query == null ? "" : query.trim());
+    }
+
+    /** 打开「安装游戏版本」向导。 */
+    private void openVersionBrowse() {
+        browse = new Browse(Browse.Mode.VERSION, "mod", "modrinth");
+        browse.loadVersions(data);
+    }
+
+    private void drawBrowse() {
+        Browse panel = browse;
+        if (panel == null) {
+            return;
+        }
+        int w = Math.min(width - 4, Math.max(56, width - 10));
+        int h = Math.min(height - 4, Math.max(12, height - 6));
+        int x = Math.max(1, (width - w) / 2);
+        int y = Math.max(1, (height - h) / 2);
+        screen.fill(x, y, w, h, theme.surface());
+        screen.box(x, y, w, h, panel.title(), new Screen.Style(theme.accent(), theme.surface()));
+
+        // 未选版本时，安装内容无处可去，先说清楚
+        Data.Entry entry = selected();
+        if (panel.mode == Browse.Mode.CONTENT && entry == null) {
+            screen.text(x + 2, y + 2, "先选一个版本，内容要装进它的实例目录", w - 4,
+                    new Screen.Style(theme.warning(), theme.surface()));
+            screen.text(x + 2, y + h - 2, "Esc 关闭", w - 4,
+                    new Screen.Style(theme.textDim(), theme.surface()));
+            return;
+        }
+
+        List<Map<String, Object>> items = panel.snapshotItems();
+        int listTop = y + 2;
+        int listH = h - 5;
+        int capacity = Math.max(1, listH);
+        int cursor = Math.max(0, Math.min(panel.cursor, Math.max(0, items.size() - 1)));
+        if (cursor < panel.scroll) {
+            panel.scroll = cursor;
+        } else if (cursor >= panel.scroll + capacity) {
+            panel.scroll = cursor - capacity + 1;
+        }
+        if (items.isEmpty()) {
+            screen.text(x + 2, listTop + 1, panel.status, w - 4,
+                    new Screen.Style(panel.failed ? theme.error() : theme.textDim(), theme.surface()));
+        }
+        for (int i = panel.scroll; i < Math.min(items.size(), panel.scroll + capacity); i++) {
+            Map<String, Object> item = items.get(i);
+            boolean active = i == cursor;
+            int bg = active ? theme.background() : theme.surface();
+            int row = listTop + (i - panel.scroll);
+            if (active) {
+                screen.fill(x + 1, row, w - 2, 1, bg);
+            }
+            String title = panelTitleOf(panel, item);
+            String meta = panelMetaOf(panel, item);
+            int metaW = Math.min(34, Math.max(12, w / 3));
+            int titleW = Math.max(8, w - metaW - 4);
+            screen.text(x + 2, row, Screen.clip(title, titleW), titleW,
+                    new Screen.Style(active ? theme.accent() : theme.text(), bg, active));
+            screen.text(x + w - metaW - 2, row, Screen.clip(meta, metaW - 1), metaW - 1,
+                    new Screen.Style(theme.textDim(), bg));
+        }
+        String line = panel.status;
+        screen.text(x + 2, y + h - 3, Screen.clip(line, w - 4), w - 4,
+                new Screen.Style(panel.failed ? theme.error() : theme.textDim(), theme.surface()));
+        screen.text(x + 2, y + h - 2, Screen.clip(panel.hints(), w - 4), w - 4,
+                new Screen.Style(theme.textDim(), theme.surface()));
+    }
+
+    private String panelTitleOf(Browse panel, Map<String, Object> item) {
+        if (panel.mode == Browse.Mode.VERSION) {
+            if (panel.stage == 1) {
+                return Browse.loaderLabel(String.valueOf(item.get("id")));
+            }
+            Object label = item.get("label");
+            if (label != null && !String.valueOf(label).isEmpty()) {
+                return String.valueOf(label);
+            }
+            return String.valueOf(item.get("id"));
+        }
+        if (panel.stage == 1) {
+            Object name = item.get("name");
+            if (name == null || String.valueOf(name).isEmpty()) {
+                name = item.get("versionNumber");
+            }
+            if (name == null || String.valueOf(name).isEmpty()) {
+                name = item.get("fileName");
+            }
+            return String.valueOf(name);
+        }
+        return String.valueOf(item.get("title"));
+    }
+
+    private String panelMetaOf(Browse panel, Map<String, Object> item) {
+        if (panel.mode == Browse.Mode.VERSION) {
+            if (panel.stage == 1) {
+                return panel.stage == 1 && "vanilla".equals(String.valueOf(item.get("id")))
+                        ? "不需要加载器" : "";
+            }
+            if (panel.stage == 2) {
+                return Browse.str(item.get("id")).isEmpty() ? "推荐" : "";
+            }
+            Object type = item.get("type");
+            return type == null ? "" : String.valueOf(type);
+        }
+        if (panel.stage == 1) {
+            long size = Browse.num(item.get("size"));
+            String games = String.valueOf(item.get("gameVersions"));
+            if (games == null || "null".equals(games)) {
+                games = "";
+            }
+            return (size > 0 ? formatSize(size) + " · " : "") + Screen.clip(games, 20);
+        }
+        long downloads = Browse.num(item.get("downloads"));
+        String src = String.valueOf(item.get("source"));
+        return (src == null || "null".equals(src) ? "" : src) + " · " + downloadCount(downloads);
+    }
+
+    private static String downloadCount(long n) {
+        if (n >= 1000000L) {
+            return (n / 1000000L) + "M 下载";
+        }
+        if (n >= 1000L) {
+            return (n / 1000L) + "k 下载";
+        }
+        return n + " 下载";
+    }
+
+    /** 浏览面板里的按键：j/k 移动、Enter 下一步、Esc 回退、m 换源、t 快照。 */
+    private void browseKey(String key) {
+        Browse panel = browse;
+        if (panel == null) {
+            return;
+        }
+        if ("esc".equals(key)) {
+            if (panel.mode == Browse.Mode.CONTENT && panel.stage == 1) {
+                panel.stage = 0;
+                panel.cursor = 0;
+                panel.scroll = 0;
+                return;
+            }
+            if (panel.mode == Browse.Mode.VERSION && panel.stage > 0) {
+                panel.stage = panel.stage - 1;
+                panel.cursor = 0;
+                panel.scroll = 0;
+                if (panel.stage == 0) {
+                    panel.loadVersions(data);
+                }
+                return;
+            }
+            browse = null;
+            return;
+        }
+        if (panel.loading) {
+            return;
+        }
+        List<Map<String, Object>> items = panel.snapshotItems();
+        if ("up".equals(key) || "k".equals(key)) {
+            panel.cursor = Math.max(0, panel.cursor - 1);
+        } else if ("down".equals(key) || "j".equals(key)) {
+            panel.cursor = Math.min(Math.max(0, items.size() - 1), panel.cursor + 1);
+        } else if ("pgup".equals(key)) {
+            panel.cursor = Math.max(0, panel.cursor - 8);
+        } else if ("pgdn".equals(key)) {
+            panel.cursor = Math.min(Math.max(0, items.size() - 1), panel.cursor + 8);
+        } else if ("home".equals(key)) {
+            panel.cursor = 0;
+        } else if ("end".equals(key)) {
+            panel.cursor = Math.max(0, items.size() - 1);
+        } else if ("m".equals(key) && panel.mode == Browse.Mode.CONTENT && panel.stage == 0) {
+            panel.toggleSource();
+            panel.search(data, panel.lastQuery);
+        } else if ("t".equals(key) && panel.mode == Browse.Mode.VERSION && panel.stage == 0) {
+            panel.snapshots = !panel.snapshots;
+            panel.loadVersions(data);
+        } else if ("r".equals(key) && panel.mode == Browse.Mode.VERSION) {
+            panel.loadVersions(data);
+        } else if ("enter".equals(key)) {
+            Map<String, Object> item = panel.current(items);
+            if (item == null) {
+                return;
+            }
+            if (panel.mode == Browse.Mode.CONTENT) {
+                if (panel.stage == 0) {
+                    panel.openFiles(data, item);
+                } else {
+                    toast(panel.install(data, item));
+                    browse = null;
+                    if (contentTab != 5) {
+                        data.reload();
+                    }
+                }
+                return;
+            }
+            if (panel.stage == 0) {
+                panel.mc = String.valueOf(item.get("id"));
+                panel.stage = 1;
+                panel.cursor = 0;
+                panel.scroll = 0;
+                List<Map<String, Object>> loaders = new ArrayList<Map<String, Object>>();
+                for (int i = 0; i < Browse.loaderCount(); i++) {
+                    Map<String, Object> m = new LinkedHashMap<String, Object>();
+                    m.put("id", Browse.loaderAt(i));
+                    loaders.add(m);
+                }
+                synchronized (panel.items) {
+                    panel.items.clear();
+                    panel.items.addAll(loaders);
+                }
+                panel.status = panel.mc + " 可选加载器";
+            } else if (panel.stage == 1) {
+                panel.loader = String.valueOf(item.get("id"));
+                if ("vanilla".equals(panel.loader)) {
+                    data.install(panel.mc, "vanilla", "", "");
+                    toast("已开始安装 " + panel.mc + "（原版）");
+                    browse = null;
+                } else {
+                    panel.loadLoaderVersions(data);
+                }
+            } else {
+                panel.loaderVersion = Browse.str(item.get("id"));
+                data.install(panel.mc, panel.loader, panel.loaderVersion, "");
+                toast("已开始安装 " + panel.mc + " · " + Browse.loaderLabel(panel.loader));
+                browse = null;
+            }
+        }
+    }
+
     // ------------------------------------------------------------------ 输入
 
     private void handle(String key) {
         if (overlay != null) {
             handleOverlay(key);
+            return;
+        }
+        if (browse != null) {
+            browseKey(key);
             return;
         }
         if (quitConfirm) {
@@ -952,6 +1212,11 @@ final class App {
             return;
         }
         if ("n".equals(key)) {
+            // 版本页里 n 是「新建版本向导」，别被全局的「新建离线账号」抢走。
+            if (view == View.VERSIONS) {
+                openVersionBrowse();
+                return;
+            }
             openInput(1, "新建离线账号", "玩家名", data.config.getUsername());
             return;
         }
@@ -1021,12 +1286,13 @@ final class App {
             return;
         }
         if ("s".equals(key) && view == View.CONTENT) {
-            if (contentTab > 2) {
-                toast("存档和截图不能在线搜索安装");
-            } else {
-                openInput(9, "搜索并安装" + (contentTab == 1 ? "资源包" : contentTab == 2 ? "光影" : "模组"),
-                        "关键词（Modrinth）", "");
+            if (contentTab == 3 || contentTab == 4) {
+                toast("存档和截图不能在线下载");
+                return;
             }
+            String noun = contentTab == 1 ? "资源包" : contentTab == 2 ? "光影"
+                    : contentTab == 5 ? "整合包" : "模组";
+            openInput(9, "搜索" + noun, "关键词（回车搜索，可留空看热门）", "");
             return;
         }
         if ("k".equals(key) && view == View.CONTENT) {
@@ -1112,7 +1378,7 @@ final class App {
         if ("left".equals(key)) {
             contentTab = Math.max(0, contentTab - 1);
         } else if ("right".equals(key)) {
-            contentTab = Math.min(4, contentTab + 1);
+            contentTab = Math.min(5, contentTab + 1);
         } else if ("up".equals(key)) {
             contentCursor = Math.max(0, contentCursor - 1);
         } else if ("down".equals(key)) {
@@ -1124,7 +1390,7 @@ final class App {
         } else if ("enter".equals(key) || " ".equals(key)) {
             toggleMod();
         } else if ("tab".equals(key)) {
-            contentTab = (contentTab + 1) % 5;
+            contentTab = (contentTab + 1) % 6;
         }
     }
 
@@ -1430,11 +1696,9 @@ final class App {
                 }
                 break;
             case 9:
-                if (!value.isEmpty()) {
-                    data.searchInstall(value, contentTab);
-                    toast("正在搜索并安装 " + value);
-                }
-                break;
+                // 不再「搜到第一项就闷头装」：打开面板，让玩家自己挑项目和文件。
+                openBrowse(value);
+                return;
             case 10:
                 if (!value.isEmpty()) {
                     data.installLocal(value, contentTab);
