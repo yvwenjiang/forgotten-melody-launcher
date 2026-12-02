@@ -1302,6 +1302,9 @@ public final class MinecraftLauncher {
         return source.rewrite(base + mavenPath(lib, classifier));
     }
 
+    /** natives 单个条目上限：LWJGL/OpenAL 这类库正常几 MB，512 MB 足够宽松。 */
+    private static final long MAX_NATIVE_BYTES = 512L * 1024 * 1024;
+
     private static void extractNatives(File jar, File nativesDir, Listener l) throws IOException {
         mkdir(nativesDir);
         ZipFile zip = new ZipFile(jar);
@@ -1316,6 +1319,10 @@ public final class MinecraftLauncher {
                 if (name.startsWith("META-INF/") || !isNativeFile(name)) {
                     continue;
                 }
+                if (e.getSize() > MAX_NATIVE_BYTES) {
+                    throw new IOException("原生库条目过大：" + name + "（" + e.getSize() + " B）");
+                }
+                // 取 basename：条目名里的 ../ 或绝对路径不能决定落点
                 File out = new File(nativesDir, new File(name).getName());
                 if (out.isFile() && out.length() == e.getSize()) {
                     continue;

@@ -155,6 +155,38 @@ public final class AccountStore {
     }
 
     /** 立即写盘（切换当前账号等操作后调用）。 */
+    /**
+     * 把账号文件收紧到「只有自己能读」。
+     *
+     * <p>这个文件里存的是正版 accessToken / refreshToken，默认 umask（常见 022）
+     * 会写成 0644——同机器上的其他用户能直接读走。令牌能换皮肤也能进服务器，
+     * 所以必须 0600；目录 0700 同理。
+     *
+     * <p>Windows 不支持 POSIX 权限，这里静默跳过（ACL 由用户目录继承决定）。
+     */
+    private static void restrictPermissions(File file) {
+        try {
+            java.nio.file.Path path = file.toPath();
+            if (!file.toPath().getFileSystem().supportedFileAttributeViews().contains("posix")) {
+                return;
+            }
+            java.util.Set<java.nio.file.attribute.PosixFilePermission> ownerOnly =
+                    java.util.EnumSet.of(
+                            java.nio.file.attribute.PosixFilePermission.OWNER_READ,
+                            java.nio.file.attribute.PosixFilePermission.OWNER_WRITE);
+            java.nio.file.Files.setPosixFilePermissions(path, ownerOnly);
+            java.nio.file.Path dir = path.getParent();
+            if (dir != null) {
+                java.nio.file.Files.setPosixFilePermissions(dir, java.util.EnumSet.of(
+                        java.nio.file.attribute.PosixFilePermission.OWNER_READ,
+                        java.nio.file.attribute.PosixFilePermission.OWNER_WRITE,
+                        java.nio.file.attribute.PosixFilePermission.OWNER_EXECUTE));
+            }
+        } catch (Exception ignored) {
+            // 权限设置失败不该影响登录本身。
+        }
+    }
+
     public synchronized void save() {
         File dir = file.getParentFile();
         if (dir != null && !dir.isDirectory() && !dir.mkdirs()) {
@@ -163,6 +195,7 @@ public final class AccountStore {
         try {
             // 原子写：账号/令牌写一半崩溃也不会把账号文件弄坏
             com.forgottenmelody.util.Text.write(file, toJson());
+            restrictPermissions(file);
         } catch (IOException ignored) {
             // 写账号文件失败不影响主流程。
         }

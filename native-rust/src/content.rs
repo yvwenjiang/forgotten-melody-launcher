@@ -217,7 +217,7 @@ fn search_curseforge(http: &Http, req: &SearchRequest) -> Result<Value, String> 
             url.push_str("&modLoaderType=");
             url.push_str(&mod_loader.to_string());
         }
-        match cf_get(http, &url, &req.curseforge_key) {
+        match cf_get(http, &url, &req.curseforge_key, &req.curseforge_base) {
             Ok(text) => {
                 let parsed = Value::parse(&text)?;
                 let data = parsed.get("data").and_then(|v| v.as_arr()).cloned().unwrap_or_default();
@@ -290,13 +290,50 @@ fn cf_loader_type(loader: &str) -> Option<i64> {
 }
 
 /// 取 CurseForge JSON：有 Key 时带 `x-api-key`（官方 API 必需），镜像会忽略它。
-fn cf_get(http: &Http, url: &str, api_key: &str) -> Result<String, String> {
+/// 该 URL 是否可以把 CurseForge API Key 带上。
+///
+/// **镜像永远不带 Key**。`mod.mcimirror.top` 是第三方服务，把玩家的 Key 发给它
+/// 等于把配额（以及 Key 本身）交出去；而且镜像根本不校验 Key，带了也只是白送。
+/// 只有两种情况允许：
+///
+/// - 目标是 `curseforge.com`（官方 API）；
+/// - 目标是玩家**自己显式配置**的基地址（自建代理，玩家知道自己在干什么）。
+///
+/// 与 Java 侧 `CurseForge.keyAllowed` 规则一致。
+pub fn key_allowed(url: &str, custom_base: &str) -> bool {
+    let Some(host) = crate::http::host_of(url) else {
+        return false;
+    };
+    let host = host.split(':').next().unwrap_or(host).to_ascii_lowercase();
+    if host == "curseforge.com" || host.ends_with(".curseforge.com") {
+        return true;
+    }
+    let custom = custom_base.trim().trim_end_matches('/');
+    if !custom.is_empty() {
+        // 只看主机，避免 "https://evil.com/?x=https://api.curseforge.com" 这种把戏
+        if let Some(custom_host) = crate::http::host_of(custom) {
+            let custom_host = custom_host
+                .split(':')
+                .next()
+                .unwrap_or(custom_host)
+                .to_ascii_lowercase();
+            return custom_host == host;
+        }
+    }
+    false
+}
+
+fn cf_get(http: &Http, url: &str, api_key: &str, custom_base: &str) -> Result<String, String> {
     let mut last = String::new();
+    let send_key = !api_key.trim().is_empty() && key_allowed(url, custom_base);
     for attempt in 0..2 {
-        let result = if api_key.trim().is_empty() {
-            http.get_text(url)
+        let result = if send_key {
+            http.get_text_with_headers(
+                url,
+                &[("x-api-key", api_key.trim()), ("Accept", "application/json")],
+            )
         } else {
-            http.get_text_with_headers(url, &[("x-api-key", api_key.trim()), ("Accept", "application/json")])
+            http.get_text_with_headers(url, &[("Accept", "application/json")])
         };
         match result {
             Ok(text) => return Ok(text),
@@ -440,7 +477,7 @@ fn versions_curseforge(http: &Http, req: &VersionsRequest) -> Result<Value, Stri
             url.push_str("&modLoaderType=");
             url.push_str(&mod_loader.to_string());
         }
-        match cf_get(http, &url, &req.curseforge_key) {
+        match cf_get(http, &url, &req.curseforge_key, &req.curseforge_base) {
             Ok(text) => {
                 let parsed = Value::parse(&text)?;
                 let data = parsed.get("data").and_then(|v| v.as_arr()).cloned().unwrap_or_default();
@@ -721,6 +758,21 @@ mod tests {
         assert!(token_contains("fabric quilt", "Fabric"));
         assert!(!token_contains("fabric quilt", "fab"));
         assert!(token_contains("", ""));
+    }
+
+    #[test]
+    fn api_key_never_goes_to_mirror() {
+        // 镜像：不带 Key
+        assert!(!key_allowed("https://mod.mcimirror.top/curseforge/v1/mods/search", ""));
+        assert!(!key_allowed("https://mod.mcimirror.top/v1/mods/1/files", ""));
+        // 官方：带
+        assert!(key_allowed("https://api.curseforge.com/v1/mods/search", ""));
+        assert!(key_allowed("https://api.curseforge.com/v1/mods/1/files", ""));
+        // 用户显式配置的自建代理：带（且只对它自己的主机）
+        assert!(key_allowed("https://cf.example.com/v1/mods/1", "https://cf.example.com"));
+        assert!(!key_allowed("https://cf.example.com.evil.net/v1/mods/1", "https://cf.example.com"));
+        // 把官方地址塞进 query 也不能骗过主机判断
+        assert!(!key_allowed("https://evil.net/?u=https://api.curseforge.com", ""));
     }
 
     #[test]

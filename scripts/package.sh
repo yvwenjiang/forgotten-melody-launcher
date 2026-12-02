@@ -487,10 +487,29 @@ EOF
 
     mkdir -p "$DIST"
     local out="$DIST/${id}-${VERSION}-${arch}.AppImage"
+    # appimagetool 默认每次从 GitHub 拉 runtime（网络一抖就整包失败）。如果本地
+    # 已经有 runtime，就用 --runtime-file 传进去，别把发行绑在网络上。
+    # 只认「像样大小」的 runtime：截断的 ELF（比如从别的 AppImage 里切出来的）
+    # 能让 appimagetool 打包成功，但产物一运行就段错误——比直接失败更难查。
+    local runtime_arg=""
+    if [[ -f "$TC/runtime-$arch" ]] && [[ "$(stat -c%s "$TC/runtime-$arch")" -gt 200000 ]]; then
+        runtime_arg="--runtime-file=$TC/runtime-$arch"
+    fi
+    local tool_status=0
     ARCH="$arch" APPIMAGE_EXTRACT_AND_RUN=1 NO_CLEANUP=1 \
-        "$TC/appimagetool.AppImage" "$appdir" "$out" > "$BUILD/appimage/$id-$arch.log" 2>&1 || {
-            echo "   appimagetool 失败（$arch）：" >&2; tail -8 "$BUILD/appimage/$id-$arch.log" >&2; return 1
-        }
+        "$TC/appimagetool.AppImage" $runtime_arg "$appdir" "$out" > "$BUILD/appimage/$id-$arch.log" 2>&1 \
+        || tool_status=$?
+    # appimagetool 打包完成后还会去调 zsyncmake 之类的工具，没装就返回 127；
+    # 此时产物其实是好的（squashfs + 运行时都已写入）。只认「文件是否真的存在」。
+    if [[ $tool_status -ne 0 ]]; then
+        if [[ -f "$out" ]] && [[ "$(stat -c%s "$out")" -gt 300000 ]]; then
+            echo "   appimagetool 返回 $tool_status，但产物已生成（忽略该退出码）" >&2
+        else
+            echo "   appimagetool 失败（$arch，退出码 $tool_status）：" >&2
+            tail -8 "$BUILD/appimage/$id-$arch.log" >&2
+            return 1
+        fi
+    fi
     chmod 755 "$out"
     sub "$(basename "$out")  $(stat -c%s "$out") B"
 }

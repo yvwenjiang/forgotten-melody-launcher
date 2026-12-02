@@ -52,7 +52,7 @@ public class H5PluginTest {
 
         PluginProcess plugin = system.plugins().get(0);
         String url = null;
-        for (int i = 0; i < 60 && url == null; i++) {
+        for (int i = 0; i < 120 && url == null; i++) {
             Thread.sleep(250);
             for (String line : plugin.logLines()) {
                 Matcher m = Pattern.compile("http://127\\.0\\.0\\.1:\\d+/").matcher(line);

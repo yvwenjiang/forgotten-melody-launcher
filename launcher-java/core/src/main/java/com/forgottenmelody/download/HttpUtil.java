@@ -78,7 +78,7 @@ public final class HttpUtil {
                 String loc = conn.getHeaderField("Location");
                 conn.disconnect();
                 if (loc != null) {
-                    return getStringWithUa(resolveRedirect(url, loc), userAgent);
+                    return getStringWithUa(follow(url, loc), userAgent);
                 }
                 throw new IOException("重定向缺少 Location：" + url);
             }
@@ -104,7 +104,7 @@ public final class HttpUtil {
             String loc = conn.getHeaderField("Location");
             conn.disconnect();
             if (loc != null) {
-                return get(resolveRedirect(url, loc));
+                return get(follow(url, loc));
             }
             throw new IOException("重定向缺少 Location：" + url);
         }
@@ -188,7 +188,7 @@ public final class HttpUtil {
             String loc = conn.getHeaderField("Location");
             conn.disconnect();
             if (loc != null) {
-                return getString(resolveRedirect(url, loc), headers);
+                return getString(follow(url, loc), headers);
             }
             throw new IOException("重定向缺少 Location：" + url);
         }
@@ -212,7 +212,7 @@ public final class HttpUtil {
             String loc = conn.getHeaderField("Location");
             conn.disconnect();
             if (loc != null) {
-                downloadToFile(resolveRedirect(url, loc), dest, progress, cancel);
+                downloadToFile(follow(url, loc), dest, progress, cancel);
                 return;
             }
             throw new IOException("重定向缺少 Location：" + url);
@@ -244,6 +244,11 @@ public final class HttpUtil {
                         progress.onProgress(done, total);
                     }
                 }
+                // 服务端给了长度就必须对得上：截断的 jar 看起来"下载成功"，
+                // 直到启动时才炸（`Invalid or corrupt jarfile`），很难查。
+                if (total > 0 && done != total) {
+                    throw new IOException("下载不完整：" + done + " / " + total + " 字节");
+                }
             } finally {
                 out.close();
                 in.close();
@@ -261,19 +266,78 @@ public final class HttpUtil {
         }
     }
 
-    /** 解析重定向 Location：支持相对路径（如 BMCLAPI 的 302 相对跳转）。 */
+    /**
+     * 解析重定向 Location：支持相对路径（如 BMCLAPI 的 302 相对跳转）。
+     *
+     * <p>同时做两件安全判断，与 Rust 侧 `http::check_redirect` 规则一致：
+     * <ul>
+     *   <li>拒绝把 HTTPS 降级成 HTTP——一个 302 就能把加密通道换成明文，
+     *       下游要下载的 jar 就会变成任人改写的内容；</li>
+     *   <li>只允许 HTTPS（回环地址除外，方便本地调试与自建镜像）。</li>
+     * </ul>
+     *
+     * @return 可跟随的地址；不合规时返回 {@code null}（调用方按「重定向失败」处理）
+     */
     private static String resolveRedirect(String base, String location) {
         if (location == null) {
             return null;
         }
+        String next;
         if (location.startsWith("http://") || location.startsWith("https://")) {
-            return location;
+            next = location;
+        } else {
+            try {
+                next = new URL(new URL(base), location).toString();
+            } catch (IOException e) {
+                return null;
+            }
         }
-        try {
-            return new URL(new URL(base), location).toString();
-        } catch (IOException e) {
-            return location;
+        if (!schemeAllowed(next)) {
+            return null;
         }
+        if (base != null && base.toLowerCase(java.util.Locale.ROOT).startsWith("https://")
+                && next.toLowerCase(java.util.Locale.ROOT).startsWith("http://")) {
+            return null;
+        }
+        return next;
+    }
+
+    /**
+     * 跟随重定向；被安全策略拒绝时抛异常（而不是带着 null 继续走）。
+     *
+     * <p>{@link #resolveRedirect} 返回 {@code null} 表示"这条跳转不该跟"，
+     * 调用方必须当成失败处理，否则会拿 null 去建连接。
+     */
+    private static String follow(String base, String location) throws IOException {
+        String next = resolveRedirect(base, location);
+        if (next == null) {
+            throw new IOException("重定向被拒绝（非 HTTPS 或从 HTTPS 降级）："
+                    + base + " → " + location);
+        }
+        return next;
+    }
+
+    /** HTTPS 一律允许；HTTP 只给回环地址（本地调试、自建镜像）。 */
+    static boolean schemeAllowed(String url) {
+        if (url == null) {
+            return false;
+        }
+        String lower = url.trim().toLowerCase(java.util.Locale.ROOT);
+        if (lower.startsWith("https://")) {
+            return true;
+        }
+        if (!lower.startsWith("http://")) {
+            return false;
+        }
+        String rest = lower.substring("http://".length());
+        int slash = rest.indexOf('/');
+        String host = slash < 0 ? rest : rest.substring(0, slash);
+        int colon = host.indexOf(':');
+        if (colon >= 0) {
+            host = host.substring(0, colon);
+        }
+        return "127.0.0.1".equals(host) || "localhost".equals(host)
+                || "[::1]".equals(host) || "::1".equals(host);
     }
 
     private static HttpURLConnection open(String url, String method) throws IOException {

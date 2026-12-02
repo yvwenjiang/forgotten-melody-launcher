@@ -6,6 +6,16 @@
 //! 阻塞式 HTTP 客户端：GET 文本/二进制、相对重定向解析、失败重试。
 //!
 //! 与 Java 侧 `HttpUtil` 对应，供 Rust 核心（版本清单、版本 JSON、资源索引）使用。
+//!
+//! # 三条硬规则
+//!
+//! 1. **只走 HTTPS**。HTTP 明文意味着任何人能在 LAN/公共 Wi-Fi 上改你的版本清单——
+//!    那不是"下载慢一点"，是"运行别人给的代码"。仅在回环地址上允许 HTTP，
+//!    方便本地调试与自建镜像。
+//! 2. **不允许从 HTTPS 降级到 HTTP**。重定向是攻击者最容易利用的一环：一个
+//!    302 就能把加密通道换成明文。
+//! 3. **跨主机重定向不带凭据**。`x-api-key` / `Authorization` / `Cookie` 这类头
+//!    一旦跟着 302 走到别的主机，就等于把密钥交给对方。
 
 use nyquest::blocking::Request;
 use nyquest::{BlockingClient, ClientBuilder};
@@ -52,10 +62,18 @@ impl Http {
 
     /// 带上额外请求头的 GET（CurseForge 要 `x-api-key`）。
     pub fn get_with_headers(&self, url: &str, headers: &[(&str, &str)]) -> Result<Vec<u8>, String> {
+        if !scheme_allowed(url) {
+            return Err(format!("拒绝非 HTTPS 请求：{url}"));
+        }
         let mut current = url.to_string();
+        // 跨主机重定向后要摘掉的凭据头
+        let mut dropped: Vec<String> = Vec::new();
         for _ in 0..MAX_REDIRECTS {
             let mut request = Request::get(current.clone()).with_header("User-Agent", USER_AGENT);
             for (name, value) in headers {
+                if dropped.iter().any(|d| d.eq_ignore_ascii_case(name)) {
+                    continue;
+                }
                 if !value.is_empty() {
                     // nyquest 的 with_header 要 Cow<'static, str>，这里转成 owned。
                     request = request.with_header(name.to_string(), value.to_string());
@@ -75,7 +93,19 @@ impl Http {
                 let _ = resp.bytes();
                 match location {
                     Some(loc) => {
-                        current = resolve_url(&current, &loc);
+                        let next = resolve_url(&current, &loc);
+                        let host_changed = check_redirect(&current, &next)?;
+                        if host_changed {
+                            // 换了主机就不要再带凭据过去（含后续跳转）
+                            for (name, _) in headers {
+                                if is_sensitive_header(name)
+                                    && !dropped.iter().any(|d| d.eq_ignore_ascii_case(name))
+                                {
+                                    dropped.push(name.to_string());
+                                }
+                            }
+                        }
+                        current = next;
                         continue;
                     }
                     None => return Err(format!("HTTP {code} 未提供 Location：{current}")),
@@ -149,6 +179,49 @@ pub fn resolve_url(base: &str, location: &str) -> String {
     }
 }
 
+/// 该 URL 是否允许请求：HTTPS 一律允许；HTTP 仅允许回环地址。
+pub fn scheme_allowed(url: &str) -> bool {
+    let lower = url.trim().to_ascii_lowercase();
+    if lower.starts_with("https://") {
+        return true;
+    }
+    if !lower.starts_with("http://") {
+        return false;
+    }
+    match host_of(url) {
+        // 本地调试 / 自建镜像常见形式
+        Some(host) => {
+            let host = host.split(':').next().unwrap_or(host).to_ascii_lowercase();
+            host == "127.0.0.1" || host == "localhost" || host == "[::1]" || host == "::1"
+        }
+        None => false,
+    }
+}
+
+/// 这些都是"跟到别的主机就等于泄露"的请求头。
+pub fn is_sensitive_header(name: &str) -> bool {
+    matches!(
+        name.trim().to_ascii_lowercase().as_str(),
+        "authorization" | "cookie" | "proxy-authorization" | "x-api-key" | "x-auth-token"
+    )
+}
+
+/// 判断一次重定向是否可接受。
+///
+/// 返回 `Ok(host_changed)`；不可接受时返回 `Err(原因)`。
+pub fn check_redirect(from: &str, to: &str) -> Result<bool, String> {
+    let from_https = from.trim().to_ascii_lowercase().starts_with("https://");
+    let to_https = to.trim().to_ascii_lowercase().starts_with("https://");
+    // 先报"降级"这个更具体的原因：它同时说明了两边是什么协议
+    if from_https && !to_https {
+        return Err(format!("拒绝从 HTTPS 降级到 HTTP：{from} → {to}"));
+    }
+    if !scheme_allowed(to) {
+        return Err(format!("拒绝重定向到非 HTTPS 地址：{to}"));
+    }
+    Ok(host_of(from) != host_of(to))
+}
+
 /// 从 URL 中取出 `host`（用于日志与源重写判断）。
 pub fn host_of(url: &str) -> Option<&str> {
     let scheme = url.find("://")?;
@@ -174,6 +247,40 @@ pub fn url_encode(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn https_only_policy() {
+        assert!(scheme_allowed("https://api.modrinth.com/v2/search"));
+        assert!(!scheme_allowed("http://api.modrinth.com/v2/search"));
+        // 回环地址留给本地调试与自建镜像
+        assert!(scheme_allowed("http://127.0.0.1:8080/x"));
+        assert!(scheme_allowed("http://localhost/x"));
+        assert!(!scheme_allowed("ftp://example.com/x"));
+        assert!(!scheme_allowed(""));
+    }
+
+    #[test]
+    fn downgrade_redirect_is_refused() {
+        assert!(check_redirect("https://a.com/x", "https://b.com/y").is_ok());
+        let err = check_redirect("https://a.com/x", "http://a.com/y").unwrap_err();
+        assert!(err.contains("降级"), "{err}");
+        assert!(check_redirect("https://a.com/x", "http://b.com/y").is_err());
+    }
+
+    #[test]
+    fn cross_host_redirect_is_flagged() {
+        assert_eq!(check_redirect("https://a.com/x", "https://a.com/y").unwrap(), false);
+        assert_eq!(check_redirect("https://a.com/x", "https://cdn.a.com/y").unwrap(), true);
+    }
+
+    #[test]
+    fn sensitive_headers_are_recognized() {
+        assert!(is_sensitive_header("x-api-key"));
+        assert!(is_sensitive_header("Authorization"));
+        assert!(is_sensitive_header(" Cookie "));
+        assert!(!is_sensitive_header("accept"));
+        assert!(!is_sensitive_header("user-agent"));
+    }
 
     #[test]
     fn resolve_relative_redirect() {

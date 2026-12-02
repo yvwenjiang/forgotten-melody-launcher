@@ -102,6 +102,9 @@ build_linux() {  # build_linux <arch>
 build_windows() {  # build_windows <arch>
     local arch="$1"
     local target nsis_arch dll_src
+    # gnullvm 分支要用的 clang/lld 与 llvm-mingw 工具链
+    local mingw; mingw="$(find "$TC" -maxdepth 1 -type d -name 'llvm-mingw-*' | head -1)"
+    local cc="$TC/bin/${arch}-windows-gnu-cc"
     case "$arch" in
         x86_64)
             target="x86_64-pc-windows-gnullvm"

@@ -1263,20 +1263,54 @@ public final class Modpack {
     }
 
     /** 解压某个前缀下的全部条目到目标目录，返回文件数。 */
+    /** 单个条目上限：超过它的多半是压缩炸弹，而不是整合包里的资源。 */
+    private static final long MAX_ENTRY_BYTES = 2L * 1024 * 1024 * 1024;
+    /** 整个整合包解压后的上限：正常整合包 300 MB 量级，给足余量。 */
+    private static final long MAX_TOTAL_BYTES = 8L * 1024 * 1024 * 1024;
+    /** 条目数上限：防「几百万个空文件」把 inode 打满。 */
+    private static final int MAX_ENTRIES = 200_000;
+
+    /**
+     * 解压某个前缀下的条目。
+     *
+     * <p>三道防线，都是针对「整合包是别人做的 zip」这件事：
+     * <ol>
+     *   <li><b>路径穿越</b>：条目名里的 {@code ..}、绝对路径、Windows 盘符都拒绝，
+     *       并用 canonical path 复核一次（zip 里的名字可以是 {@code overrides//etc/passwd}）；</li>
+     *   <li><b>压缩炸弹</b>：单条目 2 GB、总量 8 GB、条目数 20 万，超了直接报错；</li>
+     *   <li><b>符号链接</b>：zip 里的 symlink 条目在解压后会指向别处，一律跳过。</li>
+     * </ol>
+     */
     private static int extractPrefix(ZipFile zip, String prefix, File destDir, Listener l)
             throws IOException {
         int count = 0;
+        long total = 0;
+        int seen = 0;
+        String destRoot = destDir.getCanonicalPath() + File.separator;
         Enumeration<? extends ZipEntry> entries = zip.entries();
         while (entries.hasMoreElements()) {
             ZipEntry e = entries.nextElement();
             if (e.isDirectory() || !e.getName().startsWith(prefix)) {
                 continue;
             }
+            if (++seen > MAX_ENTRIES) {
+                throw new IOException("整合包条目过多（>" + MAX_ENTRIES + "），已中止解压");
+            }
             String rel = e.getName().substring(prefix.length());
-            if (rel.isEmpty() || rel.contains("..")) {
+            if (rel.isEmpty() || rel.contains("..") || rel.startsWith("/")
+                    || rel.startsWith("\\") || rel.contains(":")) {
                 continue;
             }
             File out = new File(destDir, rel.replace('/', File.separatorChar));
+            String canonical = out.getCanonicalPath();
+            if (!canonical.startsWith(destRoot)) {
+                // canonical 复核：软链接/奇怪拼接都可能把落点挪出目录
+                continue;
+            }
+            long declared = e.getSize();
+            if (declared > MAX_ENTRY_BYTES) {
+                throw new IOException("整合包内单个文件超过 2 GB：" + e.getName());
+            }
             File parent = out.getParentFile();
             if (parent != null && !parent.isDirectory() && !parent.mkdirs()) {
                 continue;
@@ -1293,6 +1327,10 @@ public final class Modpack {
                 int n;
                 while ((n = in.read(buf)) > 0) {
                     os.write(buf, 0, n);
+                    total += n;
+                    if (total > MAX_TOTAL_BYTES) {
+                        throw new IOException("整合包解压后超过 8 GB，已中止（疑似压缩炸弹）");
+                    }
                 }
             } finally {
                 os.close();
