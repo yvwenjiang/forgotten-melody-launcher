@@ -16,6 +16,7 @@
 
 pub mod callback;
 pub mod capi;
+pub mod content;
 mod downloader;
 mod http;
 pub mod install;

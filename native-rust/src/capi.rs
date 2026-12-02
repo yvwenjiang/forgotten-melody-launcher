@@ -247,6 +247,48 @@ pub unsafe extern "C" fn mcx_install(
     }
 }
 
+/// 内容搜索（Modrinth / CurseForge）。
+///
+/// 入参 JSON：`{"source":"modrinth","kind":"mod","query":"sodium","limit":24,
+/// "loader":"fabric","mc":"1.20.1","curseforgeKey":"","curseforgeBase":""}`。
+/// 返回项目数组，字段与启动器内部一致（id/title/description/author/downloads/...）。
+#[no_mangle]
+pub extern "C" fn mcx_content_search(request_json: *const c_char) -> *mut c_char {
+    let text = match unsafe { read_c_string(request_json) } {
+        Some(value) => value,
+        None => return error("缺少请求 JSON"),
+    };
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let req = crate::content::SearchRequest::from_json(
+            &Value::parse(&text).unwrap_or_else(|_| Value::obj()),
+        );
+        match crate::content::search(&req) {
+            Ok(list) => to_c_string(list.to_json()),
+            Err(e) => error(&e),
+        }
+    }))
+    .unwrap_or_else(|_| error("内容搜索 panic"))
+}
+
+/// 某个项目的文件列表。入参 JSON：`{"source":"modrinth","projectId":"...","loader":"fabric","mc":"1.20.1"}`。
+#[no_mangle]
+pub extern "C" fn mcx_content_versions(request_json: *const c_char) -> *mut c_char {
+    let text = match unsafe { read_c_string(request_json) } {
+        Some(value) => value,
+        None => return error("缺少请求 JSON"),
+    };
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let req = crate::content::VersionsRequest::from_json(
+            &Value::parse(&text).unwrap_or_else(|_| Value::obj()),
+        );
+        match crate::content::versions(&req) {
+            Ok(list) => to_c_string(list.to_json()),
+            Err(e) => error(&e),
+        }
+    }))
+    .unwrap_or_else(|_| error("文件列表 panic"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

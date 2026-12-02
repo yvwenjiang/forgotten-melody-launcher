@@ -63,13 +63,8 @@ if (-not $NoExe) {
     python3 (Join-Path $Root "scripts/packjar.py") (Join-Path $Root "launcher-java/ui/target/classes") `
         (Join-Path $Root "launcher-java/ui/src/main/resources") (Join-Path $Build "launcher.exe.jar") `
         "--blob=both" "--native=$(Join-Path $winNative 'mc_download.dll')"
-    # EXE 图标是原版素材，仓库里只有封装版；临时还原到 build/（不入库）
-    $exeIcon = Join-Path $Build "mclauncher.ico"
-    Push-Location $Root
-    java -cp (Join-Path $Root "launcher-java/core/target/classes") `
-        com.forgottenmelody.util.AssetCipher open `
-        (Join-Path $Root "assets/encrypted/icon.ico.enc") $exeIcon
-    Pop-Location
+    # EXE 图标直接取仓库里的原版素材（不再有加密容器这一层）
+    $exeIcon = Join-Path $Root "assets/icon.ico"
     $l4j = Join-Path $Build "launch4j"
     if (-not (Test-Path (Join-Path $l4j "launch4j.jar"))) {
         Write-Warning "未找到 Launch4j：先在 Git Bash / WSL 运行 scripts/get-launch4j.sh，"

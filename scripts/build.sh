@@ -284,10 +284,8 @@ if [[ "$DO_EXE" -eq 1 ]]; then
         cp -f "$MERGED" "$BUILD/launcher.exe.jar"
         "$ROOT/scripts/get-launch4j.sh"
         L4J="$BUILD/launch4j"
-        # EXE 图标是原版素材，仓库里只有封装版；这里临时还原到 build/（不入库）
-        EXE_ICON="$BUILD/mclauncher.ico"
-        java -cp "$CORE_CLASSES" com.forgottenmelody.util.AssetCipher \
-            open "$ROOT/assets/encrypted/icon.ico.enc" "$EXE_ICON"
+        # EXE 图标直接取仓库里的原版素材（不再有加密容器这一层）
+        EXE_ICON="$ROOT/assets/icon.ico"
         sed -e "s|<jar>launcher.exe.jar</jar>|<jar>$BUILD/launcher.exe.jar</jar>|" \
             -e "s|<fileVersion>[^<]*</fileVersion>|<fileVersion>$L4J_VERSION.0</fileVersion>|" \
             -e "s|<productVersion>[^<]*</productVersion>|<productVersion>$L4J_VERSION.0</productVersion>|" \

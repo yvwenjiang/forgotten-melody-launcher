@@ -270,6 +270,72 @@ public final class NativeCore {
         }
     }
 
+    /**
+     * 内容搜索（Modrinth / CurseForge）。
+     *
+     * <p>这一层原本整个在 Java 侧（{@code mc/Modrinth.java} 与 {@code mc/CurseForge.java}
+     * 里约两千行「拼 URL + 解析 JSON」）。它没有任何界面语义，因此迁到 Rust，
+     * 与下载核心共用同一套 HTTP 客户端与 JSON 解析；Java 侧只保留一份等价实现
+     * 作为**没有原生库时的回退路径**。
+     *
+     * @param requestJson {@code {"source","kind","query","loader","mc","sort","offset","limit"}}
+     * @return 项目数组 JSON；原生库不可用或出任何差错时返回 {@code null}（调用方回退 Java）
+     */
+    public static String contentSearch(String requestJson) {
+        if (!AVAILABLE || requestJson == null || requestJson.isEmpty()) {
+            return null;
+        }
+        try {
+            String result = nativeContentSearch(requestJson);
+            return looksLikeRustList(result) ? result : null;
+        } catch (LinkageError e) {
+            UNAVAILABLE_REASON = String.valueOf(e.getMessage());
+            return null;
+        } catch (Throwable e) {
+            return null;
+        }
+    }
+
+    /**
+     * 某个项目的文件列表（{@code contentSearch} 的配套）。
+     *
+     * @param requestJson {@code {"source","projectId","cfId","loader","mc"}}
+     * @return 文件数组 JSON；原生库不可用时返回 {@code null}
+     */
+    public static String contentVersions(String requestJson) {
+        if (!AVAILABLE || requestJson == null || requestJson.isEmpty()) {
+            return null;
+        }
+        try {
+            String result = nativeContentVersions(requestJson);
+            return looksLikeRustList(result) ? result : null;
+        } catch (LinkageError e) {
+            UNAVAILABLE_REASON = String.valueOf(e.getMessage());
+            return null;
+        } catch (Throwable e) {
+            return null;
+        }
+    }
+
+    /**
+     * 只有「JSON 数组」或「带 ok 字段的对象」才算 Rust 真返回了东西。
+     *
+     * <p>旧版原生库没有这两个导出符号时，JNI 会抛 {@link UnsatisfiedLinkError}
+     * （属于 LinkageError，上面已经接住）；这里再挡一层空串/垃圾返回值，
+     * 保证调用方永远能安全回退到 Java 实现。
+     */
+    private static boolean looksLikeRustList(String result) {
+        if (result == null) {
+            return false;
+        }
+        String trimmed = result.trim();
+        return trimmed.startsWith("[") || trimmed.startsWith("{\"ok\"");
+    }
+
+    private static native String nativeContentSearch(String requestJson);
+
+    private static native String nativeContentVersions(String requestJson);
+
     private static native String nativeInstall(String configJson, Callback callback);
 
     private static native String nativeManifest(String sourceJson, boolean includeSnapshots);

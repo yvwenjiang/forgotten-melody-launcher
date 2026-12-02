@@ -15,26 +15,24 @@ Copyright (C) 2025 yvwenjiang（大肥鱼）及贡献者
 
 一、原版「忘却的旋律」的美术素材 —— 不属于本项目，不适用 LGPL
 
-    assets/encrypted/mclauncher.ico.enc   原版启动器图标
-    assets/encrypted/icon.ico.enc         原版启动器图标（发行用）
-    assets/encrypted/mclauncher.png.enc   原版窗口图标
-    assets/encrypted/bgskin.jpg.enc       原版界面背景（皮肤）
-    assets/encrypted/banner.jpg.enc       原版横幅
+    assets/icon.ico          原版启动器图标（发行用，Windows EXE / 桌面条目）
+    assets/mclauncher.ico    原版启动器图标
+    assets/mclauncher.png    原版窗口图标
+    assets/bgskin.jpg        原版界面背景（皮肤）
+    assets/banner.jpg        原版横幅
 
 这些素材由**原版「忘却的旋律」的作者**创作，版权归原作者所有，
 **All rights reserved**。本项目只是为了让重制版的观感与原版保持一致而
 复用它们，**无权替原作者再授权**，因此它们不在 LGPL-3.0 的覆盖范围内。
 
-为了让这些素材不被图片查看器、图床、素材站直接抓取和二次收录，它们
-以封装容器（`com.forgottenmelody.util.AssetCipher`，AES-128-GCM）存放，
-文件名带 `.enc`。请如实理解这个措施的性质：**这不是技术保护**。口令就
-写在 `AssetCipher.java` 里，任何人都能还原出原始图片。它只表达一件事——
-这些字节不是本项目可以授出的美术资源。
+这些图片以**明文**随源码与发行包一起分发，没有做任何封装或加密。
+（早期版本曾用 AES 容器包一层，但口令就写在源码里，既不构成技术保护，
+也让"这份资源属于谁"这件事变得含糊，因此已移除。）
 
 如果原作者希望这些素材从本项目移除，或希望换用自己的作品，请提 issue，
 我们会立刻删除并在下个版本改用程序化生成的替代图形。删掉
-`assets/encrypted/` 整个目录不会让启动器不可用：`ui/Backgrounds` 会退回
-到程序化绘制的渐变背景。
+`assets/` 下的这几张图不会让启动器不可用：`ui/Backgrounds` 会退回到
+程序化绘制的渐变背景，图标会退回默认图标。
 
 `tools/GenBrand.java` 生成的 `ui-modules/voxel-web/.../logo.png`、
 `favicon.png` 是**本项目自己画的**，属于 LGPL 覆盖范围。

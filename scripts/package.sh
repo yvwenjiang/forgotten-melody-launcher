@@ -212,8 +212,7 @@ stage_linux() {  # stage_linux <flavor> <arch> → 路径
     cp -f "$ROOT/LICENSE" "$ROOT/NOTICE" "$share/"
 
     if [[ "$flavor" != "tui" ]]; then
-        java -cp "$ROOT/build/classes-core" com.forgottenmelody.util.AssetCipher \
-            open "$ROOT/assets/encrypted/mclauncher.png.enc" \
+        cp -f "$ROOT/assets/mclauncher.png" \
             "$stage/usr/share/icons/hicolor/64x64/apps/$id.png" >/dev/null 2>&1 || true
     fi
 
@@ -519,9 +518,7 @@ stage_windows() {  # stage_windows <flavor> <arch> [online|nojava] → 路径
             --blob=both "--native=$dll" >/dev/null
         local l4j="$ROOT/build/launch4j"
         local icon="$BUILD/mclauncher.ico"
-        [[ -f "$icon" ]] || java -cp "$ROOT/build/classes-core" \
-            com.forgottenmelody.util.AssetCipher open \
-            "$ROOT/assets/encrypted/icon.ico.enc" "$icon" >/dev/null
+        [[ -f "$icon" ]] || cp -f "$ROOT/assets/icon.ico" "$icon"
         sed -e "s|<jar>launcher.exe.jar</jar>|<jar>$merged</jar>|" \
             -e "s|<outfile>forgotten-melody.exe</outfile>|<outfile>$dir/forgotten-melody.exe</outfile>|" \
             -e "s|<icon>build/mclauncher.ico</icon>|<icon>$icon</icon>|" \
@@ -617,8 +614,7 @@ make_windows_setup() {  # make_windows_setup <flavor> <arch> <online|nojava>
     local out_rel="dist/release/${id}-${VERSION}-windows-${arch}${suffix}-setup.exe"
     local tpl_rel="build/pkg/windows-$id-$arch-$mode.nsi"
     local icon="$BUILD/mclauncher.ico"
-    [[ -f "$icon" ]] || java -cp "$ROOT/build/classes-core" com.forgottenmelody.util.AssetCipher \
-        open "$ROOT/assets/encrypted/icon.ico.enc" "$icon" >/dev/null
+    [[ -f "$icon" ]] || cp -f "$ROOT/assets/icon.ico" "$icon"
 
     # NSIS 要反斜杠路径；但 sed 的替换串会把 \x 当转义，所以这里要再翻一倍
     local payload; payload="$(echo "$dir" | sed "s|$ROOT/||" | tr '/' '\\')"

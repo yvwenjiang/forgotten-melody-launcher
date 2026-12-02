@@ -112,13 +112,32 @@ build_windows() {  # build_windows <arch>
         *) echo "不支持的 Windows 架构：$arch" >&2; return 1 ;;
     esac
 
-    # x86_64 优先复用已有的 MSVC 产物（那是长期在用、已验证的构建）
+    # x86_64 有两条路：
+    #   1) nightly 临时 crate：build-std + panic=immediate-abort（去 panic/格式化代码）
+    #   2) 现成的 MSVC 产物（可能是旧版，也可能更大）
+    # **按字节数择优**，不要凭感觉选：加了内容服务之后，同样的源码
+    #   纯 MSVC 构建 561 664 B、build-std 构建 411 136 B，相差 150 KB。
     if [[ "$arch" == "x86_64" ]]; then
+        local best=""
+        local nightly_crate="$SRC/../build/nightly-crate"
+        if have rustup && rustup run nightly rustc --version >/dev/null 2>&1 \
+                && [[ -d "$nightly_crate" ]] && command -v cargo-xwin >/dev/null 2>&1; then
+            log "windows-x86_64 → nightly build-std + immediate-abort（cargo-xwin）"
+            ( cd "$nightly_crate" && env -u RUSTFLAGS CARGO_TARGET_DIR="$nightly_crate/target-win" \
+                cargo +nightly xwin build --release --target x86_64-pc-windows-msvc \
+                -Z build-std=std,panic_abort ) >/dev/null 2>&1 || true
+            local built="$nightly_crate/target-win/x86_64-pc-windows-msvc/release/mc_download.dll"
+            [[ -f "$built" ]] && best="$built"
+        fi
         dll_src="$SRC/target/x86_64-pc-windows-msvc/release/mc_download.dll"
         if [[ -f "$dll_src" ]]; then
-            log "windows-x86_64 → 复用 MSVC 产物"
-            cp -f "$dll_src" "$OUT/mc_download-$VERSION-windows-$arch.dll"
-            sub "$(basename "$dll_src")  $(stat -c%s "$OUT/mc_download-$VERSION-windows-$arch.dll") B"
+            if [[ -z "$best" ]] || [[ "$(stat -c%s "$dll_src")" -lt "$(stat -c%s "$best")" ]]; then
+                best="$dll_src"
+            fi
+        fi
+        if [[ -n "$best" ]]; then
+            cp -f "$best" "$OUT/mc_download-$VERSION-windows-$arch.dll"
+            sub "$(basename "$best")  $(stat -c%s "$OUT/mc_download-$VERSION-windows-$arch.dll") B"
             return 0
         fi
     fi

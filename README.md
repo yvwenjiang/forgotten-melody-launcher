@@ -1,6 +1,6 @@
 # 忘却的旋律启动器重制版
 
-> V10 正式版。一个 **820 KB 的单文件 Windows 启动器**，同时是一个**能脱离界面运行的启动核心**。
+> V10 正式版。一个 **855 KB 的单文件 Windows 启动器**，同时是一个**能脱离界面运行的启动核心**。
 >
 > Java 8 写的复古 Swing 界面 + Rust 写的下载引擎 + Python 插件系统，
 > 界面、核心、插件三者之间是真正的进程/模块边界，不是「一个大 jar 里的分包」。
@@ -84,8 +84,8 @@ runtime——这两样本仓库目前不具备，ARM64 用户请用 `.deb` / `.p
 | `forgotten-melody-ui-10.0.0.jar` | Swing 界面（与 core 同目录即可 `java -jar`） |
 | `forgotten-melody-tui-10.0.0.jar` | 终端界面模块（`--ui-module`） |
 | `forgotten-melody-web-10.0.0.jar` | 网页界面模块（`--ui-module`） |
-| `mc_download-10.0.0-linux-{x86_64,aarch64}.so` | Rust 下载核心 |
-| `mc_download-10.0.0-windows-{x86_64,aarch64}.dll` | Rust 下载核心 |
+| `mc_download-10.0.0-linux-{x86_64,aarch64}.so` | Rust 服务核心（下载 + 版本 + 内容搜索） |
+| `mc_download-10.0.0-windows-{x86_64,aarch64}.dll` | Rust 服务核心（下载 + 版本 + 内容搜索） |
 | `*.deflate` | 同上的预压缩版（启动器自己会解压，省磁盘） |
 
 原生库也可以完全不用：删掉它启动器会回退到纯 Java 的 HTTP 实现，功能一样、下载慢一些。
@@ -100,7 +100,7 @@ runtime——这两样本仓库目前不具备，ARM64 用户请用 `.deb` / `.p
 
 | 维度 | 本启动器 | HMCL / Prism | PCL2 | 官方启动器 |
 | --- | --- | --- | --- | --- |
-| 分发包体积 | **820 KB**（单 EXE；Windows 安装包 0.85 MB，安装时在线取 Java） | ~15 MB + 需自备 JRE | ~10 MB（.NET 自包含更大） | ~数 MB + 完整 MSIX 运行时 |
+| 分发包体积 | **855 KB**（单 EXE；Windows 安装包 0.9 MB，安装时在线取 Java） | ~15 MB + 需自备 JRE | ~10 MB（.NET 自包含更大） | ~数 MB + 完整 MSIX 运行时 |
 | 需要预装 Java 才能**打开界面** | 需要（Java 8+），**但不捆绑 JRE**——省下的 40 MB 换成「游戏用哪个版本就用时装哪个」 | 需要 | 不需要（.NET） | 不需要 |
 | 游戏需要的 JRE | 界面内一键从 Adoptium 装到 `~/.forgotten-melody/jre/` | 支持 | 支持 | 由官方运行时托管 |
 | 界面可否替换 | **可以**（`--ui-module`，换 TUI/网页/自研） | 只能改皮肤/主题 | 只能改主题 | 否 |
@@ -127,7 +127,7 @@ runtime——这两样本仓库目前不具备，ARM64 用户请用 `.deb` / `.p
 
 ## 2. 特殊功能
 
-### 2.1 单文件 820 KB：不捆绑运行时，改用时装
+### 2.1 单文件 855 KB：不捆绑运行时，改用时装
 
 先说清楚：**启动器自己也要 Java**（Java 8+ 即可打开界面，`launch4j-single.xml`
 里 `minVersion=1.8.0`、`bundledJre64Bit=false`）。它省掉的不是「Java 这个依赖」，
@@ -141,19 +141,19 @@ runtime——这两样本仓库目前不具备，ARM64 用户请用 `.deb` / `.p
   `~/.jdks`、JetBrains Toolbox、`/opt`、`/usr/local`，按 `bin/java` 与 JDK 的 `release`
   文件双重识别，实测能找出普通检测漏掉的 `~/tools/jdk17`（10 秒内完成，带进度）。
 
-这 820 KB 的构成（每一块都试过能不能再压）：
+这 855 KB 的构成（每一块都试过能不能再压）：
 
 | 部件 | 字节 | 说明 |
 | --- | --- | --- |
 | 业务 + 界面字节码 | 558 734 | 634 个类，`-g:none` 无调试表，zopfli 极限压缩 |
-| Rust 下载核心 | 159 830 | 315 392 B 的 MSVC 产物，zopfli 后 51% |
+| Rust 服务核心 | 194 452 | 315 392 B 的 MSVC 产物，zopfli 后 51% |
 | Launch4j 外壳 | 69 120 | 32 位 GUI head + 图标 + 版本资源 |
-| 原版皮肤与图标 | 19 549 | 加密封装，本身不可压缩 |
+| 原版皮肤与图标 | 19 549 | 明文 JPEG/ICO，本身不可压缩 |
 | 清单 / 许可 | 12 585 | `META-INF`、`Boot` 引导类 |
 
 再往下压需要动产品本身（丢皮肤、丢某个功能），不是压得动了。
 
-体积是怎么压到 820 KB 的：Java 侧 ProGuard 只做 shrink（**关闭 optimize**，因为
+体积是怎么压到 855 KB 的：Java 侧 ProGuard 只做 shrink（**关闭 optimize**，因为
 optimize 会改名，而双 blob 拆分依赖包路径）、Rust 侧 `opt-level="z"` + `lto` +
 `codegen-units=1` + `strip` + nightly 的 `panic="immediate-abort"`、原生库在包里以
 deflate 存放，运行时才解到临时目录再 `System.load`。体积明细见
@@ -304,6 +304,8 @@ loader.duplicate-library         ...
 
 原生库是 `cdylib`（给 Java 用）+ `rlib`（给自己用），同时导出一套纯 C ABI
 （`native-rust/include/mc_download.h`），**不依赖 Java 也能单独用**。
+服务层（下载、版本、扫描、内容搜索）在 Rust，编排与界面在 Java——
+清单与边界见 [`docs/服务层迁移到Rust.md`](docs/服务层迁移到Rust.md)。
 
 下载逻辑：
 
@@ -479,7 +481,7 @@ plugin_ipc.py
 | --- | --- | --- |
 | Java 版本 | **锁定 Java 8 字节码**（major 52） | 玩家机器上的 Java 8 是最常见的；自己用新版 JDK 开发，产出仍能在 8 上跑 |
 | 打包 JRE | **不打包** | 一个 JRE 40 MB，比整个启动器大 48 倍；改成「用时再装」 |
-| 打包 Python | **不打包** | 同上，36 MB vs 820 KB；Windows 一键装，其它平台给命令 |
+| 打包 Python | **不打包** | 同上，36 MB vs 855 KB；Windows 一键装，其它平台给命令 |
 | 打包插件 | **不打包** | 示例插件 30 KB 不该进 EXE；而且删掉的示例不该随新版本复活 |
 | ProGuard | **shrink 开、optimize 关、包名保留** | optimize 会改名，而双 blob 拆分依赖包路径 |
 | 版本隔离默认 | **完全隔离** | 玩家装第二个版本时才会意识到「不隔离会互相污染」，那时已经晚了 |
@@ -523,7 +525,7 @@ plugin_ipc.py
 
 | 文件 | 体积 | 用途 |
 | --- | --- | --- |
-| `dist/windows/忘却的旋律.exe` | 819 918 B | 单文件 Windows 版（内嵌 JAR + DLL，需系统有 Java 8+） |
+| `dist/windows/忘却的旋律.exe` | 855 067 B | 单文件 Windows 版（内嵌 JAR + DLL，需系统有 Java 8+） |
 | `dist/linux/launcher-core.jar` | 331 611 B | 业务层（无界面，可 `--core-service`） |
 | `dist/linux/launcher-ui.jar` | 265 541 B | Swing 界面（需 core 同目录） |
 | `dist/linux/launcher.jar` | 590 831 B | 便捷包：core + ui 合体 |
@@ -558,10 +560,10 @@ mclauncher/
 ├── launcher-java/
 │   ├── core/        业务层（不含 Swing）
 │   └── ui/          Swing 界面
-├── native-rust/     Rust 下载核心（cdylib + rlib + C ABI）
+├── native-rust/     Rust 服务核心（下载 / 版本 / 扫描 / 内容搜索，cdylib + rlib + C ABI）
 ├── ui-modules/      可替换前端：rtml-tui / voxel-web
 ├── plugins/         Python 示例插件（不随发行包分发）
-├── assets/encrypted/  原版素材的封装容器（见 NOTICE）
+├── assets/            原版素材明文（版权见 NOTICE）
 ├── scripts/         构建 / 测试 / 打包
 ├── tools/           开发期验证工具
 └── docs/            文档 + 两份白皮书

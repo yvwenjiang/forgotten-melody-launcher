@@ -355,6 +355,53 @@ pub extern "system" fn Java_com_forgottenmelody_download_NativeCore_nativeManife
     }
 }
 
+/// 内容搜索（Modrinth / CurseForge），入参与返回都是 JSON 字符串。
+///
+/// 入参形如 `{"source":"modrinth","kind":"mod","query":"sodium","limit":24}`，
+/// 返回 `[{"id":"...","title":"...", ...}]` 或 `{"ok":false,"error":"..."}`。
+#[no_mangle]
+#[allow(non_snake_case)]
+pub extern "system" fn Java_com_forgottenmelody_download_NativeCore_nativeContentSearch(
+    mut env: JNIEnv,
+    _class: JObject,
+    request_json: JString,
+) -> jstring {
+    let text = read_string(&mut env, &request_json).unwrap_or_default();
+    let result = (|| -> Result<Value, String> {
+        let req = crate::content::SearchRequest::from_json(
+            &Value::parse(&text).unwrap_or_else(|_| Value::obj()),
+        );
+        crate::content::search(&req)
+    })()
+    .unwrap_or_else(|e| error_json(e));
+    match env.new_string(result.to_json()) {
+        Ok(s) => s.into_raw(),
+        Err(_) => std::ptr::null_mut(),
+    }
+}
+
+/// 某个项目的文件列表，入参与返回都是 JSON 字符串。
+#[no_mangle]
+#[allow(non_snake_case)]
+pub extern "system" fn Java_com_forgottenmelody_download_NativeCore_nativeContentVersions(
+    mut env: JNIEnv,
+    _class: JObject,
+    request_json: JString,
+) -> jstring {
+    let text = read_string(&mut env, &request_json).unwrap_or_default();
+    let result = (|| -> Result<Value, String> {
+        let req = crate::content::VersionsRequest::from_json(
+            &Value::parse(&text).unwrap_or_else(|_| Value::obj()),
+        );
+        crate::content::versions(&req)
+    })()
+    .unwrap_or_else(|e| error_json(e));
+    match env.new_string(result.to_json()) {
+        Ok(s) => s.into_raw(),
+        Err(_) => std::ptr::null_mut(),
+    }
+}
+
 // 保留给单元测试：确保 JSON 序列化不丢失字段。
 #[allow(dead_code)]
 fn _assert_json_roundtrip(value: &Value) -> String {

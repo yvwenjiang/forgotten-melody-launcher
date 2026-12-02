@@ -27,7 +27,7 @@
     <stayAlive>false</stayAlive>
     <restartOnCrash>false</restartOnCrash>
     <manifest></manifest>
-    <!-- 由 build.sh 改写成 build/mclauncher.ico（从 assets/encrypted/icon.ico.enc 临时还原） -->
+    <!-- 由构建脚本替换为 assets/icon.ico 的绝对路径 -->
     <icon>build/mclauncher.ico</icon>
     <jre>
         <path></path>

@@ -32,10 +32,9 @@ import java.util.Map;
  *   <li>彻底失败时返回一张预先画好的渐变图，保证界面永远有背景（不会出黑块）。</li>
  * </ol>
  *
- * <p>资源有两套名字：{@code /bgskin.jpg} 和 {@code /bgskin.jpg.enc}。前者是玩家
- * 自己放的普通图片，后者是仓库内随包发行的封装素材（见
- * {@link com.forgottenmelody.util.AssetCipher}，版权的说明也写在那里）。
- * 先找明文，找不到再找封装版——这样自定义背景永远优先于内置素材。
+ * <p>资源只有一个名字：{@code /bgskin.jpg}。玩家自己放的图片优先于内置素材
+ * （{@code assets/bgskin.jpg} 随包发行）；文件不存在时退回渐变图。
+ * 原版素材的版权说明见项目根目录 {@code NOTICE}。
  */
 final class Backgrounds {
 
@@ -87,10 +86,6 @@ final class Backgrounds {
         BufferedImage image = readName(path);
         if (image != null) {
             return image;
-        }
-        // 内置素材以封装形式随包发行（assets/encrypted → resources/*.enc）
-        if (!path.endsWith(".enc")) {
-            return readName(path + ".enc");
         }
         return null;
     }
@@ -179,8 +174,6 @@ final class Backgrounds {
             if (bytes.length == 0) {
                 return null;
             }
-            // 封装素材在这里还原；普通图片原样返回
-            bytes = com.forgottenmelody.util.AssetCipher.open(bytes);
             try {
                 return ImageIO.read(new ByteArrayInputStream(bytes));
             } catch (Throwable ignored) {

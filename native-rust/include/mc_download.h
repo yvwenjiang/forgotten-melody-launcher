@@ -70,6 +70,31 @@ MCX_API char *mcx_install(const char *config_json,
                           mcx_log_fn log,
                           void *user);
 
+/*
+ * 内容搜索（Modrinth / CurseForge）。这是"服务层"的一部分：
+ * 原来整个在 Java 侧，现在与下载核心共用同一套 HTTP/JSON 实现。
+ *
+ * request_json 字段：
+ *   source("modrinth"/"curseforge"), kind("mod"/"resourcepack"/"shader"/"modpack"),
+ *   query, loader, mc, sort, offset, limit(1..50),
+ *   curseforgeKey（官方 API 必填，镜像忽略）, curseforgeBase（留空用镜像 → 官方）
+ *
+ * 返回项目数组：[{"id","slug","title","description","author","downloads",
+ *                "iconUrl","projectType","source","cfId"}, ...]
+ * 失败返回 {"ok":false,"error":"..."}。
+ */
+MCX_API char *mcx_content_search(const char *request_json);
+
+/*
+ * 某个项目的文件列表。
+ * request_json 字段：source, projectId, cfId, loader, mc, curseforgeKey, curseforgeBase
+ *
+ * 返回文件数组：[{"id","name","versionNumber","gameVersions","loaders","fileName",
+ *                "size","versionType","source","cfId","cfFileId","fileUrl"}, ...]
+ * gameVersions / loaders 是空格分隔的字符串（与启动器内部约定一致）。
+ */
+MCX_API char *mcx_content_versions(const char *request_json);
+
 #ifdef __cplusplus
 }
 #endif

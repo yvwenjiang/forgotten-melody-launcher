@@ -47,9 +47,20 @@ impl Http {
 
     /// GET 并返回响应体；自动跟随相对/绝对重定向。
     pub fn get(&self, url: &str) -> Result<Vec<u8>, String> {
+        self.get_with_headers(url, &[])
+    }
+
+    /// 带上额外请求头的 GET（CurseForge 要 `x-api-key`）。
+    pub fn get_with_headers(&self, url: &str, headers: &[(&str, &str)]) -> Result<Vec<u8>, String> {
         let mut current = url.to_string();
         for _ in 0..MAX_REDIRECTS {
-            let request = Request::get(current.clone()).with_header("User-Agent", USER_AGENT);
+            let mut request = Request::get(current.clone()).with_header("User-Agent", USER_AGENT);
+            for (name, value) in headers {
+                if !value.is_empty() {
+                    // nyquest 的 with_header 要 Cow<'static, str>，这里转成 owned。
+                    request = request.with_header(name.to_string(), value.to_string());
+                }
+            }
             let resp = self
                 .client
                 .request(request)
@@ -86,6 +97,12 @@ impl Http {
     /// GET 文本（按 UTF-8 解码，替换非法字节）。
     pub fn get_text(&self, url: &str) -> Result<String, String> {
         self.get(url).map(|b| String::from_utf8_lossy(&b).to_string())
+    }
+
+    /// 带请求头的 GET 文本（供内容服务给 CurseForge 传 API Key）。
+    pub fn get_text_with_headers(&self, url: &str, headers: &[(&str, &str)]) -> Result<String, String> {
+        self.get_with_headers(url, headers)
+            .map(|b| String::from_utf8_lossy(&b).to_string())
     }
 
     /// 带重试的 GET：网络抖动时最多尝试 `attempts` 次。
