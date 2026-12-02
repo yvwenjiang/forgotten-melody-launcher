@@ -21,6 +21,7 @@ mod downloader;
 mod http;
 pub mod install;
 pub mod json;
+pub mod loaders;
 mod jni_core;
 mod sha1;
 pub mod version;

@@ -118,25 +118,27 @@ public final class Modrinth {
         return searchType("mod", query, loader, mcVersion, sort, limit, offset);
     }
 
-    /** 按项目类型搜索（mod / resourcepack / shader / modpack）。 */
+    /**
+     * 按项目类型搜索（mod / resourcepack / shader / modpack）。
+     *
+     * <p>搜索本身由 Rust 服务层完成（`native-rust/src/content.rs`）：拼 facets、带排序、
+     * 归一化字段这些事没有界面语义，放在 Rust 里还能与下载核心共用 HTTP 客户端与镜像回退。
+     * Java 这边只剩「组请求 → 把 JSON 映射成 {@link Project}」。
+     */
     public static List<Project> searchType(String projectType, String query, String loader,
                                            String mcVersion, Sort sort, int limit, int offset)
             throws IOException {
-        StringBuilder facets = new StringBuilder("[[\"project_type:")
-                .append(projectType).append("\"]");
-        if (loader != null && !loader.isEmpty()) {
-            facets.append(",[\"categories:").append(loader).append("\"]");
-        }
-        if (mcVersion != null && !mcVersion.isEmpty()) {
-            facets.append(",[\"versions:").append(mcVersion).append("\"]");
-        }
-        facets.append(']');
-        String url = API + "/search?limit=" + Math.max(1, Math.min(50, limit))
-                + "&index=" + (sort == null ? "relevance" : sort.id)
-                + "&offset=" + Math.max(0, offset)
-                + "&query=" + encode(query == null ? "" : query)
-                + "&facets=" + encode(facets.toString());
-        return parseProjects(get(url));
+        Map<String, Object> request = new java.util.LinkedHashMap<String, Object>();
+        request.put("source", "modrinth");
+        request.put("kind", projectType == null ? "mod" : projectType);
+        request.put("query", query == null ? "" : query);
+        request.put("loader", loader == null ? "" : loader);
+        request.put("mc", mcVersion == null ? "" : mcVersion);
+        request.put("sort", sort == null ? "relevance" : sort.id);
+        request.put("limit", Math.max(1, Math.min(50, limit)));
+        request.put("offset", Math.max(0, offset));
+        return fromCoreProjects(com.forgottenmelody.download.NativeCore.contentSearch(
+                Json.stringify(request)), "modrinth");
     }
 
     /** 按文件 SHA-1 反查所属项目与版本（用于「检查更新」）。 */
@@ -144,9 +146,9 @@ public final class Modrinth {
         if (sha1 == null || sha1.isEmpty()) {
             return null;
         }
-        String body = get(API + "/version_file/" + sha1 + "?algorithm=sha1");
-        List<Version> list = parseVersions("[" + body + "]");
-        return list.isEmpty() ? null : list.get(0);
+        Version v = fromCoreVersionJson(requireCore(
+                com.forgottenmelody.download.NativeCore.versionByHash(sha1), "按哈希反查版本"));
+        return v != null && v.id != null && !v.id.isEmpty() ? v : null;
     }
 
     /** 按版本 ID 取单个版本（依赖里可能指定确切版本）。 */
@@ -154,9 +156,8 @@ public final class Modrinth {
         if (versionId == null || versionId.isEmpty()) {
             return null;
         }
-        String body = get(API + "/version/" + encode(versionId));
-        List<Version> list = parseVersions("[" + body + "]");
-        return list.isEmpty() ? null : list.get(0);
+        return fromCoreVersionJson(requireCore(
+                com.forgottenmelody.download.NativeCore.contentVersion(versionId), "取版本"));
     }
 
     /** 由「模组 ID / slug / 项目 ID」定位项目；找不到返回 null。 */
@@ -229,7 +230,7 @@ public final class Modrinth {
 
     /** 单个项目的全部版本（不限加载器/版本，用于界面展示）。 */
     public static List<Version> allVersions(String slugOrId) throws IOException {
-        return parseVersions(get(API + "/project/" + encode(slugOrId) + "/version"));
+        return versions(slugOrId, null, null);
     }
 
     /** 搜索整合包。 */
@@ -253,15 +254,13 @@ public final class Modrinth {
     /** 某个项目适配指定 Minecraft 版本与加载器的文件列表（新→旧）。 */
     public static List<Version> versions(String slugOrId, String loader, String mcVersion)
             throws IOException {
-        StringBuilder url = new StringBuilder(API).append("/project/").append(encode(slugOrId))
-                .append("/version?");
-        if (loader != null && !loader.isEmpty()) {
-            url.append("loaders=").append(encode("[\"" + loader + "\"]")).append('&');
-        }
-        if (mcVersion != null && !mcVersion.isEmpty()) {
-            url.append("game_versions=").append(encode("[\"" + mcVersion + "\"]")).append('&');
-        }
-        return parseVersions(get(url.toString()));
+        Map<String, Object> request = new java.util.LinkedHashMap<String, Object>();
+        request.put("source", "modrinth");
+        request.put("projectId", slugOrId == null ? "" : slugOrId);
+        request.put("loader", loader == null ? "" : loader);
+        request.put("mc", mcVersion == null ? "" : mcVersion);
+        return fromCoreVersions(com.forgottenmelody.download.NativeCore.contentVersions(
+                Json.stringify(request)));
     }
 
     private static final Map<String, Project> PROJECT_CACHE =
@@ -303,26 +302,21 @@ public final class Modrinth {
                 return gameVersionCache;
             }
         }
-        java.util.List<String> versions = new java.util.ArrayList<String>();
-        try {
-            java.util.List<Object> list = Json.list(Json.parse(get(API + "/tag/game_version")));
-            if (list != null) {
-                for (Object o : list) {
-                    Map<String, Object> m = Json.obj(o);
-                    if (m == null) {
-                        continue;
-                    }
-                    if (!"release".equals(Json.str(m.get("version_type"), "release"))) {
-                        continue;
-                    }
-                    String v = Json.str(m.get("version"), "");
-                    if (!v.isEmpty()) {
-                        versions.add(v);
+        java.util.List<String> versions = new ArrayList<String>();
+        String json = com.forgottenmelody.download.NativeCore.gameVersions();
+        if (json != null) {
+            try {
+                List<Object> list = Json.list(Json.parse(json));
+                if (list != null) {
+                    for (Object o : list) {
+                        if (o != null) {
+                            versions.add(String.valueOf(o));
+                        }
                     }
                 }
+            } catch (Exception ignored) {
+                // 回退到内置列表
             }
-        } catch (Exception ignored) {
-            // 回退到内置列表
         }
         if (versions.isEmpty()) {
             String[] fallback = {"1.21.4", "1.21.1", "1.20.6", "1.20.4", "1.20.1", "1.19.4",
@@ -337,19 +331,20 @@ public final class Modrinth {
 
     /** 单个项目详情（含 project_type，用于区分模组与整合包）。 */
     public static Project project(String slugOrId) throws IOException {
-        Map<String, Object> m = Json.obj(Json.parse(get(API + "/project/" + encode(slugOrId))));
-        if (m == null) {
+        if (slugOrId == null || slugOrId.isEmpty()) {
             return null;
         }
-        Project p = new Project();
-        p.id = Json.str(m.get("id"), slugOrId);
-        p.slug = Json.str(m.get("slug"), slugOrId);
-        p.title = Json.str(m.get("title"), p.slug);
-        p.description = Json.str(m.get("description"), "");
-        p.downloads = Json.lng(m.get("downloads"), 0);
-        p.iconUrl = Json.str(m.get("icon_url"));
-        p.projectType = Json.str(m.get("project_type"), "mod");
-        p.body = Json.str(m.get("body"));
+        Project p = fromCoreProjectJson(requireCore(
+                com.forgottenmelody.download.NativeCore.contentProject(slugOrId), "取项目"));
+        if (p == null) {
+            return null;
+        }
+        if (p.id == null || p.id.isEmpty()) {
+            p.id = slugOrId;
+        }
+        if (p.slug == null || p.slug.isEmpty()) {
+            p.slug = slugOrId;
+        }
         return p;
     }
 
@@ -363,71 +358,21 @@ public final class Modrinth {
         if (ids == null || ids.isEmpty()) {
             return out;
         }
-        List<String> chunk = new ArrayList<String>();
+        List<String> clean = new ArrayList<String>();
         for (String id : ids) {
             if (id != null && !id.trim().isEmpty()) {
-                chunk.add(id.trim());
+                clean.add(id.trim());
             }
         }
-        for (int start = 0; start < chunk.size(); start += 50) {
-            List<String> slice = chunk.subList(start, Math.min(chunk.size(), start + 50));
-            StringBuilder json = new StringBuilder("[");
-            for (int i = 0; i < slice.size(); i++) {
-                if (i > 0) {
-                    json.append(',');
-                }
-                json.append('"').append(slice.get(i).replace("\"", "")).append('"');
-            }
-            json.append(']');
-            String body = get(API + "/projects?ids=" + encode(json.toString()));
-            Map<String, Object> root = null;
-            try {
-                Object parsed = Json.parse(body);
-                if (parsed instanceof List) {
-                    // 直接是数组
-                    for (Object o : (List<?>) parsed) {
-                        Project p = parseProject(Json.obj(o));
-                        if (p != null) {
-                            out.add(p);
-                        }
-                    }
-                    continue;
-                }
-                root = Json.obj(parsed);
-            } catch (Exception e) {
-                continue;
-            }
-            List<Object> list = root == null ? null : Json.list(root.get("data"));
-            if (list == null) {
-                continue;
-            }
-            for (Object o : list) {
-                Project p = parseProject(Json.obj(o));
-                if (p != null) {
-                    out.add(p);
-                }
-            }
+        if (clean.isEmpty()) {
+            return out;
         }
-        return out;
-    }
-
-    private static Project parseProject(Map<String, Object> m) {
-        if (m == null) {
-            return null;
+        String json = com.forgottenmelody.download.NativeCore.contentProjects(
+                Json.stringify(clean));
+        if (json == null) {
+            return out;
         }
-        Project p = new Project();
-        p.id = Json.str(m.get("id"), "");
-        p.slug = Json.str(m.get("slug"), p.id);
-        if (p.slug == null || p.slug.isEmpty()) {
-            return null;
-        }
-        p.title = Json.str(m.get("title"), p.slug);
-        p.description = Json.str(m.get("description"), "");
-        p.downloads = Json.lng(m.get("downloads"), 0);
-        p.iconUrl = Json.str(m.get("icon_url"));
-        p.projectType = Json.str(m.get("project_type"), "mod");
-        p.body = Json.str(m.get("body"));
-        return p;
+        return fromCoreProjects(json, "modrinth");
     }
 
     /**
@@ -860,115 +805,112 @@ public final class Modrinth {
 
     // ---------------------------------------------------------------- 解析
 
-    private static String get(String url) throws IOException {
-        return HttpUtil.getStringWithUa(url, HttpUtil.modernUserAgent());
+    // ---------------------------------------------------------------- 原生层映射
+    //
+    // Rust 服务层吐的是「归一化后的 camelCase 字段」，与 Modrinth 原始 API 的
+    // snake_case 不同。这里把两边的差异收在三个小函数里，其余代码只认 Project/Version。
+
+    /** 原生层不可用时给出**可执行**的提示，而不是让界面拿到 null 后静默变空列表。 */
+    private static String requireCore(String json, String what) throws IOException {
+        if (json == null) {
+            throw new IOException(what + "需要原生库（mc_download）；当前不可用："
+                    + com.forgottenmelody.download.NativeCore.unavailableReason());
+        }
+        return json;
     }
 
-    private static List<Project> parseProjects(String body) {
+    static List<Project> fromCoreProjects(String json, String source) {
         List<Project> out = new ArrayList<Project>();
-        Map<String, Object> root = Json.obj(Json.parse(body));
-        List<Object> hits = root == null ? null : Json.list(root.get("hits"));
-        if (hits == null) {
+        List<Object> list = Json.list(Json.parse(json));
+        if (list == null) {
             return out;
         }
-        for (Object o : hits) {
-            Map<String, Object> m = Json.obj(o);
-            if (m == null) {
-                continue;
-            }
-            Project p = new Project();
-            p.id = Json.str(m.get("project_id"), "");
-            p.slug = Json.str(m.get("slug"), p.id);
-            p.title = Json.str(m.get("title"), p.slug);
-            p.description = Json.str(m.get("description"), "");
-            p.author = Json.str(m.get("author"), "");
-            p.downloads = Json.lng(m.get("downloads"), 0);
-            p.iconUrl = Json.str(m.get("icon_url"));
-            p.projectType = Json.str(m.get("project_type"), "mod");
-            if (p.slug != null && !p.slug.isEmpty()) {
+        for (Object o : list) {
+            Project p = fromCoreProject(Json.obj(o));
+            if (p != null && p.slug != null && !p.slug.isEmpty()) {
+                p.source = source;
                 out.add(p);
             }
         }
         return out;
     }
 
-    private static List<Version> parseVersions(String body) {
+    static Project fromCoreProjectJson(String json) {
+        return fromCoreProject(Json.obj(Json.parse(json)));
+    }
+
+    static Project fromCoreProject(Map<String, Object> m) {
+        if (m == null) {
+            return null;
+        }
+        Project p = new Project();
+        p.id = Json.str(m.get("id"), "");
+        p.slug = Json.str(m.get("slug"), p.id);
+        p.title = Json.str(m.get("title"), p.slug);
+        p.description = Json.str(m.get("description"), "");
+        p.author = Json.str(m.get("author"), "");
+        p.downloads = Json.lng(m.get("downloads"), 0);
+        p.iconUrl = Json.str(m.get("iconUrl"));
+        p.projectType = Json.str(m.get("projectType"), "mod");
+        p.source = Json.str(m.get("source"), "modrinth");
+        p.cfId = Json.lng(m.get("cfId"), 0);
+        p.body = Json.str(m.get("body"));
+        return p;
+    }
+
+    static List<Version> fromCoreVersions(String json) {
         List<Version> out = new ArrayList<Version>();
-        List<Object> list = Json.list(Json.parse(body));
+        List<Object> list = Json.list(Json.parse(json));
         if (list == null) {
             return out;
         }
         for (Object o : list) {
-            Map<String, Object> m = Json.obj(o);
-            if (m == null) {
-                continue;
-            }
-            Version v = new Version();
-            v.id = Json.str(m.get("id"), "");
-            v.projectId = Json.str(m.get("project_id"), "");
-            v.name = Json.str(m.get("name"), "");
-            v.versionNumber = Json.str(m.get("version_number"), "");
-            v.versionType = Json.str(m.get("version_type"), "release");
-            v.gameVersions = join(Json.list(m.get("game_versions")));
-            v.loaders = join(Json.list(m.get("loaders")));
-            List<Object> files = Json.list(m.get("files"));
-            if (files != null) {
-                Map<String, Object> primary = null;
-                for (Object f : files) {
-                    Map<String, Object> fm = Json.obj(f);
-                    if (fm == null) {
-                        continue;
-                    }
-                    if (primary == null || Boolean.TRUE.equals(fm.get("primary"))) {
-                        primary = fm;
-                        if (Boolean.TRUE.equals(fm.get("primary"))) {
-                            break;
-                        }
-                    }
-                }
-                if (primary != null) {
-                    v.fileUrl = Json.str(primary.get("url"));
-                    v.fileName = Json.str(primary.get("filename"));
-                    v.size = Json.lng(primary.get("size"), 0);
-                    Map<String, Object> hashes = Json.obj(primary.get("hashes"));
-                    v.sha1 = hashes == null ? "" : Json.str(hashes.get("sha1"), "");
-                }
-            }
-            List<Object> deps = Json.list(m.get("dependencies"));
-            if (deps != null) {
-                for (Object d : deps) {
-                    Map<String, Object> dm = Json.obj(d);
-                    if (dm == null) {
-                        continue;
-                    }
-                    String projectId = Json.str(dm.get("project_id"), "");
-                    String type = Json.str(dm.get("dependency_type"), "required");
-                    String versionId = Json.str(dm.get("version_id"));
-                    if (!projectId.isEmpty()) {
-                        v.dependencies.add(new String[]{projectId, type,
-                                versionId == null ? "" : versionId});
-                    }
-                }
-            }
-            if (v.id != null && !v.id.isEmpty()) {
+            Version v = fromCoreVersion(Json.obj(o));
+            if (v != null && v.id != null && !v.id.isEmpty()) {
                 out.add(v);
             }
         }
         return out;
     }
 
-    private static String join(List<Object> list) {
-        if (list == null || list.isEmpty()) {
-            return "";
+    static Version fromCoreVersionJson(String json) {
+        return fromCoreVersion(Json.obj(Json.parse(json)));
+    }
+
+    static Version fromCoreVersion(Map<String, Object> m) {
+        if (m == null) {
+            return null;
         }
-        StringBuilder sb = new StringBuilder();
-        for (Object o : list) {
-            if (sb.length() > 0) {
-                sb.append(", ");
+        Version v = new Version();
+        v.id = Json.str(m.get("id"), "");
+        v.projectId = Json.str(m.get("projectId"), "");
+        v.name = Json.str(m.get("name"), "");
+        v.versionNumber = Json.str(m.get("versionNumber"), "");
+        v.versionType = Json.str(m.get("versionType"), "release");
+        v.gameVersions = Json.str(m.get("gameVersions"), "");
+        v.loaders = Json.str(m.get("loaders"), "");
+        v.fileUrl = Json.str(m.get("fileUrl"), "");
+        v.fileName = Json.str(m.get("fileName"), "");
+        v.sha1 = Json.str(m.get("sha1"), "");
+        v.size = Json.lng(m.get("size"), 0);
+        v.cfModId = Json.lng(m.get("cfId"), 0);
+        v.cfFileId = Json.lng(m.get("cfFileId"), 0);
+        List<Object> deps = Json.list(m.get("dependencies"));
+        if (deps != null) {
+            for (Object d : deps) {
+                Map<String, Object> dm = Json.obj(d);
+                if (dm == null) {
+                    continue;
+                }
+                String projectId = Json.str(dm.get("projectId"), "");
+                if (!projectId.isEmpty()) {
+                    v.dependencies.add(new String[]{projectId,
+                            Json.str(dm.get("type"), "required"),
+                            Json.str(dm.get("versionId"), "")});
+                }
             }
-            sb.append(String.valueOf(o));
         }
-        return sb.toString();
+        return v;
     }
 
     static String encode(String text) {

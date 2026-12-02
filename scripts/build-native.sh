@@ -43,7 +43,7 @@ export RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup-fm}"
 export CARGO_HOME_RUSTUP="${CARGO_HOME_RUSTUP:-$HOME/.rustup-fm}"
 # registry 缓存跟着系统 ~/.cargo 走（rustup 的 bin 单独在 ~/.cargo-fm/bin）
 export CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}"
-export PATH="$HOME/.cargo-fm/bin:$TC/bin:$PATH"
+export PATH="$HOME/.cargo-fm/bin:$HOME/.cargo/bin:$TC/bin:$PATH"
 
 RUSTFLAGS_SMALL="-Zunstable-options -C panic=immediate-abort"
 
@@ -112,41 +112,34 @@ build_windows() {  # build_windows <arch>
         *) echo "不支持的 Windows 架构：$arch" >&2; return 1 ;;
     esac
 
-    # x86_64 有两条路：
-    #   1) nightly 临时 crate：build-std + panic=immediate-abort（去 panic/格式化代码）
-    #   2) 现成的 MSVC 产物（可能是旧版，也可能更大）
-    # **按字节数择优**，不要凭感觉选：加了内容服务之后，同样的源码
-    #   纯 MSVC 构建 561 664 B、build-std 构建 411 136 B，相差 150 KB。
+    # x86_64 有两条路：nightly 临时 crate（build-std + panic=immediate-abort）
+    # 与现成的 MSVC 产物。**优先用现场编出来的那份**——"现成产物"可能是上次
+    # 留下的旧二进制，按体积择优会挑中缺新功能的那个（我们踩过一次：
+    # 315 392 B 的旧 DLL 比 411 136 B 的新 DLL 小，于是新符号全丢了）。
     if [[ "$arch" == "x86_64" ]]; then
-        local best=""
         local nightly_crate="$SRC/../build/nightly-crate"
+        local built="$nightly_crate/target-win/x86_64-pc-windows-msvc/release/mc_download.dll"
         if have rustup && rustup run nightly rustc --version >/dev/null 2>&1 \
                 && [[ -d "$nightly_crate" ]] && command -v cargo-xwin >/dev/null 2>&1; then
             log "windows-x86_64 → nightly build-std + immediate-abort（cargo-xwin）"
             ( cd "$nightly_crate" && env -u RUSTFLAGS CARGO_TARGET_DIR="$nightly_crate/target-win" \
                 cargo +nightly xwin build --release --target x86_64-pc-windows-msvc \
                 -Z build-std=std,panic_abort ) >/dev/null 2>&1 || true
-            local built="$nightly_crate/target-win/x86_64-pc-windows-msvc/release/mc_download.dll"
-            [[ -f "$built" ]] && best="$built"
+            if [[ -f "$built" ]]; then
+                cp -f "$built" "$OUT/mc_download-$VERSION-windows-$arch.dll"
+                sub "$(basename "$built")  $(stat -c%s "$OUT/mc_download-$VERSION-windows-$arch.dll") B"
+                return 0
+            fi
         fi
         dll_src="$SRC/target/x86_64-pc-windows-msvc/release/mc_download.dll"
         if [[ -f "$dll_src" ]]; then
-            if [[ -z "$best" ]] || [[ "$(stat -c%s "$dll_src")" -lt "$(stat -c%s "$best")" ]]; then
-                best="$dll_src"
-            fi
-        fi
-        if [[ -n "$best" ]]; then
-            cp -f "$best" "$OUT/mc_download-$VERSION-windows-$arch.dll"
-            sub "$(basename "$best")  $(stat -c%s "$OUT/mc_download-$VERSION-windows-$arch.dll") B"
+            log "windows-x86_64 → 复用 MSVC 产物（注意：可能是旧版本）"
+            cp -f "$dll_src" "$OUT/mc_download-$VERSION-windows-$arch.dll"
+            sub "$(basename "$dll_src")  $(stat -c%s "$OUT/mc_download-$VERSION-windows-$arch.dll") B"
             return 0
         fi
+        return 1
     fi
-
-    local mingw
-    mingw="$(find "$TC" -maxdepth 1 -type d -name 'llvm-mingw-*' | head -1)"
-    [[ -n "$mingw" ]] || { echo "缺 llvm-mingw（$TC/llvm-mingw-*）" >&2; return 1; }
-    local cc="$TC/bin/$([[ "$arch" == "aarch64" ]] && echo aarch64 || echo x86_64)-windows-gnu-cc"
-    [[ -x "$cc" ]] || { echo "缺包装脚本 $cc" >&2; return 1; }
 
     log "windows-$arch → $target"
     local upper; upper="$(echo "$arch" | tr 'a-z' 'A-Z')"

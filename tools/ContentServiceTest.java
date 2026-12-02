@@ -44,13 +44,33 @@ public final class ContentServiceTest {
         check(missing == null || missing.contains("\"ok\":false") || missing.trim().startsWith("["),
                 "缺 projectId 时返回结构化错误（返回 " + brief(missing) + "）");
 
+        // 4) 版本目录（Fabric 游戏版本 / Forge 加载器版本）也走原生层
+        String fabricGame = NativeCore.loaderVersions(
+                "{\"type\":\"fabric\",\"mode\":\"game\"}");
+        check(fabricGame != null && fabricGame.contains("1.20.1"),
+                "Fabric 游戏版本目录含 1.20.1");
+        String forgeLoader = NativeCore.loaderVersions(
+                "{\"type\":\"forge\",\"mode\":\"loader\",\"mc\":\"1.20.1\"}");
+        check(forgeLoader != null && forgeLoader.contains("47."),
+                "Forge 1.20.1 加载器版本形如 47.x");
+        // NeoForge 编号换算是规则最容易写错的地方（20.4.237 → 1.20.4）
+        String neo = NativeCore.loaderVersions(
+                "{\"type\":\"neoforge\",\"mode\":\"loader\",\"mc\":\"1.20.4\"}");
+        check(neo != null && neo.contains("20.4."), "NeoForge 1.20.4 对应 20.4.x");
+        check(neo != null && !neo.contains("21."), "NeoForge 列表不混入其它 MC 版本");
+
+        // 5) 游戏版本标签（界面下拉用，必须全是正式版）
+        String tags = NativeCore.gameVersions();
+        check(tags != null && tags.startsWith("[") && !tags.contains("snapshot"),
+                "游戏版本标签里没有快照");
+
         if (!online) {
             System.out.println("  --   联网检查已跳过（SAFETY_ONLINE=1 打开）");
             finish();
             return;
         }
 
-        // 2) 一致性：Rust 与 Java 两条路径的结果应当一致
+        // 3) 一致性：Rust 与 Java 两条路径的结果应当一致
         String requestJson = "{\"source\":\"modrinth\",\"kind\":\"mod\",\"query\":\"sodium\","
                 + "\"loader\":\"fabric\",\"mc\":\"1.20.1\",\"limit\":5}";
         String rust = NativeCore.contentSearch(requestJson);
@@ -62,15 +82,8 @@ public final class ContentServiceTest {
             return;
         }
 
+        // 4) 文件列表：gameVersions / loaders 必须是字符串（界面直接拼进列表行）
         Map<?, ?> first = (Map<?, ?>) rustList.get(0);
-        check(first.get("title") != null && !String.valueOf(first.get("title")).isEmpty(),
-                "结果带 title（" + first.get("title") + "）");
-        check(first.get("downloads") instanceof Long,
-                "下载量是整数 Long，不是 Double（实际 " + typeOf(first.get("downloads")) + "）");
-        check(String.valueOf(first.get("source")).equals("modrinth"), "source 字段为 modrinth");
-        check(first.get("cfId") instanceof Long, "cfId 为整数");
-
-        // 3) 文件列表：gameVersions / loaders 必须是字符串（界面直接拼进列表行）
         String versionsRequest = "{\"source\":\"modrinth\",\"projectId\":\""
                 + first.get("id") + "\",\"loader\":\"fabric\",\"mc\":\"1.20.1\"}";
         List<Object> files = parse(NativeCore.contentVersions(versionsRequest));
@@ -86,6 +99,14 @@ public final class ContentServiceTest {
             check(file.get("fileName") != null && !String.valueOf(file.get("fileName")).isEmpty(),
                     "带文件名（" + file.get("fileName") + "）");
         }
+
+
+        check(first.get("title") != null && !String.valueOf(first.get("title")).isEmpty(),
+                "结果带 title（" + first.get("title") + "）");
+        check(first.get("downloads") instanceof Long,
+                "下载量是整数 Long，不是 Double（实际 " + typeOf(first.get("downloads")) + "）");
+        check(String.valueOf(first.get("source")).equals("modrinth"), "source 字段为 modrinth");
+        check(first.get("cfId") instanceof Long, "cfId 为整数");
 
         finish();
     }

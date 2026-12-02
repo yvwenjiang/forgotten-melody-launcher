@@ -373,66 +373,49 @@ public final class CurseForge {
         }
     }
 
-    /** 走 MCIM 镜像 → 官方 API 的搜索。 */
-    private static List<Modrinth.Project> searchViaProxy(final String apiKey, final String query,
-                                                         final String loader, final String mcVersion,
-                                                         final String sort, final int offset,
-                                                         final int limit) throws IOException {
-        return searchViaProxy(apiKey, query, loader, mcVersion, sort, offset, limit, CLASS_MODS);
-    }
-
     private static List<Modrinth.Project> searchViaProxy(final String apiKey, final String query,
                                                          final String loader, final String mcVersion,
                                                          final String sort, final int offset,
                                                          final int limit, final int classId)
             throws IOException {
-        return attempt(apiKey, new Channel<List<Modrinth.Project>>() {
-            @Override
-            public List<Modrinth.Project> run(String base) throws IOException {
-                StringBuilder url = new StringBuilder(base).append("/mods/search?gameId=")
-                        .append(MINECRAFT_GAME_ID).append("&classId=").append(classId)
-                        .append("&pageSize=").append(Math.max(1, Math.min(50, limit)))
-                        .append("&index=").append(Math.max(0, offset));
-                // MCIM 镜像在没有 sortField 时会返回一堆不相关的结果，必须显式带上排序
-                url.append("&sortField=").append(sortField(sort)).append("&sortOrder=desc");
-                if (query != null && !query.trim().isEmpty()) {
-                    url.append("&searchFilter=").append(Modrinth.encode(query.trim()));
-                }
-                if (mcVersion != null && !mcVersion.isEmpty()) {
-                    url.append("&gameVersion=").append(Modrinth.encode(mcVersion));
-                }
-                int loaderType = loaderType(loader);
-                if (loaderType > 0) {
-                    url.append("&modLoaderType=").append(loaderType);
-                }
-                String body = HttpUtil.getString(url.toString(), headersFor(base, apiKey));
-                Map<String, Object> root = Json.obj(Json.parse(body));
-                List<Object> data = root == null ? null : Json.list(root.get("data"));
-                List<Modrinth.Project> out = new ArrayList<Modrinth.Project>();
-                if (data == null) {
-                    return out;
-                }
-                for (Object o : data) {
-                    Map<String, Object> m = Json.obj(o);
-                    if (m == null) {
-                        continue;
-                    }
-                    Modrinth.Project p = new Modrinth.Project();
-                    p.source = "curseforge";
-                    p.cfId = Json.lng(m.get("id"), 0);
-                    p.id = String.valueOf(p.cfId);
-                    p.slug = p.id;
-                    p.title = Json.str(m.get("name"), p.id);
-                    p.description = Json.str(m.get("summary"), "");
-                    p.downloads = Json.lng(m.get("downloadCount"), 0);
-                    p.projectType = "mod";
-                    Map<String, Object> logo = Json.obj(m.get("logo"));
-                    p.iconUrl = logo == null ? null : Json.str(logo.get("thumbnailUrl"));
-                    out.add(p);
-                }
-                return out;
-            }
-        });
+        // MCIM 镜像 → 官方 API 的回退链已经在 Rust 侧（`content::curseforge_bases`），
+        // Java 这边只负责把「内容分类 classId」翻译成 Rust 认识的 kind。
+        Map<String, Object> request = new java.util.LinkedHashMap<String, Object>();
+        request.put("source", "curseforge");
+        request.put("kind", kindOfClassId(classId));
+        request.put("query", query == null ? "" : query);
+        request.put("loader", loader == null ? "" : loader);
+        request.put("mc", mcVersion == null ? "" : mcVersion);
+        request.put("sort", sort == null ? "" : sort);
+        request.put("offset", Math.max(0, offset));
+        request.put("limit", Math.max(1, Math.min(50, limit)));
+        request.put("curseforgeKey", apiKey == null ? "" : apiKey);
+        request.put("curseforgeBase", getApiBase());
+        String json = requireCore(com.forgottenmelody.download.NativeCore.contentSearch(
+                Json.stringify(request)), "CurseForge 搜索");
+        return Modrinth.fromCoreProjects(json, "curseforge");
+    }
+
+    /** classId → Rust 侧的内容类型名。未知分类按模组处理。 */
+    static String kindOfClassId(int classId) {
+        switch (classId) {
+            case CLASS_RESOURCE_PACKS:
+                return "resourcepack";
+            case CLASS_MODPACKS:
+                return "modpack";
+            case CLASS_SHADERS:
+                return "shader";
+            default:
+                return "mod";
+        }
+    }
+
+    private static String requireCore(String json, String what) throws IOException {
+        if (json == null) {
+            throw new IOException(what + "需要原生库（mc_download）；当前不可用："
+                    + com.forgottenmelody.download.NativeCore.unavailableReason());
+        }
+        return json;
     }
 
     /**
@@ -509,79 +492,26 @@ public final class CurseForge {
     public static List<Modrinth.Version> files(final String apiKey, final long modId,
                                                final String loader, final String mcVersion)
             throws IOException {
+        Map<String, Object> request = new java.util.LinkedHashMap<String, Object>();
+        request.put("source", "curseforge");
+        request.put("projectId", String.valueOf(modId));
+        request.put("cfId", modId);
+        request.put("loader", loader == null ? "" : loader);
+        request.put("mc", mcVersion == null ? "" : mcVersion);
+        request.put("curseforgeKey", effectiveKey(apiKey));
+        request.put("curseforgeBase", getApiBase());
+        String json = com.forgottenmelody.download.NativeCore.contentVersions(
+                Json.stringify(request));
+        if (json != null) {
+            return Modrinth.fromCoreVersions(json);
+        }
+        // 没有原生库：退到 cfwidget（只有元数据，没有版本过滤）
         try {
-            return attempt(apiKey, new Channel<List<Modrinth.Version>>() {
-                @Override
-                public List<Modrinth.Version> run(String base) throws IOException {
-                    String url = base + "/mods/" + modId + "/files?pageSize=50";
-                    if (mcVersion != null && !mcVersion.isEmpty()) {
-                        url += "&gameVersion=" + Modrinth.encode(mcVersion);
-                    }
-                    int loaderType = loaderType(loader);
-                    if (loaderType > 0) {
-                        url += "&modLoaderType=" + loaderType;
-                    }
-                    String body = HttpUtil.getString(url, headersFor(base, apiKey));
-                    return parseFiles(modId, body, loader, mcVersion);
-                }
-            });
-        } catch (IOException e) {
-            // 镜像和官方都失败：退到 cfwidget（只有元数据，没有版本过滤）
-            try {
-                return filesFromWidget(modId, loader, mcVersion);
-            } catch (Exception ignored) {
-                throw e;
-            }
+            return filesFromWidget(modId, loader, mcVersion);
+        } catch (Exception e) {
+            throw new IOException("读取 CurseForge 文件列表需要原生库（mc_download）；"
+                    + "当前不可用：" + com.forgottenmelody.download.NativeCore.unavailableReason());
         }
-    }
-
-    /** 把 /mods/{id}/files 的返回解析成版本列表（客户端再过滤一遍，双保险）。 */
-    private static List<Modrinth.Version> parseFiles(long modId, String body, String loader,
-                                                     String mcVersion) {
-        Map<String, Object> root = Json.obj(Json.parse(body));
-        List<Object> data = root == null ? null : Json.list(root.get("data"));
-        List<Modrinth.Version> out = new ArrayList<Modrinth.Version>();
-        if (data == null) {
-            return out;
-        }
-        for (Object o : data) {
-            Map<String, Object> m = Json.obj(o);
-            if (m == null) {
-                continue;
-            }
-            List<Object> gameVersions = Json.list(m.get("gameVersions"));
-            if (!matchesGameVersions(gameVersions, loader, mcVersion)) {
-                continue;
-            }
-            Modrinth.Version v = new Modrinth.Version();
-            v.cfModId = modId;
-            v.cfFileId = Json.lng(m.get("id"), 0);
-            v.id = String.valueOf(v.cfFileId);
-            v.name = Json.str(m.get("displayName"), "");
-            v.versionNumber = v.name;
-            v.fileName = Json.str(m.get("fileName"), v.id + ".jar");
-            v.size = Json.lng(m.get("fileLength"), 0);
-            v.fileUrl = Json.str(m.get("downloadUrl"), "");
-            v.gameVersions = join(gameVersions);
-            List<Object> deps = Json.list(m.get("dependencies"));
-            if (deps != null) {
-                for (Object d : deps) {
-                    Map<String, Object> dm = Json.obj(d);
-                    if (dm == null) {
-                        continue;
-                    }
-                    long depMod = Json.lng(dm.get("modId"), 0);
-                    long relation = Json.lng(dm.get("relationType"), 0);
-                    if (depMod > 0 && relation == 3) {
-                        v.dependencies.add(new String[]{String.valueOf(depMod), "required", ""});
-                    }
-                }
-            }
-            out.add(v);
-        }
-        // CurseForge 不保证顺序：按文件 ID 倒序（越大越新）
-        sortNewestFirst(out);
-        return out;
     }
 
     /** CurseForge 的 gameVersions 里同时含 MC 版本与加载器名（Forge/Fabric/NeoForge/Quilt）。 */

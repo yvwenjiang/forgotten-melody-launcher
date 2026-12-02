@@ -361,6 +361,7 @@ fn versions_modrinth(http: &Http, req: &VersionsRequest) -> Result<Value, String
 fn version_from_modrinth(item: &Value, games: &str, loaders: &str) -> Value {
     let mut v = Value::obj();
     v.set("id", Value::Str(item.str_or("id", "")));
+    v.set("projectId", Value::Str(item.str_or("project_id", "")));
     v.set("name", Value::Str(item.str_or("name", "")));
     v.set("versionNumber", Value::Str(item.str_or("version_number", "")));
     v.set("gameVersions", Value::Str(games.to_string()));
@@ -370,11 +371,18 @@ fn version_from_modrinth(item: &Value, games: &str, loaders: &str) -> Value {
     v.set("cfId", Value::Num(0.0));
     v.set("cfFileId", Value::Num(0.0));
     let file = primary_file(item);
+    let mut sha1 = String::new();
     match file {
         Some(f) => {
             v.set("fileName", Value::Str(f.str_or("filename", "")));
             v.set("size", Value::Num(f.i64_or("size", 0) as f64));
             v.set("fileUrl", Value::Str(f.str_or("url", "")));
+            sha1 = f
+                .get("hashes")
+                .and_then(|h| h.get("sha1"))
+                .and_then(|h| h.as_str())
+                .unwrap_or("")
+                .to_string();
         }
         None => {
             v.set("fileName", Value::Str(String::new()));
@@ -382,6 +390,19 @@ fn version_from_modrinth(item: &Value, games: &str, loaders: &str) -> Value {
             v.set("fileUrl", Value::Str(String::new()));
         }
     }
+    v.set("sha1", Value::Str(sha1));
+    // 依赖：{projectId, versionId, type}。Java 侧据此递归安装前置模组。
+    let mut deps = Value::Arr(Vec::new());
+    if let Some(list) = item.get("dependencies").and_then(|v| v.as_arr()) {
+        for dep in list {
+            let mut d = Value::obj();
+            d.set("projectId", Value::Str(dep.str_or("project_id", "")));
+            d.set("versionId", Value::Str(dep.str_or("version_id", "")));
+            d.set("type", Value::Str(dep.str_or("dependency_type", "")));
+            deps.push(d);
+        }
+    }
+    v.set("dependencies", deps);
     v
 }
 
@@ -449,6 +470,9 @@ fn version_from_cf(item: &Value, mod_id: i64) -> Value {
     v.set("source", Value::Str("curseforge".to_string()));
     v.set("cfId", Value::Num(mod_id as f64));
     v.set("cfFileId", Value::Num(file_id as f64));
+    v.set("projectId", Value::Str(String::new()));
+    v.set("sha1", Value::Str(String::new()));
+    v.set("dependencies", Value::Arr(Vec::new()));
     v
 }
 
@@ -484,6 +508,137 @@ fn token_contains(haystack: &str, needle: &str) -> bool {
     haystack
         .split_whitespace()
         .any(|token| token.to_ascii_lowercase() == needle)
+}
+
+
+/// Modrinth 支持的 Minecraft 版本列表（新的在前）。
+///
+/// Java 侧原来在 `Modrinth.gameVersions()` 里做，界面用它填筛选下拉框。
+pub fn game_versions() -> Result<Value, String> {
+    let http = Http::new(20)?;
+    let text = http.get_text_retry("https://api.modrinth.com/v2/tag/game_version", 2)?;
+    let root = Value::parse(&text)?;
+    let mut items: Vec<(String, String)> = Vec::new();
+    for item in root.as_arr().map(|v| v.as_slice()).unwrap_or(&[]) {
+        let version = item.get("version").and_then(|v| v.as_str()).unwrap_or("");
+        if version.is_empty() {
+            continue;
+        }
+        // 界面下拉只要正式版；快照/预发布交给「筛选全部」以外的入口
+        if item.str_or("version_type", "release") != "release" {
+            continue;
+        }
+        let date = item.get("date").and_then(|v| v.as_str()).unwrap_or("");
+        items.push((version.to_string(), date.to_string()));
+    }
+    // 稳定排序：日期新的在前（没有日期时保持接口原有顺序）
+    items.sort_by(|a, b| b.1.cmp(&a.1));
+    let mut out = Value::Arr(Vec::new());
+    for (version, _) in items {
+        out.push(Value::Str(version));
+    }
+    Ok(out)
+}
+
+/// 按 SHA-1 反查文件所属的版本（用于「这个 jar 是哪个模组的」）。
+pub fn version_by_hash(sha1: &str) -> Result<Value, String> {
+    let hash = sha1.trim().to_ascii_lowercase();
+    if hash.len() != 40 || !hash.chars().all(|c| c.is_ascii_hexdigit()) {
+        return Err("sha1 不合法".to_string());
+    }
+    let http = Http::new(20)?;
+    let url = format!("https://api.modrinth.com/v2/version_file/{hash}?algorithm=sha1");
+    let text = http.get_text_retry(&url, 2)?;
+    let item = Value::parse(&text)?;
+    let games = join_strings(item.get("game_versions"));
+    let loaders = join_strings(item.get("loaders"));
+    Ok(version_from_modrinth(&item, &games, &loaders))
+}
+
+/// 按 id 或 slug 取单个项目。
+pub fn project(id_or_slug: &str) -> Result<Value, String> {
+    let key = id_or_slug.trim();
+    if key.is_empty() {
+        return Err("缺少项目 id".to_string());
+    }
+    let http = Http::new(20)?;
+    let url = format!("https://api.modrinth.com/v2/project/{}", url_encode(key));
+    let text = http.get_text_retry(&url, 2)?;
+    let item = Value::parse(&text)?;
+    let mut out = project_from_hit(&item, "modrinth");
+    // 详情接口没有 downloads/author 的扁平字段，尽量补齐
+    if out.get("description").and_then(|v| v.as_str()).unwrap_or("").is_empty() {
+        out.set(
+            "description",
+            Value::Str(item.str_or("description", "")),
+        );
+    }
+    Ok(out)
+}
+
+
+/// 按版本 ID 取单个版本（依赖里可能指定确切版本）。
+pub fn version(version_id: &str) -> Result<Value, String> {
+    let key = version_id.trim();
+    if key.is_empty() {
+        return Err("缺少版本 id".to_string());
+    }
+    let http = Http::new(20)?;
+    let url = format!("https://api.modrinth.com/v2/version/{}", url_encode(key));
+    let text = http.get_text_retry(&url, 2)?;
+    let item = Value::parse(&text)?;
+    let games = join_strings(item.get("game_versions"));
+    let loaders = join_strings(item.get("loaders"));
+    Ok(version_from_modrinth(&item, &games, &loaders))
+}
+
+/// 批量取项目（推荐列表一次拉完）。`ids` 是 JSON 数组字符串。
+pub fn projects(ids_json: &str) -> Result<Value, String> {
+    let parsed = Value::parse(ids_json)?;
+    let ids: Vec<String> = parsed
+        .as_arr()
+        .map(|list| {
+            list.iter()
+                .filter_map(|item| item.as_str())
+                .map(|s| s.to_string())
+                .collect()
+        })
+        .unwrap_or_default();
+    if ids.is_empty() {
+        return Ok(Value::Arr(Vec::new()));
+    }
+    let http = Http::new(20)?;
+    let mut out = Value::Arr(Vec::new());
+    for chunk in ids.chunks(50) {
+        let mut quoted = String::from("[");
+        for (i, id) in chunk.iter().enumerate() {
+            if i > 0 {
+                quoted.push(',');
+            }
+            quoted.push('"');
+            quoted.push_str(&id.replace('"', ""));
+            quoted.push('"');
+        }
+        quoted.push(']');
+        let url = format!(
+            "https://api.modrinth.com/v2/projects?ids={}",
+            url_encode(&quoted)
+        );
+        match http.get_text_retry(&url, 2) {
+            Ok(text) => {
+                if let Ok(root) = Value::parse(&text) {
+                    if let Some(list) = root.as_arr() {
+                        for item in list {
+                            out.push(project_from_hit(item, "modrinth"));
+                        }
+                    }
+                }
+            }
+            // 单个分片失败不该让整页推荐消失
+            Err(_) => continue,
+        }
+    }
+    Ok(out)
 }
 
 #[cfg(test)]

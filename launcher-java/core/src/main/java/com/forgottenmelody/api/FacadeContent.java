@@ -194,13 +194,9 @@ public final class FacadeContent {
         int offset = (int) Facade.num(body.get("offset"), 0);
         int limit = (int) Facade.num(body.get("limit"), 24);
         limit = Math.max(1, Math.min(50, limit));
-        // 先走 Rust 内容服务（与下载核心同一套 HTTP/JSON，省掉 JVM 侧的解析开销）；
-        // 没有原生库、或原生库是旧版没这两个符号时，静默回退到下面的 Java 实现。
-        List<Object> rust = rustSearch(source, normalizeType(type), query, loader, mc, sort,
-                offset, limit);
-        if (rust != null) {
-            return rust;
-        }
+        // 内容服务实现统一在 `mc/Modrinth` 与 `mc/CurseForge`：它们内部调用 Rust
+        // 服务层（`native-rust/src/content.rs`），不在原生库时才报错。
+        // 这里不再单独走一条 Rust 路径——同一次请求打两遍没有意义。
         try {
             List<Modrinth.Project> projects;
             if ("curseforge".equals(source)) {
@@ -225,102 +221,6 @@ public final class FacadeContent {
         }
     }
 
-    /**
-     * 走 Rust 内容服务做搜索。
-     *
-     * @return 结果列表；原生库不可用/出错时返回 {@code null}（调用方回退 Java 实现）
-     */
-    private List<Object> rustSearch(String source, String type, String query, String loader,
-                                    String mc, String sort, int offset, int limit) {
-        Map<String, Object> request = new LinkedHashMap<String, Object>();
-        request.put("source", source);
-        request.put("kind", type);
-        request.put("query", query);
-        request.put("loader", loader == null ? "" : loader);
-        request.put("mc", mc == null ? "" : mc);
-        request.put("sort", sort);
-        request.put("offset", Integer.valueOf(offset));
-        request.put("limit", Integer.valueOf(limit));
-        request.put("curseforgeKey", facade.config.getCurseForgeKey());
-        request.put("curseforgeBase", facade.config.getCurseForgeBase());
-        return parseRustArray(com.forgottenmelody.download.NativeCore.contentSearch(
-                Json.stringify(request)));
-    }
-
-    /** 走 Rust 内容服务读文件列表；不可用时返回 null。 */
-    private List<Object> rustVersions(String source, String projectId, long cfId,
-                                      String loader, String mc) {
-        Map<String, Object> request = new LinkedHashMap<String, Object>();
-        request.put("source", source);
-        request.put("projectId", projectId == null ? "" : projectId);
-        request.put("cfId", Long.valueOf(cfId));
-        request.put("loader", loader == null ? "" : loader);
-        request.put("mc", mc == null ? "" : mc);
-        request.put("curseforgeKey", facade.config.getCurseForgeKey());
-        request.put("curseforgeBase", facade.config.getCurseForgeBase());
-        return parseRustArray(com.forgottenmelody.download.NativeCore.contentVersions(
-                Json.stringify(request)));
-    }
-
-    /** Rust 返回的是 JSON 数组字符串；解析失败一律当作"没走通"，交给 Java 实现。 */
-    private static List<Object> parseRustArray(String json) {
-        if (json == null) {
-            return null;
-        }
-        try {
-            Object parsed = Json.parse(json);
-            if (!(parsed instanceof List)) {
-                return null;
-            }
-            @SuppressWarnings("unchecked")
-            List<Object> list = (List<Object>) parsed;
-            return integralize(list);
-        } catch (Throwable ignored) {
-            return null;
-        }
-    }
-
-    /**
-     * 把 JSON 解析出来的整数值 Double 换回 Long。
-     *
-     * <p>JSON 本身不区分整数与浮点，解析器一律给 Double，于是界面会把
-     * {@code 259174712} 显示成 {@code 2.59174712E8}。Java 实现里这些字段是
-     * {@code Long}，Rust 返回的也是整数，这里统一回 Long 以免两套实现表现不一致。
-     */
-    private static List<Object> integralize(List<Object> list) {
-        for (int i = 0; i < list.size(); i++) {
-            list.set(i, integralizeValue(list.get(i)));
-        }
-        return list;
-    }
-
-    private static Object integralizeValue(Object value) {
-        if (value instanceof Double) {
-            double d = ((Double) value).doubleValue();
-            if (d == Math.rint(d) && Math.abs(d) < 9.0e15) {
-                return Long.valueOf((long) d);
-            }
-            return value;
-        }
-        if (value instanceof Map) {
-            @SuppressWarnings("unchecked")
-            Map<String, Object> map = (Map<String, Object>) value;
-            for (Map.Entry<String, Object> entry : map.entrySet()) {
-                entry.setValue(integralizeValue(entry.getValue()));
-            }
-            return map;
-        }
-        if (value instanceof List) {
-            @SuppressWarnings("unchecked")
-            List<Object> inner = (List<Object>) value;
-            for (int i = 0; i < inner.size(); i++) {
-                inner.set(i, integralizeValue(inner.get(i)));
-            }
-            return inner;
-        }
-        return value;
-    }
-
     private static String normalizeType(String type) {
         if ("resourcepack".equals(type) || "resourcepacks".equals(type)) {
             return "resourcepack";
@@ -341,10 +241,6 @@ public final class FacadeContent {
         String mc = Facade.str(body.get("mc"), mcVersion(Facade.str(body.get("instance"), "")));
         String project = Facade.str(body.get("projectId"), "");
         long cfId = Facade.num(body.get("cfId"), 0);
-        List<Object> rust = rustVersions(source, project, cfId, loader, mc);
-        if (rust != null) {
-            return rust;
-        }
         try {
             List<Object> out = new ArrayList<Object>();
             if ("curseforge".equals(source)) {
@@ -353,17 +249,8 @@ public final class FacadeContent {
                     out.add(versionJson(v, "curseforge"));
                 }
             } else {
-                String wantLoader = loader == null ? "" : loader.trim().toLowerCase(Locale.ROOT);
-                for (Modrinth.Version v : Modrinth.allVersions(project)) {
-                    String versions = v.gameVersions == null ? "" : v.gameVersions;
-                    String loaders = v.loaders == null ? "" : v.loaders.toLowerCase(Locale.ROOT);
-                    if (!mc.isEmpty() && !containsToken(versions, mc)) {
-                        continue;
-                    }
-                    if (!wantLoader.isEmpty() && !"vanilla".equals(wantLoader)
-                            && !loaders.isEmpty() && !containsToken(loaders, wantLoader)) {
-                        continue;
-                    }
+                // Modrinth 侧把「加载器 + 游戏版本」的过滤下推给了服务层，这里不再二次筛选。
+                for (Modrinth.Version v : Modrinth.versions(project, loader, mc)) {
                     out.add(versionJson(v, "modrinth"));
                 }
             }
@@ -595,18 +482,6 @@ public final class FacadeContent {
         m.put("enabled", Boolean.valueOf(mod.enabled));
         m.put("size", Long.valueOf(mod.size));
         return m;
-    }
-
-    private static boolean containsToken(String list, String token) {
-        if (list == null || token == null || token.isEmpty()) {
-            return false;
-        }
-        for (String part : list.split("[, ]+")) {
-            if (part.trim().equalsIgnoreCase(token)) {
-                return true;
-            }
-        }
-        return false;
     }
 
     private static Map<String, Object> projectJson(Modrinth.Project p) {

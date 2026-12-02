@@ -289,6 +289,51 @@ pub extern "C" fn mcx_content_versions(request_json: *const c_char) -> *mut c_ch
     .unwrap_or_else(|_| error("文件列表 panic"))
 }
 
+/// 加载器版本目录。请求：`{"type":"fabric","mode":"game|loader","mc":"1.20.1",…}`。
+#[no_mangle]
+pub extern "C" fn mcx_loader_versions(request_json: *const c_char) -> *mut c_char {
+    let text = match unsafe { read_c_string(request_json) } {
+        Some(value) => value,
+        None => return error("缺少请求 JSON"),
+    };
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let req = crate::loaders::VersionsRequest::from_json(
+            &Value::parse(&text).unwrap_or_else(|_| Value::obj()),
+        );
+        match crate::loaders::versions(&req) {
+            Ok(list) => to_c_string(list.to_json()),
+            Err(e) => error(&e),
+        }
+    }))
+    .unwrap_or_else(|_| error("加载器目录 panic"))
+}
+
+/// Modrinth 游戏版本列表（无参数）。
+#[no_mangle]
+pub extern "C" fn mcx_game_versions() -> *mut c_char {
+    std::panic::catch_unwind(|| match crate::content::game_versions() {
+        Ok(list) => to_c_string(list.to_json()),
+        Err(e) => error(&e),
+    })
+    .unwrap_or_else(|_| error("游戏版本列表 panic"))
+}
+
+/// 按 SHA-1 反查版本。
+#[no_mangle]
+pub extern "C" fn mcx_version_by_hash(sha1: *const c_char) -> *mut c_char {
+    let text = match unsafe { read_c_string(sha1) } {
+        Some(value) => value,
+        None => return error("缺少 sha1"),
+    };
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        match crate::content::version_by_hash(&text) {
+            Ok(item) => to_c_string(item.to_json()),
+            Err(e) => error(&e),
+        }
+    }))
+    .unwrap_or_else(|_| error("按哈希反查 panic"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

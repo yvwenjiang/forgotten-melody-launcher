@@ -318,7 +318,86 @@ public final class NativeCore {
     }
 
     /**
-     * 只有「JSON 数组」或「带 ok 字段的对象」才算 Rust 真返回了东西。
+     * 加载器版本目录（Fabric / Quilt / Forge / NeoForge）。
+     *
+     * @param requestJson {@code {"type","mode":"game|loader","mc","fabricMeta","neoforgeMaven","forgePromotions"}}
+     * @return 字符串数组 JSON；原生库不可用时返回 {@code null}
+     */
+    public static String loaderVersions(String requestJson) {
+        return callArray("loaderVersions", requestJson, false);
+    }
+
+    /** Modrinth 的游戏版本列表（无参数）。 */
+    public static String gameVersions() {
+        return callArray("gameVersions", null, true);
+    }
+
+    /** 按 SHA-1 反查版本。 */
+    public static String versionByHash(String sha1) {
+        return callArray("versionByHash", sha1, false);
+    }
+
+    /** 按 id / slug 取项目。 */
+    public static String contentProject(String idOrSlug) {
+        return callArray("contentProject", idOrSlug, false);
+    }
+
+    /** 按版本 ID 取单个版本。 */
+    public static String contentVersion(String versionId) {
+        return callArray("contentVersion", versionId, false);
+    }
+
+    /** 批量取项目，{@code idsJson} 是 JSON 数组字符串。 */
+    public static String contentProjects(String idsJson) {
+        return callArray("contentProjects", idsJson, false);
+    }
+
+    /**
+     * 统一入口：把「取字符串 → 判断是否像 Rust 返回的东西 → 出错静默」这套
+     * 逻辑收在一处，省得每个方法抄一遍 try/catch。
+     */
+    private static String callArray(String which, String argument, boolean noArgument) {
+        if (!AVAILABLE) {
+            return null;
+        }
+        if (!noArgument && (argument == null || argument.isEmpty())) {
+            return null;
+        }
+        try {
+            String result;
+            switch (which) {
+                case "loaderVersions":
+                    result = nativeLoaderVersions(argument);
+                    break;
+                case "gameVersions":
+                    result = nativeGameVersions();
+                    break;
+                case "versionByHash":
+                    result = nativeVersionByHash(argument);
+                    break;
+                case "contentProject":
+                    result = nativeContentProject(argument);
+                    break;
+                case "contentVersion":
+                    result = nativeContentVersion(argument);
+                    break;
+                case "contentProjects":
+                    result = nativeContentProjects(argument);
+                    break;
+                default:
+                    return null;
+            }
+            return looksLikeRustList(result) ? result : null;
+        } catch (LinkageError e) {
+            UNAVAILABLE_REASON = String.valueOf(e.getMessage());
+            return null;
+        } catch (Throwable e) {
+            return null;
+        }
+    }
+
+    /**
+     * 只有「JSON 数组」或「不是错误对象的 JSON」才算 Rust 真返回了东西。
      *
      * <p>旧版原生库没有这两个导出符号时，JNI 会抛 {@link UnsatisfiedLinkError}
      * （属于 LinkageError，上面已经接住）；这里再挡一层空串/垃圾返回值，
@@ -329,12 +408,28 @@ public final class NativeCore {
             return false;
         }
         String trimmed = result.trim();
-        return trimmed.startsWith("[") || trimmed.startsWith("{\"ok\"");
+        if (trimmed.startsWith("[")) {
+            return true;
+        }
+        // 单个对象（项目/版本详情、版本目录）也合法；错误对象以 {"ok":false 开头
+        return trimmed.startsWith("{") && !trimmed.startsWith("{\"ok\":false");
     }
 
     private static native String nativeContentSearch(String requestJson);
 
     private static native String nativeContentVersions(String requestJson);
+
+    private static native String nativeLoaderVersions(String requestJson);
+
+    private static native String nativeGameVersions();
+
+    private static native String nativeVersionByHash(String sha1);
+
+    private static native String nativeContentProject(String idOrSlug);
+
+    private static native String nativeContentVersion(String versionId);
+
+    private static native String nativeContentProjects(String idsJson);
 
     private static native String nativeInstall(String configJson, Callback callback);
 

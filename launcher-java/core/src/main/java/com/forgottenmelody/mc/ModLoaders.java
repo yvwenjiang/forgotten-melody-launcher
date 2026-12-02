@@ -27,8 +27,6 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 /**
  * 模组加载器（Fabric / Quilt / Forge / NeoForge）安装。
@@ -103,8 +101,6 @@ public final class ModLoaders {
     private static final String V2 = "/v2";
     private static final String V3 = "/v3";
 
-    private static final Pattern VERSION_TAG = Pattern.compile("<version>([^<]+)</version>");
-
     private ModLoaders() {
     }
 
@@ -132,64 +128,6 @@ public final class ModLoaders {
         return fresh;
     }
 
-    private static List<String> fetchGameVersions(Type type, DownloadSource source)
-            throws IOException {
-        switch (type) {
-            case FABRIC:
-                return fabricLikeGameVersions(source.fabricMetaBase() + V2);
-            case QUILT:
-                return fabricLikeGameVersions(source.quiltMetaBase() + V3);
-            case FORGE:
-                return forgeGameVersions(source);
-            case NEOFORGE:
-                return neoforgeGameVersions(source);
-            default:
-                return new ArrayList<String>();
-        }
-    }
-
-    private static List<String> fabricLikeGameVersions(String metaBase) throws IOException {
-        List<String> out = new ArrayList<String>();
-        List<Object> list = Json.list(Json.parse(HttpUtil.getString(metaBase + "/versions/game")));
-        if (list == null) {
-            return out;
-        }
-        for (Object o : list) {
-            Map<String, Object> m = Json.obj(o);
-            String v = m == null ? null : Json.str(m.get("version"));
-            if (v != null && !v.isEmpty()) {
-                out.add(v);
-            }
-        }
-        return out;
-    }
-
-    private static List<String> forgeGameVersions(DownloadSource source) throws IOException {
-        Set<String> out = new LinkedHashSet<String>();
-        Map<String, Object> promos = forgePromotions(source);
-        for (String key : promos.keySet()) {
-            int dash = key.indexOf('-');
-            if (dash > 0) {
-                out.add(key.substring(0, dash));
-            }
-        }
-        List<String> list = new ArrayList<String>(out);
-        Collections.reverse(list);
-        return list;
-    }
-
-    private static List<String> neoforgeGameVersions(DownloadSource source) throws IOException {
-        Set<String> out = new LinkedHashSet<String>();
-        for (String v : neoforgeVersions(source)) {
-            String mc = neoforgeMcVersion(v);
-            if (mc != null) {
-                out.add(mc);
-            }
-        }
-        List<String> list = new ArrayList<String>(out);
-        return list;
-    }
-
     /** 该 MC 版本可用的加载器版本（新的在前）。 */
     public static List<String> loaderVersions(Type type, String mcVersion) throws IOException {
         return loaderVersions(type, mcVersion, DownloadSources.OFFICIAL);
@@ -212,94 +150,65 @@ public final class ModLoaders {
         return fresh;
     }
 
+    /**
+     * 取版本目录——**由 Rust 服务层负责**。
+     *
+     * <p>这一段原来是约 400 行 Java：拼 Meta/Maven/Forge Promotions 的 URL、解析 JSON/XML、
+     * 处理 NeoForge 的「20.4.237 → 1.20.4」编号换算。它们没有任何界面或 JVM 语义，
+     * 因此搬到了 {@code native-rust/src/loaders.rs}，与下载核心共用 HTTP 客户端。
+     *
+     * <p>Java 侧只留三件事：**缓存**（一天的本地缓存文件）、**下载源选择**（官方/镜像）、
+     * **错误翻译**。原生库不可用时给出可执行的提示，而不是假装返回空列表。
+     */
+    private static List<String> fetchGameVersions(Type type, DownloadSource source)
+            throws IOException {
+        return fetchFromCore(type, "game", "", source);
+    }
+
     private static List<String> fetchLoaderVersions(Type type, String mcVersion, DownloadSource source)
             throws IOException {
-        switch (type) {
-            case FABRIC:
-                return fabricLikeLoaderVersions(source.fabricMetaBase() + V2, mcVersion, "version");
-            case QUILT:
-                return fabricLikeLoaderVersions(source.quiltMetaBase() + V3, mcVersion, "version");
-            case FORGE:
-                return forgeLoaderVersions(mcVersion, source);
-            case NEOFORGE:
-                return neoforgeLoaderVersions(mcVersion, source);
-            default:
-                return new ArrayList<String>();
+        if (mcVersion == null || mcVersion.isEmpty()) {
+            throw new IOException("缺少 Minecraft 版本");
         }
+        return fetchFromCore(type, "loader", mcVersion, source);
     }
 
-    private static List<String> fabricLikeLoaderVersions(String metaBase, String mcVersion, String key)
-            throws IOException {
+    /** 向原生层要一份版本列表，失败时抛出带上下文的 IOException。 */
+    private static List<String> fetchFromCore(Type type, String mode, String mcVersion,
+                                             DownloadSource source) throws IOException {
+        Map<String, Object> request = new java.util.LinkedHashMap<String, Object>();
+        request.put("type", type.id);
+        request.put("mode", mode);
+        request.put("mc", mcVersion);
+        request.put("fabricMeta", source.fabricMetaBase());
+        request.put("quiltMeta", source.quiltMetaBase());
+        request.put("neoforgeMaven", source.neoForgeMavenBase());
+        request.put("forgePromotions", source.forgePromotionsUrl());
+        String json = com.forgottenmelody.download.NativeCore.loaderVersions(
+                Json.stringify(request));
+        if (json == null) {
+            throw new IOException("加载器版本目录需要原生库（mc_download）；"
+                    + "当前不可用：" + com.forgottenmelody.download.NativeCore.unavailableReason());
+        }
+        List<Object> list = Json.list(Json.parse(json));
         List<String> out = new ArrayList<String>();
-        List<Object> list = Json.list(Json.parse(
-                HttpUtil.getString(metaBase + "/versions/loader/" + urlEncode(mcVersion))));
-        if (list == null) {
-            return out;
-        }
-        for (Object o : list) {
-            Map<String, Object> m = Json.obj(o);
-            String loader = null;
-            if (m != null) {
-                Map<String, Object> loaderObj = Json.obj(m.get("loader"));
-                loader = Json.str(loaderObj == null ? m.get(key) : loaderObj.get("version"));
-            }
-            if (loader != null && !loader.isEmpty()) {
-                out.add(loader);
-            }
-        }
-        return out;
-    }
-
-    private static List<String> forgeLoaderVersions(String mcVersion, DownloadSource source)
-            throws IOException {
-        List<String> out = new ArrayList<String>();
-        Map<String, Object> promos = forgePromotions(source);
-        String recommended = Json.str(promos.get(mcVersion + "-recommended"));
-        String latest = Json.str(promos.get(mcVersion + "-latest"));
-        if (recommended != null) {
-            out.add(recommended);
-        }
-        if (latest != null && !out.contains(latest)) {
-            out.add(latest);
-        }
-        return out;
-    }
-
-    private static List<String> neoforgeLoaderVersions(String mcVersion, DownloadSource source)
-            throws IOException {
-        List<String> out = new ArrayList<String>();
-        for (String v : neoforgeVersions(source)) {
-            if (mcVersion.equals(neoforgeMcVersion(v))) {
-                out.add(v);
+        if (list != null) {
+            for (Object o : list) {
+                String value = o == null ? null : String.valueOf(o);
+                if (value != null && !value.isEmpty()) {
+                    out.add(value);
+                }
             }
         }
-        return out;
-    }
-
-    private static Map<String, Object> forgePromotions(DownloadSource source) throws IOException {
-        Map<String, Object> root = Json.obj(Json.parse(HttpUtil.getString(source.forgePromotionsUrl())));
-        Map<String, Object> promos = root == null ? null : Json.obj(root.get("promos"));
-        return promos == null ? new java.util.LinkedHashMap<String, Object>() : promos;
-    }
-
-    private static List<String> neoforgeVersions(DownloadSource source) throws IOException {
-        String xml = getWithFallback(source.neoForgeMavenBase()
-                + "/net/neoforged/neoforge/maven-metadata.xml", NEOFORGE_METADATA_OFFICIAL);
-        List<String> out = new ArrayList<String>();
-        Matcher m = VERSION_TAG.matcher(xml);
-        while (m.find()) {
-            out.add(m.group(1).trim());
-        }
-        Collections.reverse(out); // 新的在前
         return out;
     }
 
     /**
-     * NeoForge 版本号 → Minecraft 版本号：{@code 20.4.237} → {@code 1.20.4}，
-     * {@code 21.1.77} → {@code 1.21.1}，{@code 21.0.x} → {@code 1.21}。
+     * NeoForge 版本号 → Minecraft 版本号（{@code 20.4.237} → {@code 1.20.4}）。
      *
-     * <p>只接受 20.2–20.6 与 21.0–21.20（NeoForge 从 1.20.2 开始支持）；
-     * 带 {@code -alpha}/{@code -beta}/{@code +snapshot} 的构建以及未来新编号一律忽略。
+     * <p>实现与 {@code native-rust/src/loaders.rs::neoforge_mc_version} 相同；
+     * Java 这份保留是因为安装编排还要用它判断「这个版本装给哪个 MC」，
+     * 不值得为此多跨一次 JNI。
      */
     static String neoforgeMcVersion(String neoforgeVersion) {
         if (neoforgeVersion == null || neoforgeVersion.indexOf('-') >= 0

@@ -100,3 +100,25 @@ MCX_API char *mcx_content_versions(const char *request_json);
 #endif
 
 #endif /* MC_DOWNLOAD_H */
+
+/**
+ * 加载器版本目录（Fabric / Quilt / Forge / NeoForge）。
+ *
+ * 请求：{"type":"fabric|quilt|forge|neoforge",
+ *        "mode":"game|loader",     // game=该加载器支持的游戏版本；loader=某游戏版本的加载器版本
+ *        "mc":"1.20.1",            // mode=loader 时必填
+ *        "fabricMeta":"",          // 以下四个留空则用官方地址
+ *        "quiltMeta":"",
+ *        "neoforgeMaven":"",
+ *        "forgePromotions":""}
+ *
+ * 返回：字符串数组 JSON，新的在前，如 ["0.16.9","0.16.8"]。
+ *       出错返回 {"ok":false,"error":"…"}。
+ */
+MCX_API char *mcx_loader_versions(const char *request_json);
+
+/** Modrinth 支持的游戏版本（仅正式版，新的在前）。返回字符串数组 JSON。 */
+MCX_API char *mcx_game_versions(void);
+
+/** 按文件 SHA-1 反查版本，返回版本对象 JSON（字段见 mcx_content_versions）。 */
+MCX_API char *mcx_version_by_hash(const char *sha1);

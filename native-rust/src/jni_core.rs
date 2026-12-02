@@ -409,3 +409,99 @@ fn _assert_json_roundtrip(value: &Value) -> String {
         .map(|v| v.to_json())
         .unwrap_or_default()
 }
+
+// ---------------------------------------------------------------- 加载器目录 / 版本标签
+
+/// 加载器版本目录（Fabric/Quilt/Forge/NeoForge）。
+#[no_mangle]
+pub extern "system" fn Java_com_forgottenmelody_download_NativeCore_nativeLoaderVersions(
+    mut env: JNIEnv,
+    _class: JObject,
+    request_json: JString,
+) -> jstring {
+    let text = read_string(&mut env, &request_json).unwrap_or_default();
+    let result = (|| -> Result<Value, String> {
+        let req = crate::loaders::VersionsRequest::from_json(
+            &Value::parse(&text).unwrap_or_else(|_| Value::obj()),
+        );
+        crate::loaders::versions(&req)
+    })()
+    .unwrap_or_else(|e| error_json(e));
+    match env.new_string(result.to_json()) {
+        Ok(s) => s.into_raw(),
+        Err(_) => std::ptr::null_mut(),
+    }
+}
+
+/// Modrinth 支持的游戏版本列表（仅正式版，新的在前）。
+#[no_mangle]
+pub extern "system" fn Java_com_forgottenmelody_download_NativeCore_nativeGameVersions(
+    mut env: JNIEnv,
+    _class: JObject,
+) -> jstring {
+    let result = crate::content::game_versions().unwrap_or_else(|e| error_json(e));
+    match env.new_string(result.to_json()) {
+        Ok(s) => s.into_raw(),
+        Err(_) => std::ptr::null_mut(),
+    }
+}
+
+/// 按 SHA-1 反查版本。
+#[no_mangle]
+pub extern "system" fn Java_com_forgottenmelody_download_NativeCore_nativeVersionByHash(
+    mut env: JNIEnv,
+    _class: JObject,
+    sha1: JString,
+) -> jstring {
+    let text = read_string(&mut env, &sha1).unwrap_or_default();
+    let result = crate::content::version_by_hash(&text).unwrap_or_else(|e| error_json(e));
+    match env.new_string(result.to_json()) {
+        Ok(s) => s.into_raw(),
+        Err(_) => std::ptr::null_mut(),
+    }
+}
+
+/// 按 id / slug 取单个项目。
+#[no_mangle]
+pub extern "system" fn Java_com_forgottenmelody_download_NativeCore_nativeContentProject(
+    mut env: JNIEnv,
+    _class: JObject,
+    id_or_slug: JString,
+) -> jstring {
+    let text = read_string(&mut env, &id_or_slug).unwrap_or_default();
+    let result = crate::content::project(&text).unwrap_or_else(|e| error_json(e));
+    match env.new_string(result.to_json()) {
+        Ok(s) => s.into_raw(),
+        Err(_) => std::ptr::null_mut(),
+    }
+}
+
+/// 按版本 ID 取单个版本。
+#[no_mangle]
+pub extern "system" fn Java_com_forgottenmelody_download_NativeCore_nativeContentVersion(
+    mut env: JNIEnv,
+    _class: JObject,
+    version_id: JString,
+) -> jstring {
+    let text = read_string(&mut env, &version_id).unwrap_or_default();
+    let result = crate::content::version(&text).unwrap_or_else(|e| error_json(e));
+    match env.new_string(result.to_json()) {
+        Ok(s) => s.into_raw(),
+        Err(_) => std::ptr::null_mut(),
+    }
+}
+
+/// 批量取项目（ids 为 JSON 数组字符串）。
+#[no_mangle]
+pub extern "system" fn Java_com_forgottenmelody_download_NativeCore_nativeContentProjects(
+    mut env: JNIEnv,
+    _class: JObject,
+    ids_json: JString,
+) -> jstring {
+    let text = read_string(&mut env, &ids_json).unwrap_or_default();
+    let result = crate::content::projects(&text).unwrap_or_else(|e| error_json(e));
+    match env.new_string(result.to_json()) {
+        Ok(s) => s.into_raw(),
+        Err(_) => std::ptr::null_mut(),
+    }
+}

@@ -45,9 +45,11 @@ Java 只负责「决定做什么」和「画出来」。
 | 单文件分段多连接下载 | Rust | `downloader` |
 | SHA-1 校验 | Rust | `sha1` |
 | 本地实例扫描 | Rust | `versions::scan`（Java 侧 `InstanceScanner` 只在无原生库时兜底） |
-| **内容搜索 / 文件列表** | **Rust（本次）** | `content::{search,versions}` |
+| **内容搜索 / 文件列表** | Rust | `content::{search,versions,project,version,version_by_hash,projects}` |
+| **加载器版本目录** | Rust | `loaders::versions`（Fabric/Quilt meta、Forge promotions、NeoForge maven） |
+| **游戏版本标签** | Rust | `content::game_versions`（仅正式版） |
 | 启动命令构造、natives 解压 | Java | 见 §4，为什么先不动 |
-| 加载器安装（Forge/Fabric/Quilt/NeoForge/OptiFine） | Java | 见 §4 |
+| 加载器**安装编排**（下载安装器、起子进程、写 profile） | Java | 见 §4 |
 | 整合包安装编排 | Java | 见 §4 |
 | 账号（微软 / 外置登录） | Java | 见 §4 |
 | 配置持久化 | Java | 见 §4 |
@@ -125,6 +127,51 @@ Rust（NativeCore.contentSearch）
 
 同一份结果，字段值逐项一致（下载量、文件大小都是整数 `Long`）。
 
+## 3.5 第二轮：把「拼 URL + 解析」整个搬空
+
+第二轮把剩下三块纯数据变换搬完了：
+
+| 原来的 Java | 现在 |
+| --- | --- |
+| `Modrinth.searchType/versions/allVersions/project/version/versionByHash/projectsByIds/gameVersions`（约 500 行 HTTP + 解析） | 全部转调 `NativeCore.*`，Java 只剩「组请求 → JSON → 对象」的映射 |
+| `CurseForge.searchViaProxy/files`（约 200 行） | 转调原生层；镜像→官方回退链现在只有一处实现 |
+| `ModLoaders` 的版本目录抓取（Fabric/Quilt meta、Forge promotions、NeoForge maven XML） | `native-rust/src/loaders.rs` |
+| `FacadeContent` 的「先 Rust 再 Java」双路径 | 删掉——同一次请求打两遍没意义；现在只有一条路 |
+
+搬完之后的 Java 侧结构：
+
+```
+mc/Modrinth.java       数据类 + 依赖解析 + 安装（无网络代码）
+mc/CurseForge.java     文件解析缓存 + API Key 管理 + 下载（搜索/列表已走原生层）
+mc/ModLoaders.java     安装编排（版本目录已走原生层）
+api/FacadeContent.java 纯映射（无请求构造）
+```
+
+### 这次迁移**没有**让体积变小——数据在这
+
+必须说实话：把 HTTP + JSON 代码搬到 Rust，**总字节数反而涨了**。
+
+| 产物 | 迁移前 | 迁移后 | 变化 |
+| --- | --- | --- | --- |
+| `launcher-core.jar` | 332 357 B | **328 811 B** | −3 546 B |
+| `launcher-ui.jar` | 265 284 B | 265 175 B | −109 B |
+| Linux `.so`（deflate 后） | 196 034 B | **205 457 B** | +9 423 B |
+| Windows `.dll` | 411 136 B | **434 688 B** | +23 552 B |
+| 单文件 EXE | 855 067 B | **860 736 B** | +5 669 B |
+
+原因是三件事叠在一起：
+
+1. **Java 字节码极其紧凑**。同样的「拼 URL、走几个字段、拼字符串」逻辑，编译成 JVM
+   字节码比 Rust 单态化后的机器码小得多（Rust 会为每个泛型实例展开一份，还有
+   `Result`/`Option` 的错误路径代码）。
+2. **Rust 的 HTTP/TLS 栈已经付过钱了**。nyquest + TLS 本来就在下载核心里；新增的
+   解析代码只是往这份二进制上加，不会"复用"出空间。
+3. **NeoForge 的 maven XML 解析**在 Java 里是两行正则，在 Rust 里要手写扫描器——
+   这部分纯属新增。
+
+结论：**迁移的价值在「一处实现、可被非 Java 调用者复用、与下载共用镜像回退」，
+不在体积**。要真正压体积，方向是另一套（见 §9）。
+
 ## 4. 还没有搬的，以及为什么
 
 不是所有代码都值得搬到 Rust。判断标准是「搬过去是否减少总复杂度」。
@@ -162,7 +209,7 @@ Rust（NativeCore.contentSearch）
 # Rust 单测（离线，8 项：字段归一化、主文件选择、classId、token 匹配…）
 cd native-rust && cargo test --release content
 
-# Java 侧契约 + 一致性（离线跑契约，SAFETY_ONLINE=1 才联网比对）
+# Java 侧契约 + 一致性（离线 8 项契约，SAFETY_ONLINE=1 再比对 11 项）
 ./scripts/plugin-test.sh                       # 含 ContentServiceTest
 SAFETY_ONLINE=1 ./scripts/plugin-test.sh       # 额外验证联网一致性
 
@@ -197,3 +244,19 @@ PY
    部分：输入是一份完整配置 JSON，输出参数数组，不碰 token 与子进程。
 3. **整合包清单解析**（`.mrpack` / CurseForge manifest）→ Rust，安装编排留在 Java。
 4. 保持「先 Rust 后 Java 回退」的调用顺序不变，每一步都要有对应的契约测试。
+
+## 9. 如果目标真的是体积（放在最后，因为它和「继续迁移」相反）
+
+按实测收益排序（都做过或量过）：
+
+| 手段 | 实测收益 | 代价 |
+| --- | --- | --- |
+| 删掉 Java 侧的**回退实现**（内容/目录已删） | 每个模块 3–10 KB | 没有原生库就少一块功能 |
+| ProGuard `-optimize`（3 轮） | 8.7 KB | 构建时间翻倍，且已否决 |
+| zopfli 迭代次数 15 → 40 | 186 B | 构建时间翻倍 |
+| 合并 blob 单流 | 300 B | 分包边界消失，否决 |
+| **不迁移**新的 HTTP 解析代码 | 0（不涨） | — |
+| 用 Swing 之外的最小界面 | 200–300 KB | 改写界面 |
+
+也就是说：**继续把服务代码搬进 Rust，体积只会更大**。真正能省的是
+（a）删回退实现、（b）界面瘦身。这两件事都比迁移更"伤"，需要单独决策。
