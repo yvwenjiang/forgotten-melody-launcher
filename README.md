@@ -508,6 +508,9 @@ plugin_ipc.py
 ./scripts/get-tools.sh all      # rpmbuild / NSIS / appimagetool
 ./scripts/package.sh            # → dist/release/ 53 个文件
 
+# 测试用（一个界面一个目录，自带启动脚本）
+./scripts/make-test-dist.sh     # → dist/test/{swing,tui,web,core-service}/
+
 # 测试
 ./scripts/test-all.sh           # 全部自动化测试
 ./scripts/verify-packages.sh    # 逐个解开发行包、跑起来、连一次 JSON-RPC
