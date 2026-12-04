@@ -49,6 +49,15 @@ Copyright (C) 2025 yvwenjiang 及贡献者
 
 二、第三方组件
 
+   JavaFX（可选，不随本项目分发）
+   ---------------------------------
+   网页界面「嵌进 Java 窗口」需要 JavaFX WebView。它带一整套 WebKit，约 45 MB，
+   因此不打进任何发行包：由 scripts/get-openjfx.sh 从 Maven Central
+   （或阿里云镜像）下载到 ~/.forgotten-melody/javafx/，或直接使用系统 JDK 自带的
+   JavaFX。JavaFX 以 GPL-2.0 with Classpath Exception 发布，与本项目的
+   LGPL-3.0-or-later 代码分开存放，互不影响；不装它时网页界面退回系统浏览器。
+
+
 | 组件 | 位置 | 许可 | 与本项目的关系 |
 | --- | --- | --- | --- |
 | nyquest / nyquest-preset 0.4 | `native-rust/Cargo.toml` | MIT / Apache-2.0 | 依赖库（未修改） |

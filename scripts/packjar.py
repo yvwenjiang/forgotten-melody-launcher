@@ -167,6 +167,7 @@ def main():
     native = None
     blob_mode = "both"
     class_path = ""
+    skip_prefixes = []
     for a in sys.argv[1:]:
         if a.startswith("--native="):
             native = a.split("=", 1)[1]
@@ -174,11 +175,21 @@ def main():
             blob_mode = a.split("=", 1)[1]
         elif a.startswith("--class-path="):
             class_path = a.split("=", 1)[1]
+        elif a.startswith("--skip-class-prefix="):
+            # 单文件 EXE（Swing 版）不需要网页界面：把它的类从 blob 里去掉，
+            # 每个字节都会算进发行体积。
+            skip_prefixes.append(a.split("=", 1)[1].replace(".", "/").rstrip("/") + "/")
     if len(args) < 3:
         print(__doc__)
         return 2
     classes_dir, resources_dir, out_jar = args[0], args[1], args[2]
     loose, packed = collect_classes(classes_dir)
+    if skip_prefixes:
+        before = len(packed)
+        packed = [(rel, data) for rel, data in packed
+                  if not any(rel.startswith(p) for p in skip_prefixes)]
+        if before != len(packed):
+            print(f"  skip: {before - len(packed)} 个类不打包")
     core_classes, ui_classes = partition(packed)
     core_blob = build_blob(core_classes)
     ui_blob = build_blob(ui_classes)

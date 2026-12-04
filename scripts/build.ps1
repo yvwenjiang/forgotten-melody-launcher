@@ -75,6 +75,10 @@ if (-not $NoExe) {
             Replace("<jar>launcher.exe.jar</jar>", "<jar>$(Join-Path $Build 'launcher.exe.jar')</jar>").
             Replace("<outfile>忘却的旋律.exe</outfile>", "<outfile>$(Join-Path $Dist 'windows/忘却的旋律.exe')</outfile>").
             Replace("<icon>build/mclauncher.ico</icon>", "<icon>$exeIcon</icon>")
+        # Windows 高 DPI：EXE 里必须有 dpiAware 清单，否则 125%/150% 下界面被位图拉伸（糊）
+        $exeXml = (Get-Content $l4jXml -Raw).
+            Replace("<manifest>build/launcher.manifest</manifest>",
+                    "<manifest>" + (Join-Path $Root "scripts/launcher.manifest") + "</manifest>")
         $cfgPath = Join-Path $Build "launch4j-single.xml"
         Set-Content -Path $cfgPath -Value $config -Encoding UTF8
         $cp = "$l4j/launch4j.jar;$l4j/launch4j-core.jar;$l4j/lib/xstream.jar;$l4j/lib/xmlpull.jar;$l4j/lib/kxml2.jar"

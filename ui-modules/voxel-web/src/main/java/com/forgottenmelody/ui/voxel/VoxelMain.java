@@ -23,7 +23,12 @@ import com.forgottenmelody.util.Platform;
  * 界面资源（HTML/CSS/JS）随模块 JAR 发布。业务仍由 launcher-core 提供，不需要
  * Python、不需要 launcher-ui.jar。
  *
+ * <p><b>默认把网页嵌进一个 Java 窗口</b>（JavaFX WebView）。找不到 JavaFX 时退回
+ * 系统浏览器，并提示怎么装（JavaFX 约 50 MB，不打进发行包）。
+ *
  * <pre>
+ *   java -jar launcher-ui.jar --web                 # 内嵌窗口
+ *   java -jar launcher-ui.jar --web --browser       # 强制用系统浏览器
  *   java -jar launcher-core.jar --ui-module voxel-web.jar --port 8736 --no-open
  * </pre>
  */
@@ -35,6 +40,7 @@ public final class VoxelMain {
     public static void main(String[] args) {
         int port = 8736;
         boolean open = true;
+        boolean browser = false;
         for (int i = 0; i < args.length; i++) {
             String arg = args[i];
             if ("--port".equals(arg) && i + 1 < args.length) {
@@ -45,6 +51,10 @@ public final class VoxelMain {
                 }
             } else if ("--no-open".equals(arg)) {
                 open = false;
+            } else if ("--browser".equals(arg)) {
+                browser = true;
+            } else if ("--window".equals(arg)) {
+                browser = false;
             } else if ("--help".equals(arg) || "-h".equals(arg)) {
                 usage();
                 return;
@@ -87,10 +97,24 @@ public final class VoxelMain {
 
         String url = "http://127.0.0.1:" + server.port() + "/";
         System.out.println("未尽之弦 · Web 界面已启动：" + url);
-        System.out.println("（关闭页面不会退出启动器；点页面右上角 × 或按 Ctrl+C 结束）");
-        if (open && !Platform.openUrl(url)) {
-            System.out.println("没能自动打开浏览器，请手动访问上面的地址。");
+        if (open) {
+            boolean windowed = !browser && WebWindow.open(url,
+                    "未尽之弦 · Unfinished Strings  v"
+                            + com.forgottenmelody.mc.MinecraftLauncher.LAUNCHER_VERSION,
+                    1000, 700);
+            if (!windowed) {
+                if (!browser) {
+                    System.out.println("内嵌网页窗口需要 JavaFX（约 50 MB，不随启动器分发）。");
+                    System.out.println("  · 装一次：./scripts/get-openjfx.sh");
+                    System.out.println("  · 或系统 JDK 自带 JavaFX（Oracle JDK 8 / Liberica Full）");
+                    System.out.println("  · 现在先用系统浏览器打开；想强制用浏览器可加 --browser");
+                }
+                if (!Platform.openUrl(url)) {
+                    System.out.println("没能自动打开浏览器，请手动访问上面的地址。");
+                }
+            }
         }
+        System.out.println("（关闭页面不会退出启动器；点页面右上角 × 或按 Ctrl+C 结束）");
         try {
             server.await();
         } catch (InterruptedException ignored) {
@@ -107,7 +131,9 @@ public final class VoxelMain {
         System.out.println("用法（模块，兼容）： java -jar launcher-core.jar --ui-module voxel-web.jar [选项]");
         System.out.println();
         System.out.println("  --port <端口>   本地监听端口（默认 8736，占用时自动 +1 重试）");
-        System.out.println("  --no-open       不自动打开浏览器");
+        System.out.println("  --window        把网页嵌进 Java 窗口（默认；需要 JavaFX）");
+        System.out.println("  --browser       改用系统浏览器打开");
+        System.out.println("  --no-open       什么都不打开，只起本地服务");
         System.out.println("  --help          显示本帮助");
     }
 }

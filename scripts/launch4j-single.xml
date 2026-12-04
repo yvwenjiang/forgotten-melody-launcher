@@ -26,7 +26,8 @@
     <supportUrl></supportUrl>
     <stayAlive>false</stayAlive>
     <restartOnCrash>false</restartOnCrash>
-    <manifest></manifest>
+    <!-- 由构建脚本替换为 scripts/launcher.manifest 的绝对路径（dpiAware 等） -->
+    <manifest>build/launcher.manifest</manifest>
     <!-- 由构建脚本替换为 assets/icon.ico 的绝对路径 -->
     <icon>build/mclauncher.ico</icon>
     <jre>

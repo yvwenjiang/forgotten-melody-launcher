@@ -34,7 +34,7 @@ javac --release 8 -nowarn -encoding UTF-8 -cp "$CLASSES" -d "$TOOLS" \
     tools/PluginSystemTest.java tools/H5PluginTest.java \
     tools/AiPluginTest.java tools/PythonRuntimeTest.java tools/SplitTest.java \
     tools/UiModuleTest.java tools/ContentServiceTest.java tools/NetworkSecurityTest.java \
-    tools/CoreAuthTest.java tools/AppearanceTest.java
+    tools/CoreAuthTest.java tools/AppearanceTest.java tools/WebWindowTest.java
 
 if [[ "$WHAT" == "all" || "$WHAT" == "core" ]]; then
     rm -rf /tmp/plugin-test-home-core /tmp/plugin-test-home-plugin
@@ -71,6 +71,8 @@ if [[ "$WHAT" == "all" || "$WHAT" == "plugin" ]]; then
         else
             echo "     跳过：没有 DISPLAY（需要图形环境才能建窗口）"
         fi
+        echo "== 内嵌网页窗口（没有 JavaFX 时干净降级） =="
+        java -cp "$TOOLS:$CLASSES" com.forgottenmelody.ui.voxel.WebWindowTest
         echo "== 两个 JAR 的架构约束（core 无 Swing / ui 只含界面） =="
         java -cp "$TOOLS:$CLASSES" SplitTest "$ROOT/dist/linux"
         echo "== 附加界面模块（rtml-tui / voxel-web 端到端） =="

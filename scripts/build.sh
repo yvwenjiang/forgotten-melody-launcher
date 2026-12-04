@@ -282,9 +282,17 @@ python3 "$ROOT/scripts/packjar.py" "$PACK_SRC" "$RES" "$DIST/linux/launcher.jar"
 
 # 单文件 EXE 需要「两个 blob + DLL」都在一个 jar 里（Launch4j 只能包一个 jar）
 MERGED="$BUILD/launcher-merged.jar"
+# 单文件 EXE 是 **Swing 版**：网页界面（voxel 包 + web/ 资源）在这里没用，
+# 但它的每个字节都要玩家下载，所以从 EXE 的 blob 与资源里排掉。
+# 需要网页界面请用网页版发行包（或 java -jar launcher-ui.jar --web）。
+RES_EXE="$BUILD/resources-exe"
+rm -rf "$RES_EXE" && mkdir -p "$RES_EXE"
+cp -r "$RES/." "$RES_EXE/"
+rm -rf "$RES_EXE/web"
 if [[ -f "$WIN_NATIVE/mc_download.dll" ]]; then
-    python3 "$ROOT/scripts/packjar.py" "$PACK_SRC" "$RES" "$MERGED" \
-        --blob=both "--native=$WIN_NATIVE/mc_download.dll" | sed 's/^/       /'
+    python3 "$ROOT/scripts/packjar.py" "$PACK_SRC" "$RES_EXE" "$MERGED" \
+        --blob=both "--native=$WIN_NATIVE/mc_download.dll" \
+        --skip-class-prefix=com.forgottenmelody.ui.voxel | sed 's/^/       /'
 else
     cp -f "$DIST/linux/launcher.jar" "$MERGED"
 fi
@@ -314,6 +322,7 @@ if [[ "$DO_EXE" -eq 1 ]]; then
             -e "s|<txtProductVersion>[^<]*</txtProductVersion>|<txtProductVersion>$L4J_VERSION</txtProductVersion>|" \
             -e "s|<outfile>忘却的旋律.exe</outfile>|<outfile>$DIST/windows/忘却的旋律.exe</outfile>|" \
             -e "s|<icon>build/mclauncher.ico</icon>|<icon>$EXE_ICON</icon>|" \
+            -e "s|<manifest>build/launcher.manifest</manifest>|<manifest>$ROOT/scripts/launcher.manifest</manifest>|" \
             "$ROOT/scripts/launch4j-single.xml" > "$BUILD/launch4j-single.xml"
         java -cp "$L4J/launch4j.jar:$L4J/launch4j-core.jar:$L4J/lib/xstream.jar:$L4J/lib/xmlpull.jar:$L4J/lib/kxml2.jar" \
             net.sf.launch4j.Main "$BUILD/launch4j-single.xml" 2>&1 \

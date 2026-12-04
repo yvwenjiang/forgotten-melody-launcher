@@ -25,8 +25,16 @@ import java.util.regex.Pattern;
  * <ol>
  *   <li>命令行/JVM 已显式指定 {@code -Dsun.java2d.uiScale} → 尊重用户；</li>
  *   <li>设置页保存的 {@code ui_scale}（1 / 1.25 / 1.5 / 2）；</li>
- *   <li>自动：{@code GDK_SCALE} → {@code QT_SCALE_FACTOR} → {@code Xft.dpi}（xrdb）。</li>
+ *   <li>自动：Windows 交给 JVM 自己按系统 DPI 缩放（见下），
+ *       Linux/macOS 依次看 {@code GDK_SCALE} → {@code QT_SCALE_FACTOR} → {@code Xft.dpi}。</li>
  * </ol>
+ *
+ * <p><b>Windows 为什么要单独处理：</b>JDK 9+ 在 Windows 上会按系统 DPI 自动设置
+ * {@code sun.java2d.uiScale}，我们**不能再按 GDK/QT/xrdb 猜一次**：那些环境变量在
+ * Windows 上不存在，猜出来是 1，反而会把 JVM 已经算好的 1.5 覆盖成 1，
+ * 结果是 150% 缩放下界面变成一半大小。所以 Windows 上默认什么都不设；
+ * 只有用户在设置里显式选了缩放才覆盖。JDK 8 没有 {@code uiScale} 机制，
+ * 高 DPI 靠 {@code sun.java2d.dpiaware}（默认开）+ EXE 清单里的 dpiAware 声明。</p>
  *
  * <p>必须在创建任何 AWT/Swing 组件之前调用，否则属性不会生效。
  */
@@ -43,8 +51,23 @@ public final class UiScale {
             return parse(System.getProperty("sun.java2d.uiScale"), 1);
         }
         String configured = config == null ? "" : config.getUiScale();
+        boolean explicit = configured != null && !configured.trim().isEmpty()
+                && !"auto".equalsIgnoreCase(configured);
+        if (isWindows()) {
+            double scale = explicit ? parse(configured, 1) : 1;
+            if (jvmMajor() < 9) {
+                // JDK 8：没有 uiScale，只能让 AWT 按真实 DPI 走（默认就是 true，
+                // 显式写一次是为了兜住被人改过 dpiaware=false 的机器）。
+                System.setProperty("sun.java2d.dpiaware", "true");
+            } else if (explicit && scale > 0) {
+                // JDK 9+：显式设置才覆盖，否则让 JVM 用系统 DPI（150% → 1.5）
+                System.setProperty("sun.java2d.uiScale", trim(scale));
+                System.setProperty("sun.java2d.uiScale.enabled", "true");
+            }
+            return scale;
+        }
         double scale;
-        if (configured != null && !configured.trim().isEmpty() && !"auto".equalsIgnoreCase(configured)) {
+        if (explicit) {
             scale = parse(configured, 1);
         } else {
             scale = detect();
@@ -57,8 +80,33 @@ public final class UiScale {
         return scale;
     }
 
+    /** 是不是 Windows（缩放逻辑完全不同，不能共用一套探测）。 */
+    static boolean isWindows() {
+        String os = System.getProperty("os.name");
+        return os != null && os.toLowerCase(java.util.Locale.ROOT).contains("win");
+    }
+
+    /** 运行中的 JVM 主版本：8 返回 8，11 及以后返回 11/17/21… */
+    static int jvmMajor() {
+        String spec = System.getProperty("java.specification.version", "8");
+        try {
+            if (spec.startsWith("1.")) {
+                return Integer.parseInt(spec.substring(2));
+            }
+            int dot = spec.indexOf('.');
+            return Integer.parseInt(dot < 0 ? spec : spec.substring(0, dot));
+        } catch (RuntimeException e) {
+            return 8;
+        }
+    }
+
     /** 自动探测桌面缩放；无法判断时返回 1。 */
     public static double detect() {
+        if (isWindows()) {
+            // Windows 由 JVM 按系统 DPI 处理（见类注释）；这里返回 1 表示「不需要我们设」，
+            // 同时避免为了读 Xft.dpi 去启动一个根本不存在的 xrdb 进程。
+            return 1;
+        }
         double gdk = parse(System.getenv("GDK_SCALE"), 0);
         if (gdk >= 1) {
             // GDK_SCALE 只给整数倍
@@ -193,6 +241,9 @@ public final class UiScale {
         if (configured != null && !configured.trim().isEmpty()
                 && !"auto".equalsIgnoreCase(configured)) {
             return configured + "×";
+        }
+        if (isWindows()) {
+            return "跟随系统（Windows DPI）";
         }
         return trim(detect()) + "×（自动）";
     }

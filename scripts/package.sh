@@ -541,6 +541,7 @@ stage_windows() {  # stage_windows <flavor> <arch> [online|nojava] → 路径
         sed -e "s|<jar>launcher.exe.jar</jar>|<jar>$merged</jar>|" \
             -e "s|<outfile>forgotten-melody.exe</outfile>|<outfile>$dir/forgotten-melody.exe</outfile>|" \
             -e "s|<icon>build/mclauncher.ico</icon>|<icon>$icon</icon>|" \
+            -e "s|<manifest>build/launcher.manifest</manifest>|<manifest>$ROOT/scripts/launcher.manifest</manifest>|" \
             -e "s|<fileVersion>[^<]*</fileVersion>|<fileVersion>$VERSION.0</fileVersion>|" \
             -e "s|<productVersion>[^<]*</productVersion>|<productVersion>$VERSION.0</productVersion>|" \
             -e "s|<txtFileVersion>[^<]*</txtFileVersion>|<txtFileVersion>$VERSION</txtFileVersion>|" \
