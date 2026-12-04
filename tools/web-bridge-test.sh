@@ -106,6 +106,17 @@ code=$(curl -s -D /tmp/fm-skin-head.txt -o /tmp/fm-skin.png --noproxy '*' \
 magic=$(head -c 1 /tmp/fm-skin.png | od -An -tx1 | tr -d ' \n')
 [[ "$code" == "200" && "$magic" == "89" ]] && ok "皮肤接口回 200 + PNG magic" || bad "皮肤接口回 PNG" "code=$code magic=$magic"
 
+# pick（原生选择框）：内核做不到，插件接管；没有图形环境时要老实说，不能 500
+body=$(curl -s --noproxy '*' -X POST -H 'Content-Type: application/json' \
+    -d '{"kind":"file"}' "http://127.0.0.1:$PORT/voxel/api/pick")
+if [[ "$body" == *'"cancelled"'* ]]; then
+    ok "pick 由插件接管（返回 cancelled/path 结构）"
+elif [[ "$body" == *'"ok":false'* && "$body" == *"图形环境"* ]]; then
+    ok "pick 由插件接管（无图形环境时老实报错）"
+else
+    bad "pick 由插件接管" "$body"
+fi
+
 # 内核自己就有的接口不能被插件抢走
 [[ -z "$(plugin_header ping)" ]] && ok "ping 仍由内核应答" || bad "ping 不应由插件应答"
 body=$(curl -s --noproxy '*' "http://127.0.0.1:$PORT/voxel/api/installed")

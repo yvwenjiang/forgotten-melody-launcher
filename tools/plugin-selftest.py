@@ -350,7 +350,19 @@ def check_voxel_extras():
     check(result["deleted"] and os.path.isfile(result["backup"]),
           "删除存档前先留了备份")
 
-    # 9) 网络自检：结构对（不要求真的通网）
+    # 9) 原生选择框：没有图形环境时必须老实报错（不能弹一个看不见的窗）
+    import picker
+    if not picker.available():
+        try:
+            picker.pick("file")
+            check(False, "没有图形环境时 pick 应当报错")
+        except RuntimeError as exc:
+            check("图形环境" in str(exc) or "选择框" in str(exc),
+                  "没有图形环境时 pick 老实报错", str(exc))
+    else:
+        check(True, "有图形环境，pick 可弹原生选择框（此处不真弹，避免卡测试）")
+
+    # 10) 网络自检：结构对（不要求真的通网）
     report = diagnose.net_check(timeout=1)
     check(len(report["items"]) >= 2 and "ok" in report, "net_check 给出逐项结果")
 

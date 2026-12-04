@@ -28,10 +28,12 @@ from plugin_ipc import PluginIPC  # noqa: E402
 import diagnose  # noqa: E402
 import mcmod  # noqa: E402
 import packs  # noqa: E402
+import picker  # noqa: E402
 import skins  # noqa: E402
 import translate  # noqa: E402
 
 ROUTES = [
+    "pick",
     "mcmod", "names_zh", "mcmod_status", "mod_zh_status",
     "translate", "translate_batch", "skin/", "account/skin",
     "crash", "pack/sync", "pack/export", "pack/compare_file",
@@ -197,6 +199,23 @@ def api_pack_export(payload):
         str(payload.get("loader") or "")))
 
 
+def api_pick(payload):
+    """原生文件选择框：内核做不到（WebView 没对话框、模块不许引 AWT），插件来。"""
+    kind = str(payload.get("kind") or payload.get("type") or "file")
+    title = str(payload.get("title") or ("选择文件夹" if kind == "folder" else "选择文件"))
+    multiple = str(payload.get("multiple", "0")).lower() not in ("0", "false", "")
+    types = payload.get("filetypes")
+    filetypes = None
+    if isinstance(types, list) and types:
+        filetypes = [tuple(item) if isinstance(item, (list, tuple)) else ("文件", str(item))
+                     for item in types]
+    value = picker.pick(kind, title, multiple, filetypes)
+    if value is None:
+        return ok({"cancelled": True, "path": "", "paths": []})
+    paths = value if isinstance(value, list) else [value]
+    return ok({"cancelled": False, "path": paths[0] if paths else "", "paths": paths})
+
+
 def api_net_check(payload):
     return ok(diagnose.net_check())
 
@@ -243,6 +262,7 @@ def api_delete_preview(payload):
 #: 一个接口不区分 GET/POST：上游页面有的用 GET 有的用 POST，能答就答，
 #: 少一条「方法不对」的坑（参数都从 query 或 JSON body 里取，取不到就是默认值）。
 ROUTES_MAP = {
+    "pick": api_pick,
     "mcmod": api_mcmod,
     "names_zh": api_names_zh,
     "mcmod_status": api_mcmod_status,

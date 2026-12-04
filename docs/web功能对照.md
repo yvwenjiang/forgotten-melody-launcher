@@ -17,8 +17,8 @@
 
 | 状态 | 数量 | 含义 |
 | --- | --- | --- |
-| ✅ 已实现 | 76 | 内核或兼容层直接提供 |
-| 🔌 插件提供 | 13 | 内核天生补不上，由 `plugins/voxel-extras` 提供（不装则回落到内核实现或明确报「尚未实现」） |
+| ✅ 已实现 | 70 | 内核或兼容层直接提供 |
+| 🔌 插件提供 | 15 | 内核天生补不上，由 `plugins/voxel-extras` 提供（不装则回落到内核实现或明确报「尚未实现」） |
 | ⏭ 不适用 | 4 | pywebview 窗口专用或旧接口 |
 | **合计** | **89** | 89 个接口全部有了去处，没有「悄悄没了」的 |
 
@@ -107,7 +107,7 @@
 | 79 | `pack/compare_file` | 同上，对文件 | 需实现 | 🔌 插件提供 |
 | 80 | `pack/order` | 整合包覆盖顺序 | 需实现 | ✅ 已实现 |
 | 81 | `pack/sync` | 把整合包同步到实例 | 需实现 | 🔌 插件提供 |
-| 82 | `pick` | 原生文件选择框 | 需实现（或走 <input type=file>） | ✅ 已实现 |
+| 82 | `pick` | 原生文件选择框 | 内核做不了（WebView 无对话框 + 不许引 AWT）；插件用 tkinter 弹系统框 | 🔌 插件提供 |
 | 83 | `reveal_file` | 定位文件 | 需实现 | ✅ 已实现 |
 | 84 | `save/delete` | 删除存档 | 需实现（存档目录操作） | 🔌 插件提供 |
 | 85 | `pack/export` | 导出 .mrpack | `Modpack` 导出（有则复用） | 🔌 插件提供 |
@@ -123,12 +123,13 @@
 | 第二批 | `search` `project` `project_versions` `categories` `favorites`(+增删查改) `updates` `install` `download` `download_many` `install_pack` | `ui-modules/voxel-web/.../VoxelContent.java` |
 | 第三批 | `names_zh` `mcmod` `mcmod_status` `mod_zh_status`（模组中文名）、`account/skin`（皮肤，自带最小 PNG 编码器，不碰 AWT）、`save/delete` `delete_preview`（存档，限定在实例 `saves/` 下）、`pack/compare` `pack/compare_file` `pack/order`（整合包比对与展示顺序）、`bg`（自定义背景）、`reveal_file`、`pick` | `VoxelCompat.java` / `VoxelZh.java` |
 | 第四批 | `state` `installed` `current` `counts` `versions` `loaders` `loader_versions` `java*` `tasks` `running` `settings` `instance/*` `account/*` `mod/*` `scan_games` `scan_folder` `import_*` `repair` `pack_peek` `launch` `stop` `preflight` `free_space` `data_dir` `lan_ip` `sources` `game_log` `dependencies` `open_*` | `VoxelCore.java` |
-| 插件层 | 上表「🔌 插件提供」的 13 条 | `plugins/voxel-extras/`，经 `VoxelPluginBridge.java` 转发 |
+| 插件层 | 上表「🔌 插件提供」的 15 条 | `plugins/voxel-extras/`，经 `VoxelPluginBridge.java` 转发 |
 
-**有一处是「做不了」而不是「没做」**：`pick`（原生文件选择框）。内嵌窗口是 JavaFX
-WebView，没有原生对话框；而这个模块有测试盯着「不引用 Swing/AWT」，所以也不能用
-`FileDialog`。现在明确返回 `ok:false` 并提示用页面自己的 `<input type="file">`，
-不假装成功。
+**`pick`（原生文件选择框）现在也补上了**：内核仍然做不了（内嵌窗口是 JavaFX WebView，
+而这个模块有测试盯着「不引用 Swing/AWT」，连 `FileDialog` 都不能用），但插件可以——
+`plugins/voxel-extras` 单起一个 `python -c` 小进程用 tkinter 弹系统对话框，选完把路径返回。
+没有图形环境时老实回「这里没有对话框」，让页面退回 `<input type="file">`。
+不装插件时仍是那句 `ok:false` + 提示用文件输入按钮：**行为一致，只是少了原生对话框**。
 
 已知取舍：
 
@@ -150,6 +151,7 @@ WebView，没有原生对话框；而这个模块有测试盯着「不引用 Swi
 | `pack/sync` `pack/export` `pack/compare_file` | 批量改玩家文件（解包、写文件、逐文件哈希）。放插件里，坏了也只是某个功能坏了 |
 | `net_check` | 逐条线路测延迟：网络环境千差万别，结论要能随时改 |
 | `save/list` `save/backup` `save/delete` `delete_preview` | 存档管理，删前自动打包备份（内核只做「限定路径 + 必须 level.dat」的删除） |
+| `pick` | 原生文件对话框：要用图形库 + 独立主线程，进发行包既超体积又不该背 GUI 依赖 |
 
 没装插件会怎样：**网页照常能用**，只是上面这些接口回 `{"ok":false,"error":"…尚未实现…"}`，
 其中 `names_zh`、`save/delete`、`delete_preview`、`pack/compare_file` 这些内核有简化版的，
