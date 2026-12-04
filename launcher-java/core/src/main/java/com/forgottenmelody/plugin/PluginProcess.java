@@ -151,6 +151,10 @@ public final class PluginProcess {
             env.put("MELODY_DATA_DIR", store.dir().getAbsolutePath());
             env.put("MELODY_CAPABILITIES", join(manifest.capabilities));
             env.put("MELODY_ENDPOINT", endpoint == null ? "" : endpoint);
+            // 核心服务现在始终要令牌；通过环境变量传而不是命令行——
+            // 命令行参数在 ps/proc 里对所有本地用户可见。
+            String coreToken = com.forgottenmelody.core.Bootstrap.coreToken();
+            env.put("MELODY_TOKEN", coreToken == null ? "" : coreToken);
             env.put("MELODY_CORE_API", PluginManifest.CORE_API);
             env.put("PYTHONUNBUFFERED", "1");
             env.put("PYTHONIOENCODING", "utf-8");

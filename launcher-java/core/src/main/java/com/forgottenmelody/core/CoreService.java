@@ -36,14 +36,23 @@ import java.util.concurrent.CopyOnWriteArrayList;
  * <p>在 {@code 127.0.0.1} 上开一个 Socket，用「4 字节小端长度 + UTF-8 JSON-RPC 2.0」收发，
  * Python / Node / Rust / C# 想调用启动器核心时不必碰 JVM，直接连过来就行。
  *
- * <p>安全边界：
+ * <p>安全边界（"只绑 127.0.0.1"本身<b>不构成</b>访问控制——同机器上任何进程都能连）：
  * <ul>
  *   <li>只绑回环地址，外部机器连不上；</li>
- *   <li>可选令牌（设置里可生成）：第一次请求必须 {@code core.authenticate} 才会放行其它方法；</li>
+ *   <li><b>始终</b>需要令牌：配置里没写就每次启动生成一个 256 bit 的临时令牌，
+ *       第一次请求必须 {@code core.authenticate} 才放行其它方法；</li>
+ *   <li>令牌只写进 {@code core-service.json}（0600），<b>不打印到 stdout</b>——
+ *       日志会被截图、被贴进 issue、被 CI 收集；</li>
+ *   <li>比较用常数时间，连续失败 5 次直接断开连接；未认证的连接 30 秒后自动关闭；</li>
  *   <li>每个连接一个 {@link Dispatcher}，事件只推给订阅过的连接。</li>
  * </ul>
  */
 public final class CoreService {
+
+    /** 连续认证失败多少次就断开连接。 */
+    private static final int MAX_AUTH_FAILURES = 5;
+    /** 未认证连接的存活时间：够客户端读令牌文件，又不给暴力猜留下窗口。 */
+    private static final long AUTH_WINDOW_MS = 30_000L;
 
     /** 每帧最大字节数（与 {@link Frames#MAX_FRAME} 一致）。 */
     private final Engine engine;
@@ -59,7 +68,23 @@ public final class CoreService {
         this.engine = engine;
         this.server = server;
         this.port = server.getLocalPort();
-        this.token = token == null ? "" : token.trim();
+        this.token = normalizeToken(token);
+    }
+
+    /**
+     * 令牌策略：配置里给了像样的令牌就用它（便于外部客户端长期持有），
+     * 否则<b>每次启动生成一个临时令牌</b>。
+     *
+     * <p>旧版默认是「空 = 免认证」，那等于同机器上任何进程都能调
+     * {@code launch.launch} / {@code instance.delete} / {@code auth.*}。
+     * 现在默认必须认证，代价是客户端要读一次 {@code core-service.json}。
+     */
+    private static String normalizeToken(String token) {
+        String trimmed = token == null ? "" : token.trim();
+        if (com.forgottenmelody.util.Secrets.looksValid(trimmed)) {
+            return trimmed;
+        }
+        return com.forgottenmelody.util.Secrets.newToken();
     }
 
     /**
@@ -150,7 +175,8 @@ public final class CoreService {
             info.put("token", token);
             info.put("pid", ProcessHandleCompat.pid());
             info.put("started", System.currentTimeMillis());
-            com.forgottenmelody.util.Text.write(file, Json.stringify(info));
+            // 0600：这个文件里有令牌，同机器其他用户不该能读
+            com.forgottenmelody.util.Secrets.writePrivate(file, Json.stringify(info));
         } catch (Exception ignored) {
             // 写不了就只靠内存里的端点
         }
@@ -186,6 +212,10 @@ public final class CoreService {
         private final Dispatcher dispatcher;
         private OutputStream out;
         private volatile boolean closed;
+        /** 连续认证失败次数；超过 {@link #MAX_AUTH_FAILURES} 直接断开。 */
+        private int authFailures;
+        /** 未认证连接的截止时间（毫秒时间戳）。 */
+        private final long authDeadline = System.currentTimeMillis() + AUTH_WINDOW_MS;
 
         Session(Socket socket) {
             this.socket = socket;
@@ -195,9 +225,23 @@ public final class CoreService {
             dispatcher.register("core.authenticate", new Dispatcher.Method() {
                 public Object call(Map<String, Object> params) {
                     String provided = Json.str(params.get("token"), "");
-                    dispatcher.setAuthenticated(token.isEmpty() || token.equals(provided));
+                    boolean ok = com.forgottenmelody.util.Secrets.tokenEquals(token, provided);
+                    if (!ok) {
+                        int failures = ++authFailures;
+                        if (failures >= MAX_AUTH_FAILURES) {
+                            // 连着猜错就别让它继续猜了
+                            close();
+                            throw new IllegalStateException(
+                                    "认证失败次数过多，连接已关闭");
+                        }
+                        Map<String, Object> denied = new LinkedHashMap<String, Object>();
+                        denied.put("authenticated", Boolean.FALSE);
+                        denied.put("remaining", Integer.valueOf(MAX_AUTH_FAILURES - failures));
+                        return denied;
+                    }
+                    dispatcher.setAuthenticated(true);
                     Map<String, Object> result = new LinkedHashMap<String, Object>();
-                    result.put("authenticated", dispatcher.authenticated());
+                    result.put("authenticated", Boolean.TRUE);
                     return result;
                 }
             });
@@ -252,7 +296,7 @@ public final class CoreService {
             out.put("service", "forgotten-melody-core");
             out.put("protocol", 1);
             out.put("version", com.forgottenmelody.mc.MinecraftLauncher.LAUNCHER_VERSION);
-            out.put("needsToken", !token.isEmpty());
+            out.put("needsToken", Boolean.TRUE);
             out.put("methods", methodNames());
             return out;
         }
@@ -274,8 +318,13 @@ public final class CoreService {
         }
 
         private String dispatch(String request) {
-            if (token.isEmpty() || dispatcher.authenticated()) {
+            if (dispatcher.authenticated()) {
                 return dispatcher.handle(request);
+            }
+            if (System.currentTimeMillis() > authDeadline) {
+                close();
+                return Dispatcher.error(null, Dispatcher.CAPABILITY_DENIED,
+                        "未在时限内认证，连接已关闭");
             }
             // 需要令牌但还没认证：只放行 core.authenticate / core.ping
             Object id = null;
@@ -348,9 +397,8 @@ public final class CoreService {
         File file = service.writeEndpointFile();
         System.out.println("忘却的旋律核心服务已启动：" + service.endpoint());
         System.out.println("端点信息：" + file.getAbsolutePath());
-        if (!service.token().isEmpty()) {
-            System.out.println("访问令牌：" + service.token());
-        }
+        // 令牌不打印：stdout 会被重定向、截图、贴进 issue。客户端从端点文件读。
+        System.out.println("访问令牌：见 " + file.getAbsolutePath() + "（仅本人可读）");
         System.out.println("按 Ctrl+C 结束。");
         Runtime.getRuntime().addShutdownHook(new Thread(new Runnable() {
             public void run() {

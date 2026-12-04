@@ -33,7 +33,8 @@ javac --release 8 -nowarn -encoding UTF-8 -cp "$CLASSES" -d "$TOOLS" \
     tools/CoreServiceTest.java tools/CoreServiceCliTest.java \
     tools/PluginSystemTest.java tools/H5PluginTest.java \
     tools/AiPluginTest.java tools/PythonRuntimeTest.java tools/SplitTest.java \
-    tools/UiModuleTest.java tools/ContentServiceTest.java tools/NetworkSecurityTest.java
+    tools/UiModuleTest.java tools/ContentServiceTest.java tools/NetworkSecurityTest.java \
+    tools/CoreAuthTest.java
 
 if [[ "$WHAT" == "all" || "$WHAT" == "core" ]]; then
     rm -rf /tmp/plugin-test-home-core /tmp/plugin-test-home-plugin
@@ -41,6 +42,9 @@ echo "== 本地 JSON-RPC 服务 =="
     java -Duser.home=/tmp/plugin-test-home-core -cp "$CLASSES:$TOOLS" CoreServiceTest
     echo "== --core-service 指定地址（回归：Boot 曾把参数丢掉） =="
     java -cp "$CLASSES:$TOOLS" CoreServiceCliTest "$CLASSES"
+    echo "== 本地服务认证（令牌/权限/暴力猜解） =="
+    java -cp "$CLASSES:$TOOLS" CoreAuthTest
+
     echo "== 网络安全与本地秘密（协议/重定向/账号权限/zip-slip） =="
     java -cp "$CLASSES:$TOOLS" NetworkSecurityTest
 

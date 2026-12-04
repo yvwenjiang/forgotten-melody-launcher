@@ -1114,6 +1114,25 @@ fn parse_content_range(value: &str) -> Option<u64> {
     after.parse::<u64>().ok()
 }
 
+/// 解析 `Content-Range: bytes start-end/total` 的 `(start, end, total)`。
+fn parse_content_range_parts(value: &str) -> Option<(u64, u64, Option<u64>)> {
+    let rest = value.trim();
+    let rest = rest.strip_prefix("bytes")?.trim_start();
+    let (range, total) = rest.split_once('/')?;
+    let (start, end) = range.split_once('-')?;
+    let start: u64 = start.trim().parse().ok()?;
+    let end: u64 = end.trim().parse().ok()?;
+    if end < start {
+        return None;
+    }
+    let total = if total.trim() == "*" {
+        None
+    } else {
+        Some(total.trim().parse::<u64>().ok()?)
+    };
+    Some((start, end, total))
+}
+
 /// 分段下载的已写入字节（用于失败后修正累计进度）。
 fn segmented_progress(task: &Task) -> u64 {
     fs::metadata(part_path(&task.dest))
@@ -1282,6 +1301,36 @@ fn download_range(
     }
     if code == 200 {
         return Err("服务器忽略了 Range".to_string());
+    }
+    // 校验 Content-Range：镜像/CDN 在返回 206 的同时给错区间并不罕见
+    // （返回整段、返回别的分段、或者总大小和其它分段不一致）。不校验就会把
+    // 别的分段的字节写进本分段的偏移，最后哈希对不上，却已经浪费了整份下载。
+    if let Ok(values) = resp.get_header("content-range") {
+        if let Some(raw) = values.into_iter().next() {
+            match parse_content_range_parts(&raw) {
+                Some((got_start, got_end, total)) => {
+                    if got_start != start {
+                        return Err(format!(
+                            "Content-Range 起始不符：请求 {start}，服务端 {got_start}"
+                        ));
+                    }
+                    if got_end < end {
+                        return Err(format!(
+                            "Content-Range 区间偏短：请求 {start}-{end}，服务端 {got_start}-{got_end}"
+                        ));
+                    }
+                    // 总大小在这条链路上是固定的；显式给一个巨大的偏移说明镜像换了文件
+                    if let Some(total) = total {
+                        if end >= total {
+                            return Err(format!(
+                                "Content-Range 总大小异常：区间 {start}-{end} 超出总长 {total}"
+                            ));
+                        }
+                    }
+                }
+                None => return Err(format!("Content-Range 无法解析：{raw}")),
+            }
+        }
     }
     let mut file = fs::OpenOptions::new()
         .write(true)
@@ -1475,4 +1524,31 @@ fn stream_to_file(
     }
     fs::rename(&part, &task.dest).map_err(|e| format!("重命名失败：{e}"))?;
     Ok(())
+}
+
+#[cfg(test)]
+mod range_tests {
+    use super::*;
+
+    #[test]
+    fn content_range_parts_are_parsed() {
+        assert_eq!(parse_content_range_parts("bytes 0-0/12345"), Some((0, 0, Some(12345))));
+        assert_eq!(
+            parse_content_range_parts("bytes 100-199/1000"),
+            Some((100, 199, Some(1000)))
+        );
+        // 总长未知（"*"）也要能解析
+        assert_eq!(parse_content_range_parts("bytes 5-9/*"), Some((5, 9, None)));
+        // 畸形输入一律 None，交给调用方报错
+        assert_eq!(parse_content_range_parts("bytes 9-5/100"), None);
+        assert_eq!(parse_content_range_parts("items 1-2/3"), None);
+        assert_eq!(parse_content_range_parts("garbage"), None);
+    }
+
+    #[test]
+    fn total_size_is_extracted_for_the_probe() {
+        assert_eq!(parse_content_range("bytes 0-0/12345"), Some(12345));
+        assert_eq!(parse_content_range("bytes */12345"), Some(12345));
+        assert_eq!(parse_content_range("bytes 0-0/*"), None);
+    }
 }

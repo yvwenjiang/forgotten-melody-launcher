@@ -38,6 +38,18 @@ public class CoreServiceTest {
         OutputStream out = socket.getOutputStream();
         String welcome = readFrame(socket);
         check(welcome != null && welcome.contains("forgotten-melody-core"), "连接后收到欢迎报文");
+        check(welcome != null && welcome.contains("\"needsToken\":true"),
+                "欢迎报文声明必须认证");
+        check(service.token().length() >= 43, "服务始终生成令牌（长度 " + service.token().length() + "）");
+
+        // 没有令牌时应被拒绝（这是"只绑 127.0.0.1"之外的第二道门）
+        String denied = call(socket, "instance.scan", "{}");
+        check(denied.contains("-32010") || denied.contains("尚未认证"),
+                "未认证调用被拒绝");
+
+        String auth = call(socket, "core.authenticate",
+                "{\"token\":\"" + service.token() + "\"}");
+        check(auth.contains("\"authenticated\":true"), "凭令牌认证成功");
 
         check(call(socket, "core.ping", null).contains("\"pong\""), "core.ping 正常");
         String info = call(socket, "core.info", null);

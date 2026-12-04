@@ -53,6 +53,10 @@ class PluginIPC:
         self.plugin_id = os.environ.get("MELODY_PLUGIN_ID", "")
         self.data_dir = os.environ.get("MELODY_DATA_DIR", "")
         self.endpoint = os.environ.get("MELODY_ENDPOINT", "")
+        #: 核心服务访问令牌。宿主通过环境变量传入（不进命令行，`ps` 看不到）。
+        #: 直连 ``127.0.0.1:port`` 时要先发 ``core.authenticate``，否则只会收到
+        #: ``尚未认证`` 的错误——这是 V10 修订六之后的行为（默认必须认证）。
+        self.token = os.environ.get("MELODY_TOKEN", "")
         raw = os.environ.get("MELODY_CAPABILITIES", "")
         self.capabilities = [item for item in raw.split(",") if item]
         self.methods = []

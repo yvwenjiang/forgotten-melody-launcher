@@ -100,7 +100,14 @@ _NV="$(sed -n 's/.*LAUNCHER_VERSION = "\([^"]*\)".*/\1/p' \
 _NA="$(uname -m)"
 if [[ -n "$_NV" && ( "$_NA" == x86_64 || "$_NA" == aarch64 ) ]]; then
     mkdir -p "$ROOT/dist/native"
-    cp -f "$DIST/linux/$LIB" "$ROOT/dist/native/mc_download-$_NV-linux-$_NA.so"
+    _canon="$ROOT/dist/native/mc_download-$_NV-linux-$_NA.so"
+    # build-native.sh 先跑过的话已经有同一份源码的产物；两者都是本次构建，
+    # 留小的那个（force-unwind-tables 等细节会让两者差几千字节）。
+    if [[ ! -f "$_canon" ]] || [[ "$(stat -c%s "$DIST/linux/$LIB")" -lt "$(stat -c%s "$_canon")" ]]; then
+        cp -f "$DIST/linux/$LIB" "$_canon"
+    else
+        cp -f "$_canon" "$DIST/linux/$LIB"
+    fi
 fi
 python3 "$ROOT/scripts/deflate.py" "$DIST/linux/$LIB" "$DIST/linux/$LIB.deflate"
 rm -f "$DIST/linux/$LIB"

@@ -55,6 +55,15 @@ public final class Bootstrap {
         return service;
     }
 
+    /**
+     * 当前核心服务的访问令牌（没起服务时返回空串）。
+     *
+     * <p>只给进程内需要转发凭据的地方用（插件子进程）。不要写进日志、不要进命令行。
+     */
+    public static synchronized String coreToken() {
+        return service == null ? "" : service.token();
+    }
+
     public static synchronized PluginSystem plugins() {
         return plugins;
     }

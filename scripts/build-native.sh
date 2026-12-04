@@ -82,7 +82,37 @@ build_linux() {  # build_linux <arch>
     fi
 
     log "linux-$arch → $target"
+
+    # 本机构建（x86_64）用和 build.sh 完全相同的「临时 crate + panic=immediate-abort」：
+    # 只加 RUSTFLAGS 的 -C panic=immediate-abort 不会让 build-std 重新编 std，
+    # 产物比 build.sh 的大 25%（563 960 vs 450 520 B），而两者会被写进同一个
+    # dist/native/ 目录——谁后跑谁生效，属于"看不出来但会白白变大"的坑。
     local out="$SRC/target/$target/release/libmc_download.$ext"
+    if [[ "$arch" == "x86_64" ]] && have rustup \
+            && rustup run nightly rustc --version >/dev/null 2>&1; then
+        local crate="$ROOT/build/nightly-crate-linux"
+        rm -rf "$crate"
+        mkdir -p "$crate"
+        cp "$SRC/Cargo.toml" "$crate/" 2>/dev/null || true
+        cp "$SRC/Cargo.lock" "$crate/" 2>/dev/null || true
+        ln -sfn "$SRC/src" "$crate/src"
+        python3 "$ROOT/scripts/nightly_manifest.py" "$crate/Cargo.toml" >/dev/null 2>&1 || true
+        # immediate-abort 必须让 std 也用同一策略编译，所以这里**必须**带 build-std，
+        # 否则报 "core was compiled with a panic strategy which is incompatible"。
+        # 另外 force-unwind-tables=no 能再省一点（与 build.sh 保持一致）。
+        if ( cd "$crate" && env CARGO_TARGET_DIR="$crate/target" \
+                RUSTFLAGS="-C force-unwind-tables=no" \
+                cargo +nightly build --release -Z build-std=std,panic_abort ) >/dev/null 2>&1 \
+                && [[ -f "$crate/target/release/libmc_download.so" ]]; then
+            sub "nightly build-std + immediate-abort（临时 crate）"
+            cp -f "$crate/target/release/libmc_download.so" \
+                "$OUT/mc_download-$VERSION-linux-$arch.so"
+            sub "$(basename "$crate/target/release/libmc_download.so")  \
+$(stat -c%s "$OUT/mc_download-$VERSION-linux-$arch.so") B"
+            return 0
+        fi
+        sub "临时 crate 构建失败，退回 $target"
+    fi
     # 优先 nightly + build-std（体积小 40% 左右），失败退回 stable
     if have rustup && rustup run nightly rustc --version >/dev/null 2>&1; then
         ( cd "$SRC" && env "${extra_env[@]}" RUSTFLAGS="$RUSTFLAGS_SMALL" \
