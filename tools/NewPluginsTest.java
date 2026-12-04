@@ -68,8 +68,8 @@ public final class NewPluginsTest {
             return;
         }
 
-        String statusUrl = waitUrl(status, 20000);
-        String updateUrl = waitUrl(update, 20000);
+        String statusUrl = waitUrl(status, 40000);
+        String updateUrl = waitUrl(update, 40000);
         check(statusUrl != null, "server-status 报出自己的页面地址", logs(status));
         check(updateUrl != null, "launcher-update 报出自己的页面地址", logs(update));
         check(logs(status).contains("就绪"), "server-status initialize 完成（日志有「就绪」）", logs(status));

@@ -65,6 +65,15 @@
 -keep class com.forgottenmelody.auth.AccountStore { *; }
 -keep class com.forgottenmelody.auth.AuthResult { *; }
 -keep class com.forgottenmelody.config.ConfigStore { *; }
+-keep class com.forgottenmelody.mc.Favorites { *; }
+-keep class com.forgottenmelody.mc.Favorites$* { *; }
+-keep class com.forgottenmelody.mc.Modpack { *; }
+-keep class com.forgottenmelody.mc.Modpack$* { *; }
+-keep class com.forgottenmelody.mc.Modrinth { *; }
+-keep class com.forgottenmelody.mc.Modrinth$* { *; }
+-keep class com.forgottenmelody.mc.CurseForge { *; }
+-keep class com.forgottenmelody.mc.CurseForge$* { *; }
+-keep class com.forgottenmelody.mc.FileOps { *; }
 -keep class com.forgottenmelody.util.Json { *; }
 -keep class com.forgottenmelody.util.Text { *; }
 -keep class com.forgottenmelody.util.Platform { *; }

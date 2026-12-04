@@ -192,6 +192,53 @@ public final class UiModuleTest {
                             && state.contains("\"instances\"") && state.contains("\"account\""),
                     "/api/state 带齐前端要的字段");
 
+            // ---- 上游 Voxel Launcher 那套接口（/voxel/api/*，{ok:true,data:...} 约定）----
+            String ping = httpGet(base + "/voxel/api/ping", false);
+            check(ping.contains("\"ok\":true") && ping.contains("compat"),
+                    "上游接口 /voxel/api/ping 可用");
+
+            String favs = httpGet(base + "/voxel/api/favorites", false);
+            check(favs.contains("\"ok\":true") && favs.contains("\"data\":["),
+                    "上游接口 /voxel/api/favorites 返回数组");
+
+            String added = httpPost(base + "/voxel/api/favorite/add",
+                    "{\"source\":\"modrinth\",\"id\":\"sodium\",\"kind\":\"mod\","
+                            + "\"name\":\"Sodium\",\"icon\":\"\"}");
+            check(added.contains("\"added\":true"), "favorite/add 写入收藏");
+            String hasFav = httpGet(base + "/voxel/api/favorite/check?source=modrinth&id=sodium",
+                    false);
+            check(hasFav.contains("\"data\":true"), "favorite/check 读回收藏");
+            String removed = httpPost(base + "/voxel/api/favorite/remove",
+                    "{\"source\":\"modrinth\",\"id\":\"sodium\"}");
+            check(removed.contains("\"removed\":true"), "favorite/remove 删除收藏");
+
+            String cats = httpGet(base + "/voxel/api/categories?kind=mod", false);
+            check(cats.contains("optimization") && cats.contains("优化"),
+                    "categories 带英文 id + 中文标签");
+
+            String zh = httpGet(base + "/voxel/api/names_zh?names=sodium%7Cunknown-mod-xyz&offline=1",
+                    false);
+            check(zh.contains("钠"), "names_zh 离线词库命中 sodium → 钠");
+            check(zh.contains("unknown-mod-xyz"), "names_zh 未命中的列进 pending");
+            String zhStatus = httpGet(base + "/voxel/api/mod_zh_status", false);
+            check(zhStatus.contains("\"seed\""), "mod_zh_status 报告词库规模");
+
+            check(httpCode(base + "/voxel/api/bg") == 404, "没有自定义背景时 /voxel/api/bg 回 404");
+            check(httpCode(base + "/voxel/api/skin/Steve") == 200, "皮肤接口返回 200");
+            String skin = httpGet(base + "/voxel/api/skin/Steve", false);
+            check(skin != null, "皮肤可读");
+
+            String pick = httpPost(base + "/voxel/api/pick", "{\"kind\":\"folder\"}");
+            check(pick.contains("\"ok\":false") && pick.contains("文件输入"),
+                    "pick 老实说明内嵌窗口没有原生选择框");
+            String badSave = httpPost(base + "/voxel/api/save/delete",
+                    "{\"path\":\"/tmp\"}");
+            check(badSave.contains("\"ok\":false"), "save/delete 拒绝非存档目录");
+            String badPack = httpPost(base + "/voxel/api/pack/compare_file",
+                    "{\"path\":\"/tmp/x.txt\"}");
+            check(badPack.contains("\"ok\":false") && badPack.contains("mrpack"),
+                    "pack/compare_file 只收 .mrpack/.zip");
+
             check(httpCode(base + "/api/state") == 403,
                     "缺 X-Voxel 头时拒绝（CSRF 防护）");
             check(httpCode(base + "/api/quit") == 403,
@@ -265,6 +312,43 @@ public final class UiModuleTest {
             return connection.getResponseCode();
         } catch (Exception e) {
             return -1;
+        } finally {
+            if (connection != null) {
+                connection.disconnect();
+            }
+        }
+    }
+
+    /** POST 一段 JSON 给兼容层（上游接口不要求 X-Voxel 头）。 */
+    private static String httpPost(String url, String json) {
+        HttpURLConnection connection = null;
+        try {
+            connection = (HttpURLConnection) new URL(url).openConnection();
+            connection.setConnectTimeout(4000);
+            connection.setReadTimeout(15000);
+            connection.setRequestMethod("POST");
+            connection.setDoOutput(true);
+            connection.setRequestProperty("Content-Type", "application/json");
+            byte[] payload = json.getBytes(StandardCharsets.UTF_8);
+            connection.setFixedLengthStreamingMode(payload.length);
+            java.io.OutputStream out = connection.getOutputStream();
+            out.write(payload);
+            out.close();
+            java.io.InputStream in = connection.getResponseCode() >= 400
+                    ? connection.getErrorStream() : connection.getInputStream();
+            if (in == null) {
+                return "";
+            }
+            java.io.ByteArrayOutputStream buffer = new java.io.ByteArrayOutputStream();
+            byte[] chunk = new byte[4096];
+            int read;
+            while ((read = in.read(chunk)) > 0) {
+                buffer.write(chunk, 0, read);
+            }
+            in.close();
+            return new String(buffer.toByteArray(), StandardCharsets.UTF_8);
+        } catch (Exception e) {
+            return "";
         } finally {
             if (connection != null) {
                 connection.disconnect();

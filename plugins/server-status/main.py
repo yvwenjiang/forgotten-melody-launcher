@@ -162,14 +162,23 @@ def main():
         "服务器状态插件就绪（核心 API %s）" % params.get("coreApi"))
     ipc.start()
     ipc.wait_initialized()
-    with servers_lock:
-        reload_servers()
-        ipc.log("已有 %d 个收藏服务器" % len(servers_cache))
 
+    # 先把服务起起来、把地址打到日志，再去读收藏列表。
+    # 反过来的话，宿主一忙（IPC 慢）页面就会一直不可用，测试里也表现为「地址迟迟不出现」。
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     url = "http://127.0.0.1:%d/" % server.server_address[1]
     threading.Thread(target=server.serve_forever, daemon=True).start()
     ipc.log("服务器状态页：%s" % url)
+
+    def load_in_background():
+        with servers_lock:
+            try:
+                reload_servers()
+                ipc.log("已有 %d 个收藏服务器" % len(servers_cache))
+            except Exception as exc:            # noqa: BLE001
+                ipc.log("读取收藏列表失败：%s" % exc)
+
+    threading.Thread(target=load_in_background, daemon=True).start()
     try:
         if not ipc.call("plugin.ui.open", {"url": url, "title": "服务器状态"}).get("opened"):
             ipc.log("没能自动打开，请手动访问 %s" % url)

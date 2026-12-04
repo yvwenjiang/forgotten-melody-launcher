@@ -169,6 +169,25 @@ final class WebServer {
     }
 
     private void handleStatic(HttpExchange exchange, String path) throws IOException {
+        // 上游 Voxel Launcher 那套网页界面的接口（{ok:true,data:...} 约定）。
+        // 和自己界面用的 /api/* 分开：两套界面的字段形状不一样，混一起改一个会弄坏另一个。
+        if (path.startsWith("/voxel/api/")) {
+            String ep = path.substring("/voxel/api/".length());
+            try {
+                Map<String, Object> body = "POST".equals(exchange.getRequestMethod())
+                        ? body(exchange) : new LinkedHashMap<String, Object>();
+                Map<String, String> query = new LinkedHashMap<String, String>();
+                for (Map.Entry<String, Object> entry : params(exchange).entrySet()) {
+                    query.put(entry.getKey(), entry.getValue() == null
+                            ? "" : String.valueOf(entry.getValue()));
+                }
+                VoxelCompat.handle(exchange, ep, query, body);
+            } catch (Throwable t) {
+                t.printStackTrace(System.err);
+                VoxelCompat.fail(exchange, "服务端错误：" + t);
+            }
+            return;
+        }
         // 中文字体：CSS 是动态生成的，字体文件直接从磁盘流出去（不进 assets，几十 MB）
         if ("/fonts.css".equals(path)) {
             exchange.getResponseHeaders().set("Cache-Control", "no-store");
