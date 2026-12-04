@@ -1,5 +1,5 @@
-忘却的旋律启动器重制版（Forgotten Melody Launcher）
-Copyright (C) 2025 yvwenjiang（大肥鱼）及贡献者
+未尽之弦 · Unfinished Strings（内部标识仍为 Forgotten Melody Launcher）
+Copyright (C) 2025 yvwenjiang 及贡献者
 
 本项目的**代码**以 GNU 宽通用公共许可证第 3 版（LGPL-3.0-or-later）授权，
 全文见根目录 `LICENSE`。简而言之：
@@ -35,7 +35,9 @@ Copyright (C) 2025 yvwenjiang（大肥鱼）及贡献者
 程序化绘制的渐变背景，图标会退回默认图标。
 
 `tools/GenBrand.java` 生成的 `ui-modules/voxel-web/.../logo.png`、
-`favicon.png` 是**本项目自己画的**，属于 LGPL 覆盖范围。
+`favicon.png`，以及 `assets/unfinished-strings.jpg`（项目更名后的横幅，
+由本项目委托/自制，640×640，用于 README）是**本项目自己的作品**，
+属于 LGPL 覆盖范围。
 
 ────────────────────────────────────────────────────────────────────────
 

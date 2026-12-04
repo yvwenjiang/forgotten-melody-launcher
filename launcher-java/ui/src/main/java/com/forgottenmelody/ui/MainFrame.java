@@ -66,7 +66,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ThreadFactory;
 
 /**
- * 主窗口：对齐「忘却的旋律启动器重制版」的界面语言。
+ * 主窗口：对齐「未尽之弦」的界面语言（复古 Swing 观感）。
  *
  * <p>无系统标题栏的整幅背景 + 左下账号卡片 + 右下启动面板 + 底部玻璃条。
  * 所有耗时操作（版本清单、下载、安装、启动）都在后台线程执行，
@@ -74,7 +74,7 @@ import java.util.concurrent.ThreadFactory;
  */
 public final class MainFrame extends JFrame {
 
-    private static final String TITLE = "忘却的旋律启动器 v"
+    private static final String TITLE = "未尽之弦 · Unfinished Strings  v"
             + MinecraftLauncher.LAUNCHER_UI_VERSION + " " + MinecraftLauncher.LAUNCHER_CHANNEL;
     private static final int WINDOW_W = 945;
     private static final int WINDOW_H = 582;
@@ -137,7 +137,7 @@ public final class MainFrame extends JFrame {
         versionCombo.addItem("正在扫描版本…");
         // 启动即后台扫描本机 Java：真正点「启动游戏」时不必再等探测（避免界面卡顿）。
         JavaRuntime.warmUp();
-        log("忘却的旋律启动器 v" + MinecraftLauncher.LAUNCHER_UI_VERSION
+        log("未尽之弦 · Unfinished Strings  v" + MinecraftLauncher.LAUNCHER_UI_VERSION
                 + "（" + MinecraftLauncher.LAUNCHER_CHANNEL + "）"
                 + " · 下载/安装最快 · 每一步严格校验"
                 + (com.forgottenmelody.util.BuildInfo.describe().isEmpty()
@@ -389,7 +389,7 @@ public final class MainFrame extends JFrame {
 
         JPanel left = new JPanel(new java.awt.FlowLayout(java.awt.FlowLayout.LEFT, 10, 9));
         left.setOpaque(false);
-        JLabel brand = Theme.label("忘却的旋律",
+        JLabel brand = Theme.label("未尽之弦",
                 Theme.font(Font.BOLD, 12.5f), new Color(240, 235, 228));
         left.add(brand);
         JLabel ver = Theme.label("v" + MinecraftLauncher.LAUNCHER_UI_VERSION + " "

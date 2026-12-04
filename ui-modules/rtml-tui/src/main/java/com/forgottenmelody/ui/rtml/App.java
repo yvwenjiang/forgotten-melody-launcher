@@ -207,7 +207,7 @@ final class App {
 
     private void drawHeader() {
         screen.fill(0, 0, width, 1, theme.surface());
-        String brand = " ♪ 忘却的旋律 ";
+        String brand = " ♪ 未尽之弦 ";
         int x = screen.text(1, 0, brand, width - 4, new Screen.Style(theme.accent(), theme.surface(), true));
         String version = "RTML TUI · " + MinecraftLauncher.LAUNCHER_VERSION
                 + " " + MinecraftLauncher.LAUNCHER_CHANNEL;

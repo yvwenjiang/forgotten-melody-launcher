@@ -99,7 +99,7 @@ public final class RtmlMain {
     }
 
     private static void usage() {
-        System.out.println("RTML TUI —— 忘却的旋律启动器的终端界面（独立模块）");
+        System.out.println("RTML TUI —— 未尽之弦（Unfinished Strings）的终端界面（独立模块）");
         System.out.println();
         System.out.println("用法： java -jar launcher-core.jar --ui-module rtml-tui.jar [选项]");
         System.out.println();
