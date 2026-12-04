@@ -1019,7 +1019,11 @@ final class App {
         }
         long downloads = Browse.num(item.get("downloads"));
         String src = String.valueOf(item.get("source"));
-        return (src == null || "null".equals(src) ? "" : src) + " · " + downloadCount(downloads);
+        // 内核在搜索结果里标了 installed（装过的项目），终端里也标一下，
+        // 免得玩家在一个装过的项目上反复点 Enter
+        String installed = Boolean.TRUE.equals(item.get("installed")) ? "✓已装 · " : "";
+        return installed + (src == null || "null".equals(src) ? "" : src) + " · "
+                + downloadCount(downloads);
     }
 
     private static String downloadCount(long n) {

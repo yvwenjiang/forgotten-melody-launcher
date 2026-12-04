@@ -69,6 +69,22 @@ S.contentTab = 'mod';
 const modPage = globalThis.__render.renderContent();
 checks.push(['模组页有补依赖', modPage.includes('dependencies')]);
 
+// 「已安装」标记：搜索结果里装过的项目要有绿标，按钮改成「换版本 / 重装」
+S.contentTab = 'mod';
+S.contentQuery = 'sodium';
+S.contentResults = [
+  { id: 'AANobbMI', slug: 'sodium', title: 'Sodium', installed: true,
+    installedFile: 'sodium-fabric-0.5.8.jar', downloads: 1234, source: 'modrinth' },
+  { id: 'P7dR8mSH', slug: 'fabric-api', title: 'Fabric API', installed: false,
+    downloads: 999, source: 'modrinth' },
+];
+const marked = globalThis.__render.renderContent();
+checks.push(['已安装标记', marked.includes('已安装')]);
+checks.push(['标记带文件名提示', marked.includes('sodium-fabric-0.5.8.jar')]);
+checks.push(['已安装项按钮改成换版本', marked.includes('换版本 / 重装')]);
+checks.push(['未安装项仍是选择文件', marked.includes('选择文件')]);
+S.contentResults = [];
+
 // 设置页：详情区块的署名与仓库地址（MIT 署名义务要在分发物里可见），
 // 以及 Java 列表的「删除」只对启动器下载过的显示。
 S.state = Object.assign({}, S.state, {

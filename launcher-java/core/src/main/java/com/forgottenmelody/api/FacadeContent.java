@@ -12,6 +12,7 @@
 package com.forgottenmelody.api;
 
 import com.forgottenmelody.download.HttpUtil;
+import com.forgottenmelody.mc.ContentIndex;
 import com.forgottenmelody.mc.CurseForge;
 import com.forgottenmelody.mc.DownloadSources;
 import com.forgottenmelody.mc.FileOps;
@@ -158,6 +159,8 @@ public final class FacadeContent {
             if (mod.fileName().equals(file)) {
                 boolean ok = Mods.delete(mod);
                 if (ok) {
+                    // 删了模组，「已安装」标记也得跟着消失（否则搜索结果会一直挂着绿标）
+                    ContentIndex.forgetFile(id, mod.fileName());
                     facade.refresh();
                 }
                 return ok;
@@ -186,6 +189,7 @@ public final class FacadeContent {
         }
         File target = new File(new File(base, folder), name);
         FileOps.deleteTree(target);
+        ContentIndex.forgetFile(useId, name);
         return true;
     }
 
@@ -223,10 +227,40 @@ public final class FacadeContent {
             for (Modrinth.Project p : projects) {
                 out.add(projectJson(p));
             }
-            return out;
+            // 搜索结果带上「已安装」：界面据此打标记，玩家不用点进去才发现装过
+            return ContentIndex.annotate(id, source, normalizeType(type), out,
+                    installedNames(id, normalizeType(type)));
         } catch (Exception e) {
             throw new IllegalStateException("搜索失败：" + e.getMessage());
         }
+    }
+
+    /** 这台实例里某类内容已经有哪些文件（「已安装」标记的兜底匹配用）。 */
+    private java.util.Set<String> installedNames(String id, String kind) {
+        java.util.Set<String> out = new java.util.LinkedHashSet<String>();
+        if ("modpack".equals(kind)) {
+            // 整合包装进来就是一个实例：实例 id 通常就是整合包自己的 id/名字
+            for (Facade.Entry entry : facade.entries()) {
+                out.add(entry.id);
+            }
+            return out;
+        }
+        if ("mod".equals(kind)) {
+            for (Object raw : mods(id)) {
+                Map<String, Object> mod = Json.obj(raw);
+                if (mod != null) {
+                    out.add(Json.str(mod.get("file"), ""));
+                }
+            }
+            return out;
+        }
+        for (Object raw : files(id, kind)) {
+            Map<String, Object> file = Json.obj(raw);
+            if (file != null) {
+                out.add(Json.str(file.get("name"), ""));
+            }
+        }
+        return out;
     }
 
     /**
@@ -359,6 +393,8 @@ public final class FacadeContent {
                     File file = CurseForge.download(facade.config.getCurseForgeKey(),
                             cfModId, cfFileId, safeFileName(title) + ext, 0, dest,
                             task.progressCallback(), task.cancelCheck());
+                    ContentIndex.record(entry.id, "curseforge", projectId, type, title,
+                            file.getName(), String.valueOf(cfFileId), "");
                     facade.refresh();
                     return "已安装：" + file.getName();
                 }
@@ -374,6 +410,8 @@ public final class FacadeContent {
                             ? "resourcepacks" : "shaderpacks");
                     File file = Modrinth.install(version, dest, "", task.progressCallback(),
                             task.cancelCheck());
+                    ContentIndex.record(entry.id, "modrinth", projectId, type, title,
+                            file.getName(), version.id, version.versionNumber);
                     facade.refresh();
                     return "已安装：" + file.getName();
                 }
@@ -390,6 +428,9 @@ public final class FacadeContent {
                                 task.status(text);
                             }
                         }, task.progressCallback(), task.cancelCheck());
+                ContentIndex.record(entry.id, "modrinth", projectId, type, title,
+                        files.isEmpty() ? "" : files.get(0).getName(), version.id,
+                        version.versionNumber);
                 facade.refresh();
                 return "已安装 " + files.size() + " 个文件（含前置）";
             }
@@ -423,6 +464,8 @@ public final class FacadeContent {
                 if (!FileOps.copyFile(source, target)) {
                     throw new Exception("复制失败：" + source);
                 }
+                ContentIndex.record(entry.id, "local", source.getName(), kind,
+                        source.getName(), target.getName(), "", "");
                 facade.refresh();
                 return "已安装：" + target.getName();
             }

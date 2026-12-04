@@ -528,9 +528,10 @@ function renderContent() {
           <div class="result"><b title="${esc(p.title)}">${esc(p.title)}</b>
             <p>${esc(p.description || '')}</p>
             <div class="meta"><span class="tag blue">${esc(p.source || S.contentSource)}</span>
-              <span class="muted">${fmtNum(p.downloads)} 下载</span></div>
-            <div class="flex gap8"><button class="btn sm primary" data-act="contentFiles"
-              data-project="${esc(p.id)}" data-title="${esc(p.title)}" data-cf="${p.cfId || 0}">选择文件</button></div></div>`).join('')}
+              <span class="muted">${fmtNum(p.downloads)} 下载</span>
+              ${p.installed ? `<span class="tag green" title="已安装为 ${esc(p.installedFile || '')}">已安装</span>` : ''}</div>
+            <div class="flex gap8"><button class="btn sm ${p.installed ? '' : 'primary'}" data-act="contentFiles"
+              data-project="${esc(p.id)}" data-title="${esc(p.title)}" data-cf="${p.cfId || 0}">${p.installed ? '换版本 / 重装' : '选择文件'}</button></div></div>`).join('')}
           ${S.contentMore ? `<div class="flex center" style="margin-top:10px">
             <button class="btn" data-act="moreContent">加载更多（已显示 ${S.contentResults.length} 个）</button></div>` : ''}
         </div>` : ''}
@@ -823,7 +824,9 @@ function describeSearch() {
     : S.contentTab === 'resourcepack' ? '资源包' : '模组';
   const source = S.contentSource === 'curseforge' ? 'CurseForge' : 'Modrinth';
   const shown = S.contentResults.length;
+  const installed = S.contentResults.filter((item) => item.installed).length;
   return `在 ${source} 搜索${label}「${S.contentQuery || '（热门）'}」：已显示 ${shown} 个`
+    + (installed ? `，其中 ${installed} 个已安装` : '')
     + (S.contentMore ? '，可以继续加载' : '');
 }
 
