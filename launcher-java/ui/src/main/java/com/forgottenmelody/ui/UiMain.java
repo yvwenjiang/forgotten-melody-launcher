@@ -81,10 +81,33 @@ public final class UiMain {
         return true;
     }
 
+    /** {@code --ui retro|modern} 的本次运行覆盖值；null 表示听配置文件的。 */
+    static String uiModeOverride;   // 包内可见：给 tools/UiModeTest 验参数解析
+
+    /**
+     * 解析 {@code --ui <modern|retro>}：只在这一次运行里生效，不动
+     * {@code mclauncher.cfg} 里的 {@code ui_mode}——玩家拿它临时看一眼经典界面
+     * 时，不应该把下次启动也永久改掉。
+     */
+    static void readUiMode(String[] args) {
+        for (int i = 0; i < args.length - 1; i++) {
+            if ("--ui".equals(args[i])) {
+                String mode = args[i + 1] == null ? "" : args[i + 1].trim().toLowerCase(java.util.Locale.ROOT);
+                if ("retro".equals(mode) || "modern".equals(mode)) {
+                    uiModeOverride = mode;
+                } else {
+                    System.err.println("--ui 只认 modern / retro，忽略：" + args[i + 1]);
+                }
+                return;
+            }
+        }
+    }
+
     public static void main(String[] args) {
         if (runEmbeddedWeb(args)) {
             return;
         }
+        readUiMode(args);
         // 必须最先执行：Linux 上 Swing 不会自动跟随桌面缩放（HiDPI 屏幕下界面会只有一半大）。
         // 业务层只认 UiThread 抽象；这里注入它的 Swing 实现
         com.forgottenmelody.util.UiThread.setDelegate(new SwingUiThread());
@@ -104,7 +127,8 @@ public final class UiMain {
         SwingUtilities.invokeLater(new Runnable() {
             @Override
             public void run() {
-                if ("retro".equals(config.getUiMode())) {
+                String mode = uiModeOverride != null ? uiModeOverride : config.getUiMode();
+                if ("retro".equals(mode)) {
                     // 上次选择了「留在 2014」：直接打开经典界面，现代主界面只作为控制器。
                     MainFrame modern = new MainFrame();
                     RetroFrame retro = new RetroFrame(modern);

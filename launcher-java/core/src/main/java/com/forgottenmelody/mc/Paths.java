@@ -36,9 +36,20 @@ public final class Paths {
     private Paths() {
     }
 
-    /** 启动器数据根目录。 */
+    /**
+     * 启动器数据根目录。
+     *
+     * <p>默认 {@code ~/.forgotten-melody}；可以用 {@code -Dmelody.home=<目录>} 或环境变量
+     * {@code FM_HOME} 换到别处。测试/多开时要紧：一份数据一个目录，别拿真实存档做实验。
+     */
     public static File root() {
-        File dir = new File(System.getProperty("user.home", "."), DIR_NAME);
+        String override = System.getProperty("melody.home");
+        if (override == null || override.trim().isEmpty()) {
+            override = System.getenv("FM_HOME");
+        }
+        File dir = override == null || override.trim().isEmpty()
+                ? new File(System.getProperty("user.home", "."), DIR_NAME)
+                : new File(override.trim());
         if (!dir.isDirectory()) {
             dir.mkdirs();
         }

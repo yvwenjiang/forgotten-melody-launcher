@@ -30,7 +30,6 @@ import java.util.Map;
  */
 public final class ConfigStore {
 
-    private static final String DIR_NAME = ".forgotten-melody";
     private static final String FILE_NAME = "mclauncher.cfg";
 
     private static final String SEC_LOGIN = "login";
@@ -42,8 +41,10 @@ public final class ConfigStore {
     private final Map<String, Map<String, String>> sections = new LinkedHashMap<String, Map<String, String>>();
 
     public ConfigStore() {
-        File dir = new File(System.getProperty("user.home"), DIR_NAME);
-        this.file = new File(dir, FILE_NAME);
+        // 必须走 Paths.root()：-Dmelody.home / FM_HOME 换数据目录时，
+        // 配置文件也要跟着走。早先直接拼 user.home，结果「实例/缓存换了地方，
+        // 配置和账号还留在真实目录」——隔离测试等于没隔离。
+        this.file = new File(com.forgottenmelody.mc.Paths.root(), FILE_NAME);
         load();
     }
 

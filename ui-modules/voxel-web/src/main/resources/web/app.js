@@ -1,5 +1,5 @@
 /* ------------------------------------------------------------------
- * Voxel Web —— 忘却的旋律启动器网页界面
+ * Voxel Launcher —— 未尽之弦的网页界面
  *
  * 交互与 DOM 结构参考 Voxel Launcher（MIT，见 style.css 顶部说明），
  * 但业务调用全部换成本模块的 /api/*（Java 侧再转给 launcher-core）。
@@ -643,20 +643,33 @@ function renderSettings() {
       <div class="card pad">
         <div class="list">
           <div class="account-row">
+            <div class="inst-icon">V</div>
+            <div class="grow"><b>Voxel Launcher</b>（就是这个网页界面）
+              <div class="inst-meta">界面名称沿用上游项目 Voxel Launcher：它的页面结构、配色与交互是
+                这个网页的直接来源（MIT）。业务、下载、安装全部由 launcher-core 提供，
+                没有复制它基于 Python Flask 的后端</div>
+              <div class="inst-meta">
+                <a href="https://gitee.com/flashybow2077/voxel-launcher" target="_blank" rel="noopener">gitee.com/flashybow2077/voxel-launcher</a>
+                · <a href="https://github.com/yvwenjiang/forgotten-melody-launcher" target="_blank" rel="noopener">本项目的网页移植版</a>
+              </div></div>
+          </div>
+          <div class="account-row">
             <div class="inst-icon">未</div>
-            <div class="grow"><b>未尽之弦 · Unfinished Strings</b>
+            <div class="grow"><b>未尽之弦 · Unfinished Strings</b>（启动器本体）
               <div class="inst-meta">启动器本体 · LGPL-3.0-or-later ·
                 <a href="https://github.com/yvwenjiang/forgotten-melody-launcher" target="_blank" rel="noopener">github.com/yvwenjiang/forgotten-melody-launcher</a>
               </div></div>
             <span class="muted" style="font-size:12px">${esc(st.version || '')}</span>
           </div>
           <div class="account-row">
-            <div class="inst-icon">V</div>
-            <div class="grow"><b>界面视觉来自 Voxel Launcher</b>
-              <div class="inst-meta">页面结构、交互与样式表取材自该项目（MIT）；
-                业务、下载与安装由 launcher-core 提供，未复制其 Python 后端</div>
+            <div class="inst-icon">原</div>
+            <div class="grow"><b>原版「忘却的旋律启动器」（MineCraft Launcher 5.31）</b>
+              <div class="inst-meta">本项目的行为还原对象：正版登录、版本/Forge/OptiFine 管理、
+                Java 检测、分段下载、natives 解压、启动命令构造。原作者 mcsky.net；
+                图标、皮肤、角标等原版素材版权归原作者，见仓库 NOTICE</div>
               <div class="inst-meta">
-                <a href="https://gitee.com/flashybow2077/voxel-launcher" target="_blank" rel="noopener">gitee.com/flashybow2077/voxel-launcher</a>
+                <a href="http://www.mcsky.net" target="_blank" rel="noopener">mcsky.net</a>
+                · <a href="https://github.com/yvwenjiang/forgotten-melody-launcher/blob/main/docs/%E9%80%86%E5%90%91%E5%88%86%E6%9E%90%E6%8A%A5%E5%91%8A.md" target="_blank" rel="noopener">逆向分析报告</a>
               </div></div>
           </div>
           <div class="account-row">

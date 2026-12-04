@@ -12,10 +12,12 @@
 #
 # 产物：
 #   dist/test/swing/        桌面版（core + ui 两个 JAR 分离，验证拆包）
+#   dist/test/retro/        2014 复刻界面（同一个 JAR，--ui retro 直接进）
 #   dist/test/swing-merged/ 便捷包（单个 launcher.jar，等同 Windows 单文件里的内容）
 #   dist/test/tui/          终端界面模块
-#   dist/test/web/          本地网页界面模块
+#   dist/test/web/          网页界面（内嵌窗口 / 浏览器 / 模块三种入口）
 #   dist/test/core-service/ 无界面 JSON-RPC 服务（给插件 / 自动化测）
+#   dist/test/plugins/      补齐内核没有的功能的 Python 插件（按需装）
 #   dist/test/README.md     每个目录怎么跑、怎么验
 #
 # 前提：先跑过
@@ -126,6 +128,13 @@ write_sh  "$d/run.sh"  '-jar launcher-ui.jar'
 write_bat "$d/run.bat" '-jar launcher-ui.jar'
 sub "swing/          launcher-core.jar + launcher-ui.jar"
 
+# 1b) 2014 复刻界面：同一个 JAR，启动参数 --ui retro（不改配置文件）
+d="$(install_dir retro)"
+cp -f "$ROOT/dist/linux/launcher-core.jar" "$ROOT/dist/linux/launcher-ui.jar" "$d/"
+write_sh  "$d/run.sh"  '-jar launcher-ui.jar --ui retro'
+write_bat "$d/run.bat" '-jar launcher-ui.jar --ui retro'
+sub "retro/          2014 复刻界面（--ui retro，只在这次运行生效）"
+
 # 2) 便捷包：单个 launcher.jar（与 Windows 单文件 EXE 里的内容是同一份）
 d="$(install_dir swing-merged)"
 cp -f "$ROOT/dist/linux/launcher.jar" "$d/"
@@ -144,12 +153,18 @@ sub "tui/            launcher-core.jar + rtml-tui.jar（另有 snapshot.sh 免 T
 
 # 4) 网页界面模块
 d="$(install_dir web)"
-cp -f "$ROOT/dist/linux/launcher-core.jar" "$ROOT/dist/modules/voxel-web.jar" "$d/"
+cp -f "$ROOT/dist/linux/launcher-core.jar" "$ROOT/dist/linux/launcher-ui.jar" \
+      "$ROOT/dist/modules/voxel-web.jar" "$d/"
 write_sh  "$d/run.sh"  '-jar launcher-core.jar --ui-module voxel-web.jar'
 write_bat "$d/run.bat" '-jar launcher-core.jar --ui-module voxel-web.jar'
 write_sh  "$d/run-no-open.sh"  '-jar launcher-core.jar --ui-module voxel-web.jar --no-open'
 write_bat "$d/run-no-open.bat" '-jar launcher-core.jar --ui-module voxel-web.jar --no-open'
-sub "web/            launcher-core.jar + voxel-web.jar（默认端口 8736）"
+write_sh  "$d/run-browser.sh"  '-jar launcher-core.jar --ui-module voxel-web.jar --browser'
+write_bat "$d/run-browser.bat" '-jar launcher-core.jar --ui-module voxel-web.jar --browser'
+# 官方内置入口（不依赖模块包）：core + ui 两个 JAR 就够
+write_sh  "$d/run-official.sh" '-jar launcher-ui.jar --web'
+write_bat "$d/run-official.bat" '-jar launcher-ui.jar --web'
+sub "web/            内嵌窗口（默认）/ --browser / --no-open / 官方内置 --web"
 
 # 5) 无界面服务（插件 / 自动化测的主入口）
 d="$(install_dir core-service)"
@@ -157,6 +172,40 @@ cp -f "$ROOT/dist/linux/launcher-core.jar" "$d/"
 write_sh  "$d/run.sh"  '-jar launcher-core.jar --core-service ${FM_ADDR:-127.0.0.1:8736}'
 write_bat "$d/run.bat" '-jar launcher-core.jar --core-service 127.0.0.1:8736'
 sub "core-service/   launcher-core.jar（JSON-RPC，长度前缀 + JSON 帧）"
+
+# 6) 插件：内核没有的功能（服务器状态、更新检查…）按需装
+d="$(install_dir plugins)"
+mkdir -p "$d"
+cp -f "$ROOT/plugins/plugin_ipc.py" "$d/"
+for name in server-status launcher-update; do
+    [[ -d "$ROOT/plugins/$name" ]] && cp -R "$ROOT/plugins/$name" "$d/"
+done
+cat > "$d/install.sh" <<'INSTALL'
+#!/usr/bin/env bash
+# 由 scripts/make-test-dist.sh 生成：把插件装进启动器的插件目录。
+#   ./install.sh              装到 ~/.forgotten-melody/plugins
+#   FM_HOME=/tmp/x ./install.sh  装到别的数据目录
+set -eu
+cd "$(dirname "$0")"
+DEST="${FM_HOME:-$HOME/.forgotten-melody}/plugins"
+mkdir -p "$DEST"
+cp -f plugin_ipc.py "$DEST/"
+for name in */; do
+    name="${name%/}"
+    [ -f "$name/plugin.json" ] || continue
+    rm -rf "$DEST/$name"
+    cp -R "$name" "$DEST/"
+    echo "  装上：$name"
+done
+echo "装好了 → $DEST"
+echo "在启动器里：启动设置 → 附加模块 → 勾选「启用 Python 插件系统」→ 插件管理 → 启动全部"
+INSTALL
+chmod 755 "$d/install.sh"
+if [[ -d "$d/server-status" || -d "$d/launcher-update" ]]; then
+    sub "plugins/        服务器状态 + 更新检查（install.sh 一键装到数据目录）"
+else
+    sub "plugins/        （没找到插件源码）"
+fi
 
 rm -f "$NATIVE_TMP"
 
@@ -238,60 +287,121 @@ chmod 755 "$OUT/smoke.sh"
 
 # ---------------------------------------------------------------- 说明文件
 
-cat > "$OUT/README.md" <<EOF
-# 测试目录（自动生成）
+cat > "$OUT/README.md" <<'FMEOF'
+# 本机测试包（自动生成）
 
-版本 **$VERSION** · 架构 **$ARCH** · 生成时间 $(date '+%F %T')
+版本 **@VERSION@** · 架构 **@ARCH@** · 生成时间 @DATE@
 
-由 \`scripts/make-test-dist.sh\` 生成，重跑即可刷新。每个目录都是**自包含**的：
+由 `scripts/make-test-dist.sh` 生成，重跑即可刷新。每个目录都是**自包含**的：
 复制到别的机器（同架构 + 有 Java 8+）就能直接跑。
+
+## 五个界面，各自验什么
 
 | 目录 | 界面 | 怎么跑 | 验的是什么 |
 | --- | --- | --- | --- |
-| \`swing/\` | 桌面（核心+界面分离） | \`./run.sh\` | 两个 JAR 的拆分边界是否还成立 |
-| \`swing-merged/\` | 桌面（单 JAR） | \`./run.sh\` | 与 Windows 单文件 EXE 同内容 |
-| \`tui/\` | 终端 | \`./run.sh\` | ANSI 真彩界面、SSH 可用 |
-| \`web/\` | 本地网页 | \`./run.sh\` | 浏览器操作，默认 <http://127.0.0.1:8736/> |
-| \`core-service/\` | 无界面 | \`./run.sh\` | 插件系统 / JSON-RPC，自动化测用它 |
+| `swing/` | 现代桌面（core + ui 两个 JAR） | `./run.sh` | 两个 JAR 的拆分边界是否还成立 |
+| `retro/` | **2014 复刻界面** | `./run.sh` | 原版 5.31 的布局/角标/末影人头图标 |
+| `swing-merged/` | 现代桌面（单 JAR） | `./run.sh` | 与 Windows 单文件 EXE 同内容 |
+| `tui/` | 终端 | `./run.sh` | ANSI 真彩界面、SSH 可用 |
+| `web/` | 网页（Voxel Launcher） | 见下 | 内嵌窗口 / 浏览器 / 模块三种入口 |
 
-Windows 上把 \`run.sh\` 换成同目录的 \`run.bat\`。
+Windows 上把 `run.sh` 换成同目录的 `run.bat`。
+
+### 2014 界面
+
+`./retro/run.sh` 用启动参数 `--ui retro` 直接进经典界面，**不会改**配置文件里的
+`ui_mode`——下次普通启动还是现代界面。想永久留在 2014，在界面里点「是」，
+或在配置文件里写 `[launcher] ui_mode=retro`。
+
+### 网页界面的三种开法
+
+| 脚本 | 发生什么 |
+| --- | --- |
+| `./web/run-official.sh` | 官方内置入口：`launcher-ui.jar --web`，**嵌进 Java 窗口** |
+| `./web/run.sh` | 模块入口：`--ui-module voxel-web.jar`，同样嵌窗口 |
+| `./web/run-browser.sh` | 强制用系统浏览器打开 |
+| `./web/run-no-open.sh` | 只起服务，适合 curl / 自动化 |
+
+内嵌窗口需要 JavaFX（约 45 MB，不随包分发）。没有的话：
+
+```bash
+./scripts/get-openjfx.sh      # 下到 ~/.forgotten-melody/javafx/
+```
+
+装不到也不影响：会自动退回系统浏览器，并打印这两条提示。
+
+## 插件：内核没有的功能
+
+内核只做「进游戏必经的路」（登录、版本、下载、启动）。原版还有几样锦上添花的功能，
+做成插件放在 `plugins/`：
+
+| 插件 | 补的是原版哪一块 |
+| --- | --- |
+| `server-status` | 服务器列表 / 服务器主页：ping 出 MOTD、在线人数、延迟 |
+| `launcher-update` | checkversion：查上游 Release，提示有没有新版（不自我替换） |
+
+装法：
+
+```bash
+./plugins/install.sh          # 复制到 ~/.forgotten-melody/plugins
+```
+
+然后在启动器里：**启动设置 → 附加模块 → 勾选「启用 Python 插件系统」→ 插件管理 → 启动全部**。
+第一次会问要不要装 Python（Windows 下便携版装到数据目录，不动系统）。
+
+完整功能对照（原版每一条现在在哪）见仓库 `docs/原版功能对照.md`。
 
 ## 几个常用的验证命令
 
-\`\`\`bash
-# 终端界面免 TTY 自检：渲染一帧就退出（不打窗口、不需要真终端）
+```bash
+# 终端界面免 TTY 自检：渲染一帧就退出
 ./tui/snapshot.sh
 
 # 网页界面：起服务后另开一个终端
 curl -s -H 'X-Voxel: 1' http://127.0.0.1:8736/api/state
-curl -s -X POST -H 'X-Voxel: 1' http://127.0.0.1:8736/api/quit   # 让它自己退出
+curl -s -X POST -H 'X-Voxel: 1' http://127.0.0.1:8736/api/quit
 
-# 无界面服务：说一句 JSON-RPC
-cd core-service && ./run.sh &
-# 帧格式 = 4 字节小端长度 + UTF-8 JSON
-\`\`\`
+# 无界面服务：说一句 JSON-RPC（4 字节小端长度 + UTF-8 JSON）
+./core-service/run.sh &
+```
 
 ## 原生库
 
-每个目录里都有一个 \`libmc_download.so.deflate\`（预压缩的 Rust 下载核心，启动时
-自动解到 \`~/.forgotten-melody/cache/native/\` 再加载）。删掉它启动器照常工作，
-只是退回纯 Java 的 HTTP 下载——想单独验证回退路径时可以直接删。
+每个目录里都有一个 `libmc_download.so.deflate`（预压缩的 Rust 下载核心，启动时自动解到
+``~/.forgotten-melody/cache/native/`` 再加载）。删掉它启动器照常工作，只是退回纯 Java
+HTTP 下载——想单独验证回退路径时可以直接删。
 
 ## 换架构
 
-aarch64（ARM64）测试目录：
-
-\`\`\`bash
+```bash
 ./scripts/make-test-dist.sh --arch aarch64 --out dist/test-arm64
-\`\`\`
+```
 
-注意 aarch64 的 \`.deflate\` 只能在 ARM 机器上加载，x86_64 上跑会退回纯 Java 下载。
+aarch64 的 `.deflate` 只能在 ARM 机器上加载，x86_64 上跑会退回纯 Java 下载。
 
-## 提醒
+## 数据隔离（测试别动真实存档）
 
-这些目录用的是 \`~/.minecraft\` 与 \`~/.forgotten-melody\`，和正式版共用数据。
-要隔离试玩，先设 \`FM_HOME\`（或改配置里的目录），别对着真实存档做实验。
-EOF
+默认用 `~/.minecraft` 与 `~/.forgotten-melody`。要隔离：
+
+```bash
+FM_HOME=/tmp/fm-lab ./swing/run.sh          # 启动器数据（配置/账号/实例/日志）
+```
+
+游戏目录（`.minecraft`）在界面里改「启动设置 → 游戏目录」，或者直接编辑
+``\$FM_HOME/mclauncher.cfg``。
+
+## 出处
+
+界面与行为不是凭空来的，参考/借鉴的项目：
+
+- **原版「忘却的旋律启动器」（MineCraft Launcher 5.31，mcsky.net）** —— 行为还原对象，
+  逆向结论见仓库 `docs/逆向分析报告.md`
+- **Voxel Launcher**（MIT，<https://gitee.com/flashybow2077/voxel-launcher>）—— 网页界面的
+  页面结构、配色与交互来源；业务层是本项目自己写的
+- **RTML**（GPL-3.0，<https://github.com/MEKCCK/RTML>）—— 终端界面模块的布局/配色参考
+- 本项目：<https://github.com/yvwenjiang/forgotten-melody-launcher>（LGPL-3.0-or-later）
+FMEOF
+sed -i "s|@VERSION@|$VERSION|g; s|@ARCH@|$ARCH|g; s|@DATE@|$(date '+%F %T')|g" "$OUT/README.md"
 
 say "完成：$(find "$OUT" -maxdepth 1 -mindepth 1 -type d | wc -l) 个界面目录"
 for dir in "$OUT"/*/; do

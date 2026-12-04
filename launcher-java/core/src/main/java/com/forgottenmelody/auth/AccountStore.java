@@ -32,7 +32,6 @@ import java.util.Map;
  */
 public final class AccountStore {
 
-    private static final String DIR_NAME = ".forgotten-melody";
     private static final String FILE_NAME = "accounts.json";
 
     private final File file;
@@ -40,8 +39,8 @@ public final class AccountStore {
     private String selectedKey = "";   // "type/name"
 
     public AccountStore() {
-        File dir = new File(System.getProperty("user.home"), DIR_NAME);
-        this.file = new File(dir, FILE_NAME);
+        // 跟着 Paths.root() 走（-Dmelody.home / FM_HOME）；账号文件不能落在别的目录
+        this.file = new File(com.forgottenmelody.mc.Paths.root(), FILE_NAME);
         load();
     }
 

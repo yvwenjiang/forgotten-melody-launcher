@@ -171,7 +171,7 @@ public final class VersionManifest {
     }
 
     private static File cacheFile(DownloadSource source) {
-        File dir = new File(new File(System.getProperty("user.home"), ".forgotten-melody"), "cache");
+        File dir = new File(Paths.root(), "cache");
         return new File(dir, "manifest_" + source.id + ".json");
     }
 

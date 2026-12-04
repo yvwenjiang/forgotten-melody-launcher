@@ -67,6 +67,8 @@ S.javaList = [
 const settings = globalThis.__render.renderSettings();
 checks.push(['详情区块', settings.includes('<h2>详情</h2>')]);
 checks.push(['Voxel Launcher 署名', settings.includes('Voxel Launcher')]);
+checks.push(['原版启动器出处', settings.includes('MineCraft Launcher 5.31') && settings.includes('mcsky.net')]);
+checks.push(['界面名称沿用上游', settings.includes('（就是这个网页界面）')]);
 checks.push(['Voxel 仓库链接', settings.includes('gitee.com/flashybow2077/voxel-launcher')]);
 checks.push(['本仓库链接', settings.includes('github.com/yvwenjiang/forgotten-melody-launcher')]);
 checks.push(['RTML 署名', settings.includes('github.com/MEKCCK/RTML')]);

@@ -144,7 +144,7 @@ final class WebWindow {
                                         .newInstance(view);
                                 stage.getClass().getMethod("setScene", sceneClass).invoke(stage, scene);
                                 stage.getClass().getMethod("setTitle", String.class)
-                                        .invoke(stage, title == null ? "未尽之弦 · Web" : title);
+                                        .invoke(stage, title == null ? "Voxel Launcher" : title);
                                 try {
                                     stage.getClass().getMethod("setWidth", double.class)
                                             .invoke(stage, (double) width);

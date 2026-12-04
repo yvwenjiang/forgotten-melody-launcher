@@ -60,8 +60,9 @@
 忘却的旋律.exe                  # 单文件 Windows 版，876 KB
 
 # 同一个核心里，界面可以被换掉
-java -jar launcher-core.jar --ui-module rtml-tui.jar      # 终端 TUI
-java -jar launcher-ui.jar --web                            # 本地网页，嵌在 Java 窗口里
+java -jar launcher-ui.jar --ui retro                       # 2014 复刻界面（原版 5.31 风味）
+java -jar launcher-core.jar --ui-module rtml-tui.jar       # 终端 TUI
+java -jar launcher-ui.jar --web                            # 网页界面（Voxel Launcher），嵌在 Java 窗口里
 java -jar launcher-core.jar --ui-module voxel-web.jar      # 同上，模块形式（兼容）
 
 # 或者根本不要界面，让别的程序驱动它
@@ -311,6 +312,9 @@ ui-modules/*.jar    ← 终端 TUI / 本地网页 / 你自己写的
 
 ### 2.5 插件系统：Python 子进程 + 能力白名单
 
+内核只做「进游戏必经的路」（登录、版本、下载、启动）。原版里那些锦上添花的功能——
+服务器列表、更新检查——放进 `plugins/`，装上就用，不装也不影响进游戏。
+
 插件不是 JVM 里跑的代码，**是独立进程**：
 
 ```
@@ -343,6 +347,11 @@ launcher-core ──stdin/stdout 上的 JSON-RPC──> python plugin_ipc.py -->
 | `example-ui-plugin` | PySide6 自定义窗口（没装依赖自动退回文本模式） |
 | `example-h5-plugin` | 本地 HTTP 面板，插件自己起服务、自己开浏览器 |
 | `example-ai-diag` | 订阅 `launch.status`，把 `diagnose.digest` 喂给本地 Ollama 做结论 |
+| **`server-status`** | 服务器列表：MC 协议 ping 出 MOTD / 在线人数 / 延迟（补原版「服务器主页」） |
+| **`launcher-update`** | 查上游 Release 提示新版（补原版 checkversion，不自我替换） |
+
+后两个是**真正用来补功能的**，不是示例。原版每一条功能现在在哪，见
+[`docs/原版功能对照.md`](docs/原版功能对照.md)。
 
 Python 从哪来：优先用你配置的解释器 → 启动器自己装的（Windows 一键装
 `python-build-standalone` 到 `~/.forgotten-melody/runtime/python`，36 MB，可选 sha256 校验）

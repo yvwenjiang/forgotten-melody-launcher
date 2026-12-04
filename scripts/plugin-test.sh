@@ -34,7 +34,7 @@ javac --release 8 -nowarn -encoding UTF-8 -cp "$CLASSES" -d "$TOOLS" \
     tools/PluginSystemTest.java tools/H5PluginTest.java \
     tools/AiPluginTest.java tools/PythonRuntimeTest.java tools/SplitTest.java \
     tools/UiModuleTest.java tools/ContentServiceTest.java tools/NetworkSecurityTest.java \
-    tools/CoreAuthTest.java tools/AppearanceTest.java tools/WebWindowTest.java
+    tools/CoreAuthTest.java tools/AppearanceTest.java tools/WebWindowTest.java tools/PathsTest.java tools/UiModeTest.java tools/NewPluginsTest.java
 
 if [[ "$WHAT" == "all" || "$WHAT" == "core" ]]; then
     rm -rf /tmp/plugin-test-home-core /tmp/plugin-test-home-plugin
@@ -71,6 +71,14 @@ if [[ "$WHAT" == "all" || "$WHAT" == "plugin" ]]; then
         else
             echo "     跳过：没有 DISPLAY（需要图形环境才能建窗口）"
         fi
+        echo "== 数据目录覆盖（-Dmelody.home / FM_HOME） =="
+        java -cp "$TOOLS:$CLASSES" PathsTest
+        echo "== --ui retro|modern 参数解析 =="
+        java -cp "$TOOLS:$CLASSES" com.forgottenmelody.ui.UiModeTest
+        echo "== 两个功能插件端到端（真起子进程 → 页面/接口 → 关机） =="
+        java -cp "$TOOLS:$CLASSES" NewPluginsTest
+        echo "== 插件自检（清单 + 协议 ping + 版本比较） =="
+        python3 "$ROOT/tools/plugin-selftest.py"
         echo "== 内嵌网页窗口（没有 JavaFX 时干净降级） =="
         java -cp "$TOOLS:$CLASSES" com.forgottenmelody.ui.voxel.WebWindowTest
         echo "== 两个 JAR 的架构约束（core 无 Swing / ui 只含界面） =="

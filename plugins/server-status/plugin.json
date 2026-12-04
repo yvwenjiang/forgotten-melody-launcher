@@ -1,0 +1,14 @@
+{
+  "id": "server-status",
+  "name": "服务器状态",
+  "version": "1.0.0",
+  "core_api_version": ">=1.0.0 <2.0.0",
+  "capabilities": ["plugin.data", "plugin.ui"],
+  "entry": "main.py",
+  "ui": {
+    "type": "h5",
+    "window_title": "服务器状态",
+    "port": 0
+  },
+  "description": "还原原版「服务器列表 / 服务器主页」：ping 服务器拿 MOTD、在线人数与延迟；收藏列表存在插件自己的数据目录里"
+}

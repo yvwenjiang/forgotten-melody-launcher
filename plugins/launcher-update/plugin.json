@@ -1,0 +1,14 @@
+{
+  "id": "launcher-update",
+  "name": "启动器更新检查",
+  "version": "1.0.0",
+  "core_api_version": ">=1.0.0 <2.0.0",
+  "capabilities": ["instance.read", "plugin.data", "plugin.ui"],
+  "entry": "main.py",
+  "ui": {
+    "type": "h5",
+    "window_title": "启动器更新",
+    "port": 0
+  },
+  "description": "还原原版 checkversion：查上游 Release，比版本号，给出下载页；不自动替换自身（那是发行包/包管理器的事）"
+}

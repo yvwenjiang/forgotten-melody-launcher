@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>服务器状态 · 插件</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { margin:0; font-family: -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
+         background:#f4f7fb; color:#1d2433; }
+  main { max-width: 760px; margin: 0 auto; padding: 28px 20px 60px; }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  p.hint { color:#6b7280; font-size: 13px; margin: 0 0 20px; }
+  .add { display:flex; gap:8px; margin-bottom:18px; }
+  input { flex:1; padding:9px 12px; border:1px solid #cfd7e6; border-radius:8px; font-size:14px;
+          background:#fff; }
+  button { padding:9px 16px; border:0; border-radius:8px; background:#0068d6; color:#fff;
+           font-size:14px; cursor:pointer; }
+  button.ghost { background:#e6eefb; color:#0050a8; }
+  .card { background:#fff; border:1px solid #e2e8f2; border-radius:12px; padding:14px 16px;
+          margin-bottom:10px; display:flex; gap:12px; align-items:center; }
+  .icon { width:44px; height:44px; border-radius:8px; background:#eef3f9; flex:0 0 44px;
+          background-size:cover; image-rendering:pixelated; }
+  .name { font-weight:600; font-size:14px; }
+  .motd { font-size:13px; color:#4b5563; white-space:pre-wrap; margin-top:2px; }
+  .meta { font-size:12px; color:#6b7280; margin-top:4px; }
+  .bad { color:#b91c1c; }
+  .right { margin-left:auto; display:flex; gap:8px; }
+  .right button { background:#f1f5f9; color:#334155; font-size:13px; padding:6px 10px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>服务器状态</h1>
+  <p class="hint">原版启动器的「服务器列表」。列表存在插件自己的数据目录里，
+     关掉启动器也不会丢；点一下就能看 MOTD、在线人数和延迟。</p>
+
+  <div class="add">
+    <input id="host" placeholder="play.example.com 或 1.2.3.4:25566" autocomplete="off">
+    <button id="add">添加</button>
+    <button id="refresh" class="ghost">刷新全部</button>
+  </div>
+
+  <div id="list"></div>
+</main>
+<script>
+const list = document.getElementById('list');
+const hostInput = document.getElementById('host');
+
+function esc(text) {
+  return String(text == null ? '' : text).replace(/[&<>"]/g,
+    ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[ch]));
+}
+
+async function api(path, body) {
+  const options = body ? {method:'POST', headers:{'Content-Type':'application/json'},
+                          body: JSON.stringify(body)} : {};
+  const res = await fetch(path, options);
+  return res.json();
+}
+
+function render(results) {
+  if (!results.length) {
+    list.innerHTML = '<div class="card"><div class="name">还没有服务器</div>' +
+      '<div class="right muted">先在上面加一个</div></div>';
+    return;
+  }
+  list.innerHTML = results.map(r => {
+    const ok = r.ok;
+    const players = r.players || {};
+    const icon = r.icon ? `style="background-image:url('${r.icon}')"` : '';
+    const version = r.version ? ` · ${esc(r.version)}` : '';
+    const latency = ok ? ` · ${r.latency} ms` : '';
+    const count = ok ? `${players.online ?? 0}/${players.max ?? 0} 人` : '离线';
+    const detail = ok
+      ? `<div class="motd">${esc(r.motd || '（无描述）')}</div>
+         <div class="meta">${esc(r.host)}:${r.port}${version}${latency} · ${count}</div>`
+      : `<div class="motd bad">${esc(r.error || '连接失败')}</div>
+         <div class="meta">${esc(r.host || r.target)}</div>`;
+    return `<div class="card">
+      <div class="icon" ${icon}></div>
+      <div><div class="name">${esc(r.target)}</div>${detail}</div>
+      <div class="right"><button data-remove="${esc(r.target)}">删除</button></div>
+    </div>`;
+  }).join('');
+  list.querySelectorAll('[data-remove]').forEach(btn => {
+    btn.onclick = async () => {
+      await api('/api/remove', {host: btn.dataset.remove});
+      refresh();
+    };
+  });
+}
+
+async function refresh() {
+  list.innerHTML = '<div class="card"><div class="name">正在查询…</div></div>';
+  const data = await api('/api/ping');
+  render(data.results || []);
+}
+
+document.getElementById('add').onclick = async () => {
+  const host = hostInput.value.trim();
+  if (!host) return;
+  const res = await api('/api/add', {host});
+  if (res.error) { alert(res.error); return; }
+  hostInput.value = '';
+  refresh();
+};
+hostInput.addEventListener('keydown', e => { if (e.key === 'Enter') document.getElementById('add').click(); });
+document.getElementById('refresh').onclick = refresh;
+refresh();
+</script>
+</body>
+</html>

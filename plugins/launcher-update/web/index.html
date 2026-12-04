@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>启动器更新 · 插件</title>
+<style>
+  body { margin:0; font-family:-apple-system,"Segoe UI","Microsoft YaHei",sans-serif;
+         background:#f4f7fb; color:#1d2433; }
+  main { max-width:720px; margin:0 auto; padding:28px 20px 60px; }
+  h1 { font-size:20px; margin:0 0 4px; }
+  p.hint { color:#6b7280; font-size:13px; margin:0 0 20px; line-height:1.6; }
+  .card { background:#fff; border:1px solid #e2e8f2; border-radius:12px; padding:16px 18px; }
+  .ver { font-size:15px; }
+  .ver b { font-size:19px; }
+  .badge { display:inline-block; padding:2px 8px; border-radius:999px; font-size:12px;
+           background:#e6eefb; color:#0050a8; margin-left:8px; }
+  .badge.new { background:#fde8e8; color:#b91c1c; }
+  .row { display:flex; gap:8px; margin-top:16px; flex-wrap:wrap; }
+  button, a.btn { padding:9px 16px; border:0; border-radius:8px; background:#0068d6; color:#fff;
+                  font-size:14px; cursor:pointer; text-decoration:none; display:inline-block; }
+  a.btn.ghost { background:#e6eefb; color:#0050a8; }
+  pre { background:#f7f9fc; border:1px solid #e6ecf5; border-radius:8px; padding:12px;
+        font-size:12px; max-height:260px; overflow:auto; white-space:pre-wrap; }
+  .muted { color:#6b7280; font-size:12px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>启动器更新</h1>
+  <p class="hint">原版启动器的 checkversion 会下载 update.exe 把自己替换掉。这里只做「提醒」：
+     自动替换在单文件 EXE / deb / AppImage / tar.gz 之间很容易换出一半新一半旧的状态，
+     安装还是交给发行包。</p>
+
+  <div class="card">
+    <div class="ver">当前版本 <b id="current">…</b><span id="badge"></span></div>
+    <div class="muted" id="latest" style="margin-top:6px"></div>
+    <div class="row">
+      <button id="check">检查更新</button>
+      <a class="btn ghost" id="page" href="#" target="_blank" rel="noopener" style="display:none">打开发布页</a>
+      <a class="btn" id="download" href="#" style="display:none">下载适合本机的包</a>
+    </div>
+  </div>
+
+  <div class="card" style="margin-top:14px">
+    <div style="font-size:13px;font-weight:600;margin-bottom:8px">更新说明</div>
+    <pre id="notes">点「检查更新」后显示。</pre>
+  </div>
+</main>
+<script>
+const el = id => document.getElementById(id);
+
+function esc(text) {
+  return String(text == null ? '' : text).replace(/[&<>"]/g,
+    ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[ch]));
+}
+
+function render(data) {
+  const last = data.last || {};
+  el('current').textContent = data.current || last.current || '未知';
+  const badge = el('badge');
+  if (!last.ok) {
+    badge.className = 'badge';
+    badge.textContent = last.error ? '检查失败' : '';
+    el('latest').textContent = last.error || '还没检查过';
+  } else if (last.update) {
+    badge.className = 'badge new';
+    badge.textContent = '有新版';
+    el('latest').textContent = `最新 ${last.latest} · 发布于 ${(last.published || '').slice(0, 10)}`;
+    el('notes').textContent = last.notes || '（这条发布没有写说明）';
+  } else {
+    badge.className = 'badge';
+    badge.textContent = '已是最新';
+    el('latest').textContent = `上游最新 ${last.latest} · 发布于 ${(last.published || '').slice(0, 10)}`;
+    el('notes').textContent = last.notes || '（这条发布没有写说明）';
+  }
+  if (last.url) {
+    el('page').href = last.url;
+    el('page').style.display = '';
+  }
+  if (data.download) {
+    el('download').href = data.download;
+    el('download').style.display = '';
+  } else {
+    el('download').style.display = 'none';
+  }
+}
+
+async function load() {
+  render(await (await fetch('/api/state')).json());
+}
+
+el('check').onclick = async () => {
+  el('check').disabled = true;
+  el('check').textContent = '检查中…';
+  try {
+    const result = await (await fetch('/api/check')).json();
+    const state = await (await fetch('/api/state')).json();
+    state.last = Object.assign({}, result, {ok: result.ok});
+    render(state);
+  } finally {
+    el('check').disabled = false;
+    el('check').textContent = '检查更新';
+  }
+};
+
+load();
+</script>
+</body>
+</html>

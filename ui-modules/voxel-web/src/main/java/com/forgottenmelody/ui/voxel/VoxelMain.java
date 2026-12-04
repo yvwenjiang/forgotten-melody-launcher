@@ -96,10 +96,10 @@ public final class VoxelMain {
         }, "voxel-web-stop"));
 
         String url = "http://127.0.0.1:" + server.port() + "/";
-        System.out.println("未尽之弦 · Web 界面已启动：" + url);
+        System.out.println("Voxel Launcher（未尽之弦 Web 界面）已启动：" + url);
         if (open) {
             boolean windowed = !browser && WebWindow.open(url,
-                    "未尽之弦 · Unfinished Strings  v"
+                    "Voxel Launcher · 未尽之弦  v"
                             + com.forgottenmelody.mc.MinecraftLauncher.LAUNCHER_VERSION,
                     1000, 700);
             if (!windowed) {
