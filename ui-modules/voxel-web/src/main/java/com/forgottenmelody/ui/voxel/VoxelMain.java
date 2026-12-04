@@ -71,6 +71,18 @@ public final class VoxelMain {
         } catch (Throwable ignored) {
             // 扫描失败也让界面起来，用户可以在设置里改目录。
         }
+        // 起一遍附加模块（本地服务 + 插件）。幂等：Swing 界面里已经起过就直接返回。
+        // 插件登记了网页接口的话（plugin.api.register），这里就是它们被接上的地方；
+        // 没装插件只是少了那几个接口，界面照常能用。
+        try {
+            com.forgottenmelody.core.Bootstrap.start(com.forgottenmelody.api.Facade.get().config);
+            String failure = com.forgottenmelody.core.Bootstrap.lastError();
+            if (failure != null && !failure.isEmpty()) {
+                System.out.println("附加模块提示：" + failure + "（不影响界面）");
+            }
+        } catch (Throwable t) {
+            System.out.println("附加模块未启动：" + t + "（不影响界面）");
+        }
 
         WebServer server = null;
         Exception last = null;

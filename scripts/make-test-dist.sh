@@ -158,7 +158,7 @@ sub "core-service/   launcher-core.jar（JSON-RPC，长度前缀 + JSON 帧）"
 d="$(install_dir plugins)"
 mkdir -p "$d"
 cp -f "$ROOT/plugins/plugin_ipc.py" "$d/"
-for name in server-status launcher-update; do
+for name in server-status launcher-update voxel-extras; do
     [[ -d "$ROOT/plugins/$name" ]] && cp -R "$ROOT/plugins/$name" "$d/"
 done
 cat > "$d/install.sh" <<'INSTALL'
@@ -182,7 +182,7 @@ echo "装好了 → $DEST"
 echo "在启动器里：启动设置 → 附加模块 → 勾选「启用 Python 插件系统」→ 插件管理 → 启动全部"
 INSTALL
 chmod 755 "$d/install.sh"
-if [[ -d "$d/server-status" || -d "$d/launcher-update" ]]; then
+if [[ -d "$d/server-status" || -d "$d/launcher-update" || -d "$d/voxel-extras" ]]; then
     sub "plugins/        服务器状态 + 更新检查（install.sh 一键装到数据目录）"
 else
     sub "plugins/        （没找到插件源码）"
@@ -320,6 +320,7 @@ Windows 上把 `run.sh` 换成同目录的 `run.bat`。
 | --- | --- |
 | `server-status` | 服务器列表 / 服务器主页：ping 出 MOTD、在线人数、延迟 |
 | `launcher-update` | checkversion：查上游 Release，提示有没有新版（不自我替换） |
+| `voxel-extras` | 网页补全包：MC百科中文名、在线翻译、皮肤、崩溃归纳、整合包同步/导出、网络自检、存档备份。装了它网页界面的 13 个接口才齐全；不装会回落到内核实现 |
 
 装法：
 

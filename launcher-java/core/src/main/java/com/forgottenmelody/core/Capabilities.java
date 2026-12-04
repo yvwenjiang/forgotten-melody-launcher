@@ -48,6 +48,10 @@ public final class Capabilities {
                 "plugin.data.list"});
         TABLE.put("event.read", new String[]{"event.subscribe", "event.unsubscribe", "event.poll"});
         TABLE.put("plugin.ui", new String[]{"plugin.ui.open", "plugin.ui.close"});
+        // 插件补内核缺的能力：把自己的本地 HTTP 接口登记给界面层。
+        // 只允许回环地址（见 PluginApiRegistry.isLoopback）
+        TABLE.put("plugin.api", new String[]{"plugin.api.register", "plugin.api.unregister",
+                "plugin.api.list"});
     }
 
     private Capabilities() {

@@ -263,6 +263,8 @@ public final class PluginSystem {
 
     /** 关闭全部插件（优雅 10 秒，超时强杀）。 */
     public void shutdown() {
+        // 插件都停了，它们登记的接口地址也就没用了：留着只会让界面转到死端口
+        PluginApiRegistry.clear();
         for (PluginProcess plugin : plugins) {
             plugin.stop(10000);
         }

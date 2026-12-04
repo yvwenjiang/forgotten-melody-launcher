@@ -174,14 +174,19 @@ final class WebServer {
         if (path.startsWith("/voxel/api/")) {
             String ep = path.substring("/voxel/api/".length());
             try {
-                Map<String, Object> body = "POST".equals(exchange.getRequestMethod())
-                        ? body(exchange) : new LinkedHashMap<String, Object>();
+                String raw = "POST".equals(exchange.getRequestMethod())
+                        ? readBody(exchange) : null;
+                Map<String, Object> body = raw == null || raw.trim().isEmpty()
+                        ? new LinkedHashMap<String, Object>() : Json.obj(Json.parse(raw));
+                if (body == null) {
+                    body = new LinkedHashMap<String, Object>();
+                }
                 Map<String, String> query = new LinkedHashMap<String, String>();
                 for (Map.Entry<String, Object> entry : params(exchange).entrySet()) {
                     query.put(entry.getKey(), entry.getValue() == null
                             ? "" : String.valueOf(entry.getValue()));
                 }
-                VoxelCompat.handle(exchange, ep, query, body);
+                VoxelCompat.handle(exchange, ep, query, body, raw);
             } catch (Throwable t) {
                 t.printStackTrace(System.err);
                 VoxelCompat.fail(exchange, "服务端错误：" + t);
@@ -489,6 +494,23 @@ final class WebServer {
     }
 
     @SuppressWarnings("unchecked")
+    /** 读原始请求体（转发给插件时用，不解析）。 */
+    private static String readBody(HttpExchange exchange) throws IOException {
+        InputStream in = exchange.getRequestBody();
+        ByteArrayOutputStream buffer = new ByteArrayOutputStream();
+        byte[] chunk = new byte[4096];
+        int read;
+        int total = 0;
+        while ((read = in.read(chunk)) > 0) {
+            total += read;
+            if (total > 1024 * 1024) {
+                throw new IOException("请求体太大");
+            }
+            buffer.write(chunk, 0, read);
+        }
+        return new String(buffer.toByteArray(), UTF8);
+    }
+
     private static Map<String, Object> body(HttpExchange exchange) throws IOException {
         InputStream in = exchange.getRequestBody();
         ByteArrayOutputStream buffer = new ByteArrayOutputStream();

@@ -55,20 +55,46 @@ final class VoxelCompat {
     /** 处理一条 {@code /voxel/api/<ep>}；返回 true 表示已应答。 */
     static boolean handle(HttpExchange exchange, String ep, Map<String, String> query,
                           Map<String, Object> body) throws IOException {
+        return handle(exchange, ep, query, body, null);
+    }
+
+    /**
+     * 同上，但带上原始请求体：转发给插件时**原样**送过去，避免我们把插件的 JSON
+     * 先解析再重新序列化一遍（字段顺序、数字精度、未知字段都可能变形）。
+     */
+    static boolean handle(HttpExchange exchange, String ep, Map<String, String> query,
+                          Map<String, Object> body, String rawBody) throws IOException {
         String method = exchange.getRequestMethod();
+        String payload = rawBody != null ? rawBody
+                : ("POST".equals(method) && body != null && !body.isEmpty()
+                        ? Json.stringify(body) : null);
         try {
+            // 插件优先：插件登记的接口通常是内核天生补不上的那部分（MC百科、翻译、
+            // 皮肤、崩溃归纳、整合包同步/导出）；插件挂了就回落到下面的内核实现。
+            if (VoxelPluginBridge.forward(exchange, ep,
+                    VoxelPluginBridge.queryString(query), payload)) {
+                return true;
+            }
+            boolean handled;
             if ("GET".equals(method)) {
-                return get(exchange, ep, query);
+                handled = get(exchange, ep, query);
+            } else if ("POST".equals(method)) {
+                handled = post(exchange, ep, query, body);
+            } else {
+                ok(exchange, null);        // 其它方法上游也不用
+                handled = true;
             }
-            if ("POST".equals(method)) {
-                return post(exchange, ep, query, body);
+            if (!handled) {
+                // 既没有插件也没有内核实现：说清楚，别让页面以为请求成功了
+                fail(exchange, "接口 " + ep + " 尚未实现：" + VoxelPluginBridge.explain(ep));
             }
-            ok(exchange, null);            // 其它方法上游也不用
             return true;
         } catch (IllegalArgumentException e) {
             fail(exchange, e.getMessage());
             return true;
         } catch (Throwable t) {
+            System.err.println("[voxel] 接口 " + ep + " 出错：" + t);
+            t.printStackTrace(System.err);
             fail(exchange, t.getMessage() == null ? t.toString() : t.getMessage());
             return true;
         }
@@ -122,7 +148,11 @@ final class VoxelCompat {
             return true;
         }
         // 内容类（search / project / versions / categories / favorites / updates）
-        return VoxelContent.get(exchange, ep, query);
+        if (VoxelContent.get(exchange, ep, query)) {
+            return true;
+        }
+        // 第四批：内核本来就有的能力（状态、实例、账号、Java、启动、模组、导入导出）
+        return VoxelCore.get(exchange, ep, query);
     }
 
     // ------------------------------------------------------------------ POST
@@ -165,7 +195,10 @@ final class VoxelCompat {
             return true;
         }
         // 安装/下载类（install / download / download_many / install_pack / update_mods）
-        return VoxelContent.post(exchange, ep, body);
+        if (VoxelContent.post(exchange, ep, body)) {
+            return true;
+        }
+        return VoxelCore.post(exchange, ep, body);
     }
 
     // ------------------------------------------------------------------ 收藏顺序 / 存档
@@ -436,7 +469,16 @@ final class VoxelCompat {
         Map<String, Object> out = new LinkedHashMap<String, Object>();
         out.put("ok", Boolean.FALSE);
         out.put("error", message == null ? "未知错误" : message);
-        write(exchange, 200, out);           // 上游约定：业务失败也是 HTTP 200
+        try {
+            write(exchange, 200, out);       // 上游约定：业务失败也是 HTTP 200
+        } catch (IOException e) {
+            // 响应已经发出去一半了（例如异常发生在写完之后）：再发只会刷屏，
+            // 真正的原因在上面的日志里
+            if (String.valueOf(e.getMessage()).contains("headers already sent")) {
+                return;
+            }
+            throw e;
+        }
     }
 
     static void raw(HttpExchange exchange, int code, String type, byte[] body) throws IOException {

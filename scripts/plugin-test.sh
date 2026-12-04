@@ -30,7 +30,7 @@ javac --release 8 -nowarn -encoding UTF-8 -cp "$CLASSES" -d "$TOOLS" \
     tools/PluginSystemTest.java tools/H5PluginTest.java \
     tools/AiPluginTest.java tools/PythonRuntimeTest.java tools/SplitTest.java \
     tools/UiModuleTest.java tools/ContentServiceTest.java tools/NetworkSecurityTest.java \
-    tools/CoreAuthTest.java tools/AppearanceTest.java tools/WebWindowTest.java tools/PathsTest.java tools/UiModeTest.java tools/NewPluginsTest.java tools/WebFontTest.java
+    tools/CoreAuthTest.java tools/AppearanceTest.java tools/WebWindowTest.java tools/PathsTest.java tools/UiModeTest.java tools/NewPluginsTest.java tools/WebFontTest.java tools/VoxelPluginTest.java
 
 if [[ "$WHAT" == "all" || "$WHAT" == "core" ]]; then
     rm -rf /tmp/plugin-test-home-core /tmp/plugin-test-home-plugin
@@ -75,6 +75,8 @@ if [[ "$WHAT" == "all" || "$WHAT" == "plugin" ]]; then
         java -cp "$TOOLS:$CLASSES" com.forgottenmelody.ui.UiModeTest
         echo "== 两个功能插件端到端（真起子进程 → 页面/接口 → 关机） =="
         java -cp "$TOOLS:$CLASSES" NewPluginsTest
+        echo "== 网页补全包（插件登记接口 → 真 HTTP → 宿主回落） =="
+        java -Dmelody.plugins="$ROOT/plugins" -cp "$TOOLS:$CLASSES" VoxelPluginTest
         echo "== 插件自检（清单 + 协议 ping + 版本比较） =="
         python3 "$ROOT/tools/plugin-selftest.py"
         echo "== 内嵌网页中文字体（找字体 + 生成 @font-face） =="
@@ -85,6 +87,9 @@ if [[ "$WHAT" == "all" || "$WHAT" == "plugin" ]]; then
         java -cp "$TOOLS:$CLASSES" SplitTest "$ROOT/dist/linux"
         echo "== 附加界面模块（rtml-tui / voxel-web 端到端） =="
         java -cp "$TOOLS:$CLASSES" UiModuleTest "$ROOT/dist/linux/launcher-core.jar" "$ROOT/dist/modules"
+        echo "== 网页接口桥（插件补内核缺的能力，真起进程） =="
+        bash "$ROOT/tools/web-bridge-test.sh" "$ROOT/dist/linux/launcher-core.jar" \
+            "$ROOT/dist/modules/voxel-web.jar"
         echo "== Python 探测与自动安装 =="
         rm -rf /tmp/python-runtime-home
         java -Duser.home=/tmp/python-runtime-home -cp "$TOOLS:$CLASSES" PythonRuntimeTest

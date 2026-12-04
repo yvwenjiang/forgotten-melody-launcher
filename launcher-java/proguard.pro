@@ -39,6 +39,7 @@
 
 # 3.6) 附加模块：JSON-RPC 方法名、插件清单字段、能力表都是「按字符串」约定的，
 #      混淆后字符串常量不受影响，但反射入口（--core-service 无头模式）要保留原名
+-keep class com.forgottenmelody.core.Bootstrap { *; }
 -keep class com.forgottenmelody.core.CoreService { *; }
 -keep class com.forgottenmelody.core.Frames { *; }
 -keep class com.forgottenmelody.plugin.PluginManifest { *; }
@@ -65,6 +66,8 @@
 -keep class com.forgottenmelody.auth.AccountStore { *; }
 -keep class com.forgottenmelody.auth.AuthResult { *; }
 -keep class com.forgottenmelody.config.ConfigStore { *; }
+-keep class com.forgottenmelody.plugin.PluginApiRegistry { *; }
+-keep class com.forgottenmelody.plugin.PluginApiRegistry$* { *; }
 -keep class com.forgottenmelody.mc.Favorites { *; }
 -keep class com.forgottenmelody.mc.Favorites$* { *; }
 -keep class com.forgottenmelody.mc.Modpack { *; }

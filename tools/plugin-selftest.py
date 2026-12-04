@@ -31,7 +31,7 @@ PLUGINS = os.path.join(ROOT, "plugins")
 KNOWN_CAPABILITIES = {
     "instance.read", "instance.write", "version.install", "launch.execute",
     "content.search", "content.install", "auth.read", "auth.write",
-    "plugin.data", "event.read", "plugin.ui", "diagnose.read",
+    "plugin.data", "event.read", "plugin.ui", "diagnose.read", "plugin.api",
 }
 
 PASS = 0
@@ -239,6 +239,125 @@ def check_launcher_update():
           "仓库不存在时返回 ok=false 而不是抛异常")
 
 
+def check_voxel_extras():
+    """网页补全包：把纯函数单独拎出来测（不起子进程、不联网）。"""
+    folder = os.path.join(PLUGINS, "voxel-extras")
+    if not os.path.isdir(folder):
+        check(False, "voxel-extras 目录存在")
+        return
+    sys.path.insert(0, folder)
+    import mcmod
+    import packs
+    import diagnose
+    import skins
+    import translate
+
+    # 1) MC百科结果解析：只认标题里带英文名的那条，且要能剥掉括号与站点后缀
+    html = (
+        '<div class="result-item-title">'
+        '<a href="https://www.mcmod.cn/class/1150.html">钠 (Sodium) - MC百科|最大的Minecraft中文MOD百科</a>'
+        '</div>'
+    )
+    name, link = mcmod.parse_search(html, "Sodium")
+    check(name == "钠", "mcmod 解析出中文名：钠", str(name))
+    check(bool(link) and "1150" in link, "mcmod 给出条目地址", str(link))
+    check(mcmod.parse_search('<div class="result-item-title">别的模组</div>', "Sodium") == (None, None),
+          "mcmod 不把无关结果当成命中")
+    check(mcmod.split_title("钠 (Sodium) - 百科") == "钠", "mcmod 剥掉站点后缀")
+
+    # 2) 限额：用满之后必须拒绝，且冷却期间也不许再问
+    limiter = mcmod.RateLimiter(limit=2, gap=0)
+    first, second, third = limiter.may(), limiter.may(), limiter.may()
+    for _ in range(2):
+        limiter.record()
+    check(first and second and not limiter.may(),
+          "mcmod 每小时限额生效（用满 2 次后拒绝）")
+    check(limiter.status()["cool"] > 0, "用满后进入冷却")
+
+    # 3) 翻译：内置词条离线可用；没命中就老实返回空
+    t = translate.Translator("/tmp/fm-selftest-translate.json")
+    value, how = t.translate("launch game", "zh-CN", online=False)
+    check(value == "启动游戏" and how == "builtin", "translate 内置词条", "%s/%s" % (value, how))
+    value, how = t.translate("zzzz-nothing", "zh-CN", online=False)
+    check(value == "" and how == "", "translate 没命中就返回空", "%s/%s" % (value, how))
+
+    # 4) 皮肤占位图：必须是合法 PNG（magic + IHDR）
+    data = skins._write_png("/tmp/fm-selftest-skin.png", 8, 8, skins.placeholder("x", 8))
+    check(data[:8] == skins.PNG_MAGIC and b"IHDR" in data[:24],
+          "皮肤占位图是合法 PNG（%d 字节）" % len(data))
+
+    # 5) 崩溃归纳：把 OOM 翻成人话
+    result = diagnose.analyze_text("Description: Ticking entity\njava.lang.OutOfMemoryError")
+    check(any("内存" in hint["title"] for hint in result["hints"]),
+          "崩溃报告里的 OOM 被归纳成「内存不够」")
+    check(result["title"].startswith("Ticking entity"), "崩溃来源被读出来", result["title"])
+    result = diagnose.analyze_text("java.lang.UnsupportedClassVersionError: blah")
+    check(any("Java" in hint["advice"] for hint in result["hints"]),
+          "UnsupportedClassVersionError 给出换 Java 的建议")
+
+    # 6) 整合包导出/比对：造一个实例，导出 .mrpack 再自己读回来
+    import tempfile
+    work = tempfile.mkdtemp(prefix="fm-selftest-pack-")
+    instance = os.path.join(work, "inst")
+    os.makedirs(os.path.join(instance, "mods"))
+    os.makedirs(os.path.join(instance, "config"))
+    with open(os.path.join(instance, "mods", "sodium.jar"), "wb") as handle:
+        handle.write(b"PK\x03\x04 fake jar")
+    with open(os.path.join(instance, "config", "sodium.toml"), "w", encoding="utf-8") as handle:
+        handle.write("x = 1\n")
+    out = os.path.join(work, "out.mrpack")
+    result = packs.export(instance, out, "测试包", "1.2.3", "1.20.1", "fabric:0.16.9")
+    check(result["files"] == 1 and os.path.isfile(out), "packs.export 导出 .mrpack", str(result))
+    fmt, index = packs.read_index(out)
+    check(fmt == "mrpack" and index.get("dependencies", {}).get("minecraft") == "1.20.1",
+          "导出包里写了 minecraft 依赖", "%s %s" % (fmt, index.get("dependencies")))
+    check(len(index.get("files") or []) == 1
+          and len(index["files"][0]["hashes"]["sha1"]) == 40,
+          "导出包里每个模组都有 sha1")
+
+    diff = packs.compare(instance, out)
+    check(diff["counts"]["onlyInInstance"] == 0, "自己导出的包与实例比对无差异",
+          str(diff["counts"]))
+    check(diff["overrides"]["count"] >= 1, "覆盖文件（config）被算进包里",
+          str(diff["overrides"]["count"]))
+
+    # 7) 同步：默认 dryRun，不真写；有同名文件时不覆盖
+    missing = os.path.join(instance, "config", "sodium.toml")
+    os.remove(missing)
+    result = packs.sync(instance, out, dry_run=True)
+    check(result["ok"] and result["dryRun"] and result["written"] == 1,
+          "packs.sync 默认只报告不写盘", str(result.get("written")))
+    check(not os.path.exists(missing), "dryRun 真的没写盘")
+    result = packs.sync(instance, out, dry_run=False)
+    check(result["written"] == 1 and os.path.isfile(missing),
+          "packs.sync 真写时把缺失的覆盖文件补上")
+    # 玩家改过的同名文件不能被插件覆盖
+    with open(missing, "w", encoding="utf-8") as handle:
+        handle.write("玩家改过的内容\n")
+    result = packs.sync(instance, out, dry_run=False)
+    check(result["written"] == 0 and result["skipped"] >= 1,
+          "同名文件不覆盖（不偷偷改玩家的配置）", str(result))
+
+    # 8) 存档：列表 + 备份 + 删除（先备份）
+    saves = os.path.join(instance, "saves", "world1")
+    os.makedirs(saves)
+    with open(os.path.join(saves, "level.dat"), "wb") as handle:
+        handle.write(b"level")
+    check(len(diagnose.list_saves(instance)) == 1, "存档列表只认带 level.dat 的目录")
+    backup = diagnose.backup_save(saves, os.path.join(work, "backups"))
+    check(os.path.isfile(backup) and os.path.getsize(backup) > 0, "存档备份成 zip")
+    result = diagnose.delete_save(saves, os.path.join(work, "backups"))
+    check(result["deleted"] and os.path.isfile(result["backup"]),
+          "删除存档前先留了备份")
+
+    # 9) 网络自检：结构对（不要求真的通网）
+    report = diagnose.net_check(timeout=1)
+    check(len(report["items"]) >= 2 and "ok" in report, "net_check 给出逐项结果")
+
+    import shutil
+    shutil.rmtree(work, ignore_errors=True)
+
+
 def main():
     print("== 插件清单")
     plugin_dirs = sorted(
@@ -254,6 +373,8 @@ def main():
         else:
             check(False, "%s 有 plugin.json" % os.path.basename(plugin_dir))
 
+    print("== voxel-extras：网页补全包（纯函数）")
+    check_voxel_extras()
     print("== server-status：MC 协议 ping")
     check_server_status_ping()
 

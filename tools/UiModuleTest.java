@@ -239,6 +239,60 @@ public final class UiModuleTest {
             check(badPack.contains("\"ok\":false") && badPack.contains("mrpack"),
                     "pack/compare_file 只收 .mrpack/.zip");
 
+            // ---- 第四批：内核本来就有的能力（逐个探一遍，别只看两个） ----
+            String[] getEndpoints = {
+                "state", "installed", "current", "counts", "versions", "loaders",
+                "java", "java_available", "tasks", "running", "settings", "data_dir",
+                "free_space", "lan_ip", "sources", "game_log", "preflight",
+                "dependencies", "scan_games",
+            };
+            int okCount = 0;
+            StringBuilder missing = new StringBuilder();
+            for (String endpoint : getEndpoints) {
+                String body = httpGet(base + "/voxel/api/" + endpoint, false);
+                if (body.contains("\"ok\":true")) {
+                    okCount++;
+                } else {
+                    missing.append(endpoint).append(' ');
+                }
+            }
+            check(okCount == getEndpoints.length,
+                    "第四批接口全部可用（" + okCount + "/" + getEndpoints.length + "）"
+                            + (missing.length() == 0 ? "" : "  缺：" + missing));
+
+            String voxelState = httpGet(base + "/voxel/api/state", false);
+            check(voxelState.contains("\"instances\"") && voxelState.contains("\"settings\"")
+                            && voxelState.contains("\"java\"") && voxelState.contains("\"tasks\""),
+                    "state 带齐首页要的键（instances/settings/java/tasks）");
+            String installed = httpGet(base + "/voxel/api/installed", false);
+            check(installed.contains("\"data\":[") && installed.contains("\"mcVersion\""),
+                    "installed 返回实例数组");
+            String loaders = httpGet(base + "/voxel/api/loaders", false);
+            check(loaders.contains("fabric") && loaders.contains("\"ok\":"),
+                    "loaders 逐项容错（某个源不可达不影响整体）");
+            String counts = httpGet(base + "/voxel/api/counts", false);
+            check(counts.contains("\"mod\""), "counts 按类型给数量");
+            String dataDir = httpGet(base + "/voxel/api/data_dir", false);
+            check(dataDir.contains("\"home\":"), "data_dir 给出数据目录");
+            String freeSpace = httpGet(base + "/voxel/api/free_space", false);
+            check(freeSpace.contains("\"free\":"), "free_space 给出剩余空间");
+            String lanIp = httpGet(base + "/voxel/api/lan_ip", false);
+            check(lanIp.contains("\"ip\""), "lan_ip 给出局域网地址");
+            String sourcesJson = httpGet(base + "/voxel/api/sources", false);
+            check(sourcesJson.contains("official"), "sources 列出下载源");
+            String javaJson = httpGet(base + "/voxel/api/java", false);
+            check(javaJson.contains("\"major\""), "java 列出本机 Java");
+            String preflight = httpGet(base + "/voxel/api/preflight", false);
+            check(preflight.contains("\"ok\":"), "preflight 返回启动前体检");
+            String settingsJson = httpGet(base + "/voxel/api/settings", false);
+            check(settingsJson.contains("\"memoryMB\"") && settingsJson.contains("\"isolation\""),
+                    "settings 返回内核设置");
+
+            // 没实现的接口要明确说清楚，不能假装成功
+            String unknown = httpGet(base + "/voxel/api/definitely-not-a-real-endpoint", false);
+            check(unknown.contains("\"ok\":false") && unknown.contains("尚未实现"),
+                    "未知接口回 ok:false 并说明");
+
             check(httpCode(base + "/api/state") == 403,
                     "缺 X-Voxel 头时拒绝（CSRF 防护）");
             check(httpCode(base + "/api/quit") == 403,

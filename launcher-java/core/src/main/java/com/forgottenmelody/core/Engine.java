@@ -602,6 +602,43 @@ public final class Engine {
             }
         });
 
+        // ---- plugin.api.* ----
+        //
+        // 界面层（网页界面等）遇到内核不会的接口时，先问 PluginApiRegistry。
+        // 插件自己起 127.0.0.1 的 HTTP 服务，再登记「我在这个地址、管这些接口」。
+        // 只收 loopback：插件不能把界面变成外部站点的转发器。
+        dispatcher.register("plugin.api.register", new Dispatcher.Method() {
+            public Object call(Map<String, Object> params) throws Exception {
+                String base = Json.str(params.get("base"), "").trim();
+                String pluginId = Json.str(params.get("plugin"), Json.str(params.get("id"), ""));
+                String title = Json.str(params.get("title"), "");
+                List<String> routes = new ArrayList<String>();
+                for (Object raw : Json.list(params.get("routes"))) {
+                    routes.add(String.valueOf(raw));
+                }
+                if (routes.isEmpty() && params.get("routes") instanceof String) {
+                    routes.add(String.valueOf(params.get("routes")));
+                }
+                com.forgottenmelody.plugin.PluginApiRegistry.Route route =
+                        com.forgottenmelody.plugin.PluginApiRegistry.register(
+                                pluginId, base, title, routes);
+                emit("plugin.api.registered", map("plugin", pluginId, "base", base));
+                return route.toJson();
+            }
+        });
+        dispatcher.register("plugin.api.unregister", new Dispatcher.Method() {
+            public Object call(Map<String, Object> params) {
+                String base = Json.str(params.get("base"), "").trim();
+                com.forgottenmelody.plugin.PluginApiRegistry.unregister(base);
+                return map("unregistered", base);
+            }
+        });
+        dispatcher.register("plugin.api.list", new Dispatcher.Method() {
+            public Object call(Map<String, Object> params) {
+                return map("items", com.forgottenmelody.plugin.PluginApiRegistry.list());
+            }
+        });
+
         // ---- plugin.data.* ----
         dispatcher.register("plugin.data.read", new Dispatcher.Method() {
             public Object call(Map<String, Object> params) throws Exception {
