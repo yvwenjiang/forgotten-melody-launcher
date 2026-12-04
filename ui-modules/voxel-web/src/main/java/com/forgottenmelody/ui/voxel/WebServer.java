@@ -58,8 +58,21 @@ final class WebServer {
                 new InetSocketAddress(InetAddress.getLoopbackAddress(), port), 0);
         this.pool = Executors.newFixedThreadPool(6, new java.util.concurrent.ThreadFactory() {
             @Override
-            public Thread newThread(Runnable runnable) {
-                Thread thread = new Thread(runnable, "voxel-web");
+            public Thread newThread(final Runnable runnable) {
+                // JDK 的 httpserver 在 Exchange.run() 里吞掉处理器抛出的 Throwable，
+                // 客户端只看到「连接被关闭、零字节」，日志里什么都没有。包一层把
+                // 真正的异常打出来——否则这种故障只能靠猜。
+                Thread thread = new Thread(new Runnable() {
+                    @Override
+                    public void run() {
+                        try {
+                            runnable.run();
+                        } catch (Throwable t) {
+                            System.err.println("[web] 处理器异常：" + t);
+                            t.printStackTrace(System.err);
+                        }
+                    }
+                }, "voxel-web");
                 thread.setDaemon(true);
                 return thread;
             }
@@ -74,7 +87,20 @@ final class WebServer {
     }
 
     private void loadAsset(String name) {
-        InputStream in = WebServer.class.getResourceAsStream("/web/" + name);
+        // 优先读 .gz：app.js / style.css 是纯文本，未压缩要 140 KB，
+        // 而它要跟着 launcher-ui.jar 一起进单文件 EXE。单文件构建里
+        // build.sh 会把它们 gzip 掉（模块 JAR 里仍是明文，走下面的兜底）。
+        InputStream in = null;
+        InputStream gz = WebServer.class.getResourceAsStream("/web/" + name + ".gz");
+        if (gz != null) {
+            try {
+                in = new java.util.zip.GZIPInputStream(gz);
+            } catch (IOException broken) {
+                in = gz;   // 不是合法 gzip 就按原样发（总比 404 好）
+            }
+        } else {
+            in = WebServer.class.getResourceAsStream("/web/" + name);
+        }
         if (in == null) {
             return;
         }
@@ -127,8 +153,15 @@ final class WebServer {
                     handleStatic(exchange, path);
                 }
             } catch (Throwable t) {
+                // 这两个地方以前只 printStackTrace + 尝试回包：如果连回包本身也失败，
+                // 客户端看到的是「连接被关闭、零字节」，日志里却什么都没有。
                 t.printStackTrace(System.err);
-                json(exchange, 500, error("服务端错误：" + t));
+                System.err.println("[web] 请求失败 " + path + "（assets=" + assets.size() + "）：" + t);
+                try {
+                    json(exchange, 500, error("服务端错误：" + t));
+                } catch (Throwable ignored) {
+                    System.err.println("[web] 连错误响应都没发出去：" + ignored);
+                }
             } finally {
                 exchange.close();
             }

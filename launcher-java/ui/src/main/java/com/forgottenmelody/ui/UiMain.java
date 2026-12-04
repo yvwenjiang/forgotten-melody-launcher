@@ -44,7 +44,47 @@ public final class UiMain {
         thread.start();
     }
 
+    /**
+     * 网页界面内嵌入口：{@code java -jar launcher-ui.jar --web}。
+     *
+     * <p>这是「官方界面」的一部分，不再是必须额外下载的模块 JAR——网页类与
+     * app.js/style.css 都打进 launcher-ui.jar（以及单文件 EXE）。仍然保留
+     * {@code --ui-module voxel-web.jar} 的旧路径：已经拿到模块包的玩家不受影响。
+     */
+    private static boolean runEmbeddedWeb(String[] args) {
+        int at = -1;
+        for (int i = 0; i < args.length; i++) {
+            if ("--web".equals(args[i])) {
+                at = i;
+                break;
+            }
+        }
+        if (at < 0) {
+            return false;
+        }
+        // 去掉 --web 本身，其余参数（--port / --no-open）原样交给网页界面。
+        String[] rest = new String[args.length - 1];
+        int n = 0;
+        for (int i = 0; i < args.length; i++) {
+            if (i != at) {
+                rest[n++] = args[i];
+            }
+        }
+        try {
+            Class<?> web = Class.forName("com.forgottenmelody.ui.voxel.VoxelMain");
+            web.getMethod("main", String[].class).invoke(null, (Object) rest);
+        } catch (Throwable t) {
+            System.err.println("内置网页界面不可用（这个 JAR 里没打包 web 资源）：" + t);
+            System.err.println("  替代方式：java -jar launcher-core.jar --ui-module voxel-web.jar");
+            System.exit(2);
+        }
+        return true;
+    }
+
     public static void main(String[] args) {
+        if (runEmbeddedWeb(args)) {
+            return;
+        }
         // 必须最先执行：Linux 上 Swing 不会自动跟随桌面缩放（HiDPI 屏幕下界面会只有一半大）。
         // 业务层只认 UiThread 抽象；这里注入它的 Swing 实现
         com.forgottenmelody.util.UiThread.setDelegate(new SwingUiThread());

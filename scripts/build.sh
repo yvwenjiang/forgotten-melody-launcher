@@ -148,7 +148,11 @@ if [[ "${OBFUSCATE:-1}" -eq 1 ]] && "$ROOT/scripts/get-proguard.sh" >/dev/null 2
     JDK_HOME="$(dirname "$(dirname "$(readlink -f "$(command -v javac)")")")"
     if [[ -d "$JDK_HOME/jmods" ]]; then
         : > "$BUILD/obfuscate-libs.pro"
-        for mod in java.base java.desktop java.logging java.xml java.naming java.management; do
+        # jdk.httpserver 必须在内：网页界面实现 com.sun.net.httpserver.HttpHandler，
+        # 少了它 ProGuard 认不出「这是接口实现」，会把 handle() 改名，
+        # 运行期抛 AbstractMethodError —— 而 JDK 的 httpserver 会把它吞掉，
+        # 客户端只看到「连接被关闭、零字节」，日志里一个字都没有。
+        for mod in java.base java.desktop java.logging java.xml java.naming java.management jdk.httpserver; do
             f="$JDK_HOME/jmods/$mod.jmod"
             [[ -f "$f" ]] && printf -- "-libraryjars %s(!**.jar;!module-info.class)\n" "$f" \
                 >> "$BUILD/obfuscate-libs.pro"
@@ -201,6 +205,16 @@ L4J_VERSION="$(sed -n 's/.*LAUNCHER_VERSION = "\([^"]*\)".*/\1/p' \
 RES="$BUILD/resources"
 rm -rf "$RES" && mkdir -p "$RES"
 cp -r "$ROOT/launcher-java/ui/src/main/resources/." "$RES/" 2>/dev/null || true
+# 网页界面资源（app.js / style.css / index.html）跟着 ui jar 走，
+# 这样 `java -jar launcher-ui.jar --web` 不依赖 dist/modules/voxel-web.jar。
+cp -r "$ROOT/ui-modules/voxel-web/src/main/resources/web" "$RES/" 2>/dev/null || true
+# 网页文本资源预压缩：app.js 67 KB + style.css 72 KB 直接进单文件 EXE 太贵，
+# gzip 后合计约 25 KB（WebServer.loadAsset 会优先读 .gz）。
+for f in index.html style.css app.js; do
+    if [[ -f "$RES/web/$f" ]]; then
+        gzip -9 -c "$RES/web/$f" > "$RES/web/$f.gz" && rm -f "$RES/web/$f"
+    fi
+done
 # LGPL 第 4 条：分发二进制时必须附许可与第三方说明
 mkdir -p "$RES/META-INF"
 cp -f "$ROOT/LICENSE" "$ROOT/NOTICE" "$RES/META-INF/" 2>/dev/null || true
@@ -292,7 +306,7 @@ if [[ "$DO_EXE" -eq 1 ]]; then
         "$ROOT/scripts/get-launch4j.sh"
         L4J="$BUILD/launch4j"
         # EXE 图标直接取仓库里的原版素材（不再有加密容器这一层）
-        EXE_ICON="$ROOT/assets/icon.ico"
+        EXE_ICON="$ROOT/assets/unfinished-strings.ico"
         sed -e "s|<jar>launcher.exe.jar</jar>|<jar>$BUILD/launcher.exe.jar</jar>|" \
             -e "s|<fileVersion>[^<]*</fileVersion>|<fileVersion>$L4J_VERSION.0</fileVersion>|" \
             -e "s|<productVersion>[^<]*</productVersion>|<productVersion>$L4J_VERSION.0</productVersion>|" \

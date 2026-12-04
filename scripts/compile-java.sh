@@ -37,6 +37,15 @@ mkdir -p "$CORE_OUT" "$UI_OUT"
 # ---- 2) 界面：只以 core 的 class 为 classpath ----
 ( cd "$UI_SRC" && javac "${JAVAC_ARGS[@]}" -cp "$CORE_OUT" -d "$UI_OUT" $(find . -name '*.java') )
 
+# ---- 2b) 网页界面：同一份源码既进「独立模块 JAR」，也进 launcher-ui.jar ----
+# 为什么要编两遍：单文件 EXE 与 launcher-ui.jar 不该再要求玩家额外拿一个
+# voxel-web.jar 才能用网页界面（java -jar launcher-ui.jar --web）。
+# 网页类只依赖 core（不 import Swing），所以放在界面阶段编译不会破坏分层。
+WEB_SRC="$ROOT/ui-modules/voxel-web/src/main/java"
+if [[ -d "$WEB_SRC" ]]; then
+    ( cd "$WEB_SRC" && javac "${JAVAC_ARGS[@]}" -cp "$CORE_OUT" -d "$UI_OUT" $(find . -name '*.java') )
+fi
+
 # ---- 3) 合并到调用方要的目录 ----
 rm -rf "$OUT"
 mkdir -p "$OUT"

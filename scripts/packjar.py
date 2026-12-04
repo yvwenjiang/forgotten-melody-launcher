@@ -224,6 +224,9 @@ def main():
             jar.writestr(f"native/{name}.deflate", packed, compress_type=zipfile.ZIP_STORED)
             print(f"native: {name} ({len(data)} B -> {len(packed)} B {native_method})")
         for path, data in resources:
+            # 一律原样存入：单文件 EXE 由 Launch4j 整体再压一次，jar 内部再 deflate
+            # 反而更大（实测 +8 KB）。网页文本资源的压缩在拿到资源之前就做好了：
+            # 见 build.sh 里的 .gz 预处理与 WebServer.loadAsset。
             jar.writestr(path, data)
 
     total = os.path.getsize(out_jar)

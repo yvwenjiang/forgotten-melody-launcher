@@ -458,7 +458,12 @@ public final class MainFrame extends JFrame {
 
     private void loadImages() {
         bgImage = Backgrounds.background("/bgskin.jpg");
-        BufferedImage icon = Backgrounds.image("/mclauncher.png");
+        // 现代界面用自己的图标；2014 界面用原版「末影人头」（见 RetroFrame），
+        // 两者刻意不同——切回 2014 时任务栏/托盘里应该是原来那张脸。
+        BufferedImage icon = Backgrounds.image("/unfinished-strings.png");
+        if (icon == null) {
+            icon = Backgrounds.image("/mclauncher.png");
+        }
         if (icon != null) {
             setIconImage(icon);
         }

@@ -86,7 +86,7 @@ public final class VoxelMain {
         }, "voxel-web-stop"));
 
         String url = "http://127.0.0.1:" + server.port() + "/";
-        System.out.println("Voxel Web 界面已启动：" + url);
+        System.out.println("未尽之弦 · Web 界面已启动：" + url);
         System.out.println("（关闭页面不会退出启动器；点页面右上角 × 或按 Ctrl+C 结束）");
         if (open && !Platform.openUrl(url)) {
             System.out.println("没能自动打开浏览器，请手动访问上面的地址。");
@@ -101,9 +101,10 @@ public final class VoxelMain {
     }
 
     private static void usage() {
-        System.out.println("Voxel Web —— 忘却的旋律启动器的网页界面（独立模块）");
+        System.out.println("未尽之弦 · Web —— 在同一个 Java 进程里跑的本地网页界面");
         System.out.println();
-        System.out.println("用法： java -jar launcher-core.jar --ui-module voxel-web.jar [选项]");
+        System.out.println("用法（内置，推荐）： java -jar launcher-ui.jar --web [选项]");
+        System.out.println("用法（模块，兼容）： java -jar launcher-core.jar --ui-module voxel-web.jar [选项]");
         System.out.println();
         System.out.println("  --port <端口>   本地监听端口（默认 8736，占用时自动 +1 重试）");
         System.out.println("  --no-open       不自动打开浏览器");

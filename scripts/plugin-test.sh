@@ -80,6 +80,13 @@ if [[ "$WHAT" == "all" || "$WHAT" == "plugin" ]]; then
 fi
 
 echo
+echo "== 网页界面 ↔ 后端接口对齐（node，静态比对） =="
+if command -v node >/dev/null 2>&1; then
+    node "$ROOT/tools/web-api-test.js" | sed 's/^/     /'
+else
+    echo "     跳过：没有 node"
+fi
+
 echo "== voxel-web 前端渲染（node，无浏览器） =="
 if command -v node >/dev/null 2>&1; then
     node "$ROOT/tools/web-render-test.js"

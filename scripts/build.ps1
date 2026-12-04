@@ -64,7 +64,7 @@ if (-not $NoExe) {
         (Join-Path $Root "launcher-java/ui/src/main/resources") (Join-Path $Build "launcher.exe.jar") `
         "--blob=both" "--native=$(Join-Path $winNative 'mc_download.dll')"
     # EXE 图标直接取仓库里的原版素材（不再有加密容器这一层）
-    $exeIcon = Join-Path $Root "assets/icon.ico"
+    $exeIcon = Join-Path $Root "assets/unfinished-strings.ico"
     $l4j = Join-Path $Build "launch4j"
     if (-not (Test-Path (Join-Path $l4j "launch4j.jar"))) {
         Write-Warning "未找到 Launch4j：先在 Git Bash / WSL 运行 scripts/get-launch4j.sh，"

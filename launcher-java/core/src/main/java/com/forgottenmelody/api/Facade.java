@@ -630,6 +630,8 @@ public final class Facade {
             Map<String, Object> m = new LinkedHashMap<String, Object>();
             File home = JavaDownloader.home(major);
             m.put("downloadMajor", Integer.valueOf(major));
+            // 只有「真的已经下载好」的才给删除入口，否则界面上会出现一个删不掉的空条目
+            m.put("downloaded", Boolean.valueOf(JavaDownloader.installed(major) != null));
             m.put("path", home.getAbsolutePath());
             m.put("major", Integer.valueOf(major));
             m.put("x64", Boolean.TRUE);
@@ -974,6 +976,9 @@ public final class Facade {
         out.put("task", task.snapshot());
         out.put("microsoft", microsoftStatus());
         out.put("logFile", MinecraftLauncher.gameLogFile().getAbsolutePath());
+        // 版本号给界面（含网页界面的「详情」）用：只有一个来源，不写死在页面里。
+        out.put("version", MinecraftLauncher.LAUNCHER_VERSION);
+        out.put("channel", MinecraftLauncher.LAUNCHER_CHANNEL);
         return out;
     }
 

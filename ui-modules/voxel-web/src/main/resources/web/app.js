@@ -616,7 +616,8 @@ function renderSettings() {
         <div class="list">${S.javaList.map((j) => `<div class="account-row">
           <div class="inst-icon">J</div><div class="grow"><b>Java ${j.major} ${j.x64 ? '64 位' : '32 位'}</b>
             <div class="inst-meta">${esc(j.vendor || '')} · ${esc(j.path)}</div></div>
-          <button class="btn sm" data-act="useJava" data-path="${esc(j.path)}">使用</button></div>`).join('')}
+          <button class="btn sm" data-act="useJava" data-path="${esc(j.path)}">使用</button>
+          ${j.downloaded ? `<button class="btn sm danger" data-act="deleteJava" data-major="${j.major}">删除</button>` : ''}</div>`).join('')}
           ${!S.javaList.length ? '<p class="muted" style="font-size:12px">还没有探测到 Java，可点「重新探测」或下载一个。</p>' : ''}
         </div>
       </div>
@@ -634,6 +635,43 @@ function renderSettings() {
         </div>
         <p class="muted" style="font-size:11.5px;margin:12px 0 0">
           配置文件：~/.forgotten-melody/mclauncher.cfg · 日志：${esc(st.logFile || '')}
+        </p>
+      </div>
+    </div>
+    <div class="section">
+      <div class="section-head"><h2>详情</h2><span class="muted" style="font-size:12px">界面来源与许可</span></div>
+      <div class="card pad">
+        <div class="list">
+          <div class="account-row">
+            <div class="inst-icon">未</div>
+            <div class="grow"><b>未尽之弦 · Unfinished Strings</b>
+              <div class="inst-meta">启动器本体 · LGPL-3.0-or-later ·
+                <a href="https://github.com/yvwenjiang/forgotten-melody-launcher" target="_blank" rel="noopener">github.com/yvwenjiang/forgotten-melody-launcher</a>
+              </div></div>
+            <span class="muted" style="font-size:12px">${esc(st.version || '')}</span>
+          </div>
+          <div class="account-row">
+            <div class="inst-icon">V</div>
+            <div class="grow"><b>界面视觉来自 Voxel Launcher</b>
+              <div class="inst-meta">页面结构、交互与样式表取材自该项目（MIT）；
+                业务、下载与安装由 launcher-core 提供，未复制其 Python 后端</div>
+              <div class="inst-meta">
+                <a href="https://gitee.com/flashybow2077/voxel-launcher" target="_blank" rel="noopener">gitee.com/flashybow2077/voxel-launcher</a>
+              </div></div>
+          </div>
+          <div class="account-row">
+            <div class="inst-icon">R</div>
+            <div class="grow"><b>终端界面参考 RTML</b>
+              <div class="inst-meta">rtml-tui 模块的布局与配色参考该项目（GPL-3.0），纯 Java 重写</div>
+              <div class="inst-meta">
+                <a href="https://github.com/MEKCCK/RTML" target="_blank" rel="noopener">github.com/MEKCCK/RTML</a>
+              </div></div>
+          </div>
+        </div>
+        <p class="muted" style="font-size:11.5px;margin:12px 0 0;line-height:1.6">
+          未尽之弦是独立开发的新项目，并非原「忘却的旋律启动器」的官方续作，
+          也不代表原作者参与或认可本项目。原版图标/皮肤/横幅版权属原作者，
+          说明见仓库 NOTICE。
         </p>
       </div>
     </div>
@@ -791,7 +829,38 @@ async function loadLoaderVersions() {
   const result = await api('/api/loader/versions?type=' + encodeURIComponent(loader)
     + '&mc=' + encodeURIComponent(mc));
   S.loaderVersions = result.items || [];
-  toast('加载器版本 ' + S.loaderVersions.length + ' 个', result.ok !== false);
+  // 顺带核对「这个加载器到底支持哪些游戏版本」：不支持就别让玩家等下载完才失败。
+  let supported = null;
+  try {
+    const info = await api('/api/loader/info?type=' + encodeURIComponent(loader));
+    supported = info.items || [];
+    S.loaderMcList = supported;
+  } catch (e) {
+    supported = null;
+  }
+  const notSupported = supported && supported.length && mc
+    && !supported.some((v) => String(v).toLowerCase() === String(mc).toLowerCase());
+  if (notSupported) {
+    toast(String(mc) + ' 不被 ' + loaderLabel(loader) + ' 支持（它支持 '
+      + supported[0] + ' … ' + supported[supported.length - 1] + '）', false);
+  } else {
+    toast('加载器版本 ' + S.loaderVersions.length + ' 个', result.ok !== false);
+  }
+  if (S.view === 'versions') render();
+}
+
+/** 切到某个游戏版本时刷新 OptiFine 可选列表（以前 datalist 永远是空的）。 */
+async function loadOptifine(mc) {
+  if (!mc) {
+    S.optifine = [];
+    return;
+  }
+  try {
+    const result = await api('/api/optifine?mc=' + encodeURIComponent(mc));
+    S.optifine = result.items || [];
+  } catch (e) {
+    S.optifine = [];
+  }
   if (S.view === 'versions') render();
 }
 
@@ -847,6 +916,25 @@ async function doAction(name, el) {
       toast('已重新扫描', true);
       return;
     case 'launch': {
+      // 启动前检查：Java 版本、内存、缺文件这些问题在「点启动之后崩掉」时
+      // 玩家根本看不出原因，所以先问一次，把报告原文摆出来。
+      let check = null;
+      try {
+        check = await api('/api/launch/check?id=' + encodeURIComponent(id));
+      } catch (e) {
+        check = null;
+      }
+      if (check && check.ok === false && check.error) {
+        toast(check.error, false);
+        return;
+      }
+      if (check && (check.hasError || check.hasWarning)) {
+        const text = String(check.report || check.summary || '').trim();
+        const head = check.hasError ? '这个版本现在启动会失败：' : '启动前有几项需要注意：';
+        if (!confirm(head + '\n\n' + text + '\n\n仍然启动吗？')) {
+          return;
+        }
+      }
       S.busy = true;
       const result = await api('/api/launch', { id });
       S.busy = false;
@@ -1219,6 +1307,20 @@ async function doAction(name, el) {
       await refresh(true);
       return;
     }
+    case 'deleteJava': {
+      const major = Number(el.dataset.major || 0);
+      if (!major) {
+        toast('删除 Java 需要主版本号', false);
+        return;
+      }
+      if (!confirm('删除启动器下载的 Java ' + major + '？\n\n系统里自己装的 Java 不受影响。')) {
+        return;
+      }
+      const result = await api('/api/java/delete', { major });
+      toast(result.message || result.error || '已删除', result.ok !== false);
+      await loadJava(false);
+      return;
+    }
     case 'downloadJava':
       S.modal = {
         title: '下载 Java 运行时', action: '下载',
@@ -1309,6 +1411,9 @@ function bind() {
       doAction('toggleMod', el);
     } else if (el.dataset && el.dataset.change === 'loader') {
       loadLoaderVersions();
+    } else if (el.id === 'instMc') {
+      S.installMc = el.value;
+      loadOptifine(el.value.trim());
     }
   });
 

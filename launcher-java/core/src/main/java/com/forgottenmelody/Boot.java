@@ -75,6 +75,22 @@ public final class Boot {
             headless.getMethod("main", String[].class).invoke(null, (Object) rest);
             return;
         }
+        // 内置网页界面：boot --web [--port N] [--no-open]
+        // 直接在这里派发，而不是让它走「内置界面入口」——网页界面的启动路径越短越好。
+        for (String arg : args) {
+            if ("--web".equals(arg)) {
+                String[] rest = new String[args.length - 1];
+                int n = 0;
+                for (String a2 : args) {
+                    if (!"--web".equals(a2)) {
+                        rest[n++] = a2;
+                    }
+                }
+                Class<?> web = Class.forName("com.forgottenmelody.ui.voxel.VoxelMain", true, effective);
+                web.getMethod("main", String[].class).invoke(null, (Object) rest);
+                return;
+            }
+        }
         // 独立界面模块（ui-modules/ 下的额外 UI）：
         //   java -jar launcher-core.jar --ui-module rtml-tui.jar [模块参数...]
         // 模块 JAR 以普通 class 形式发布，由本方法用 URLClassLoader 挂到打包类加载器

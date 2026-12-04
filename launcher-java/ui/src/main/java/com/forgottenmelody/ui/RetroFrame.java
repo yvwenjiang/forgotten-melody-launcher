@@ -69,10 +69,19 @@ public final class RetroFrame extends JFrame {
     private BufferedImage blurredCache;
 
     public RetroFrame(MainFrame modern) {
-        super("忘却的旋律启动器 v" + MinecraftLauncher.LAUNCHER_UI_VERSION + " "
+        // 窗口标题就是任务栏 / Alt-Tab / 托盘提示里显示的那一行。
+        // 2014 界面以前硬编码了旧名字，切过来之后系统栏里写着「忘却的旋律启动器」，
+        // 与现代界面对不上——现在统一用新品牌名，只留「· 2014」区分界面。
+        super("未尽之弦 · Unfinished Strings v" + MinecraftLauncher.LAUNCHER_UI_VERSION + " "
                 + MinecraftLauncher.LAUNCHER_CHANNEL + " · 2014");
         this.modern = modern;
         this.background = loadBackground();
+        // 2014 界面的图标是原版「末影人头」（原版素材，版权属原作者，见 NOTICE），
+        // 现代界面用新图标——任务栏图标也跟着界面一起切。
+        BufferedImage retroIcon = Backgrounds.image("/mclauncher.png");
+        if (retroIcon != null) {
+            setIconImage(retroIcon);
+        }
 
         setUndecorated(true);
         setDefaultCloseOperation(EXIT_ON_CLOSE);

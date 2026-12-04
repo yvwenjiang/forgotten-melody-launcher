@@ -61,7 +61,8 @@
 
 # 同一个核心里，界面可以被换掉
 java -jar launcher-core.jar --ui-module rtml-tui.jar      # 终端 TUI
-java -jar launcher-core.jar --ui-module voxel-web.jar     # 本地网页
+java -jar launcher-ui.jar --web                            # 本地网页（内置，不必额外拿模块）
+java -jar launcher-core.jar --ui-module voxel-web.jar      # 同上，模块形式（兼容）
 
 # 或者根本不要界面，让别的程序驱动它
 java -jar launcher-core.jar --core-service 127.0.0.1:25580
@@ -303,7 +304,7 @@ ui-modules/*.jar    ← 终端 TUI / 本地网页 / 你自己写的
 | 模块 | 形态 | 特点 |
 | --- | --- | --- |
 | `rtml-tui` | ANSI 真彩终端界面 | 纯 SSH 可用；页面化布局；`--snapshot` 可渲染单帧做测试；版本安装向导 + 模组/资源包/光影/整合包在线下载 |
-| `voxel-web` | 本地网页（JDK 自带 HttpServer） | `/api/*` 全走 core 门面；`X-Voxel` 头做 CSRF 防护；端口占用自动 +1 重试；远程版本可浏览点选，四类内容在线下载 |
+| `voxel-web` | 本地网页（JDK 自带 HttpServer；也可 `launcher-ui.jar --web` 内置启动） | `/api/*` 全走 core 门面；`X-Voxel` 头做 CSRF 防护；端口占用自动 +1 重试；远程版本可浏览点选，四类内容在线下载 |
 
 想换 JavaFX / SWT / Electron？写一个带 `main` 的 jar，调 `com.forgottenmelody.api.Facade`
 就行，详见 [`docs/附加界面模块.md`](docs/附加界面模块.md)。
