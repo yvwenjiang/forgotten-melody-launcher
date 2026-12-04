@@ -1,13 +1,9 @@
-# 忘却的旋律启动器 · Windows 构建脚本（正式分发）
+# SPDX-License-Identifier: LGPL-3.0-or-later
+# Copyright (C) 2025 yvwenjiang 及贡献者
 #
-# 用法（PowerShell）：
-#   .\scripts\build.ps1                 # Rust → Maven → 单文件 EXE
-#   .\scripts\build.ps1 -NoExe          # 只出 JAR（不出 EXE）
-#   .\scripts\build.ps1 -NoProguard     # 跳过 ProGuard
-#   .\scripts\build.ps1 -NoFemtojar     # 跳过 femtojar
-#
-# 前置：Rust + x86_64-pc-windows-msvc；Maven；
-#       Launch4j 资源放到 build/launch4j/（可在 Git Bash 里跑 scripts/get-launch4j.sh）
+# 本文件属于「启动器本体」部分，以GNU 宽通用公共许可证第 3 版或更新版本（LGPL-3.0-or-later）发布，全文见 LICENSES/LGPL-3.0.txt。
+# 各部分分别授权的原因与边界见 NOTICE 的「各部分许可」。
+
 param(
     [switch]$NoProguard,
     [switch]$NoFemtojar,

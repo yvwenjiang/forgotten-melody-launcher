@@ -1,6 +1,13 @@
-MIT License
+MIT License（本目录专用）
 
-Copyright (c) 2024-2025 Voxel Launcher contributors
+Copyright (c) 2026 FlashyBow2077（Voxel Launcher 原作者）
+Copyright (C) 2025 yvwenjiang 及贡献者（未尽之弦的移植与改写）
+
+本目录（ui-modules/voxel-web/）是「网页界面」部分，整体以 MIT 许可发布。
+它源自 Voxel Launcher（https://gitee.com/flashybow2077/voxel-launcher，MIT），
+上游原始代码保留在本目录的 upstream/ 下，可对照查看改了什么。
+
+摘录 MIT 正文（完整文本见仓库根目录 LICENSES/MIT.txt）：
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
@@ -14,8 +21,7 @@ copies or substantial portions of the Software.
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
 IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
+
+注意：MIT 只覆盖本目录。启动器内核（launcher-java/）是 LGPL-3.0-or-later，
+终端界面（ui-modules/rtml-tui/）是 GPL-3.0-or-later，见 NOTICE。

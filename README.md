@@ -94,7 +94,8 @@ java -jar launcher-core.jar --core-service 127.0.0.1:25580
 
 ### 开源协议
 
-本项目采用 **LGPL-3.0-or-later**。第三方依赖许可与素材版权说明见 [`LICENSE`](LICENSE)、[`NOTICE`](NOTICE)。
+**分开授权**：启动器本体 LGPL-3.0-or-later，网页界面 MIT，终端界面 GPL-3.0-or-later。
+细则见 [7. 许可](#7-许可)、[`NOTICE`](NOTICE) 与 `LICENSES/`。
 
 ---
 
@@ -678,20 +679,39 @@ mclauncher/
 
 ## 7. 许可
 
-**代码：LGPL-3.0-or-later** —— 全文见 [`LICENSE`](LICENSE)。
+本项目**按目录分片授权**——因为不同部分的来源不同，硬套一个许可是不对的：
 
-选 LGPL 而不是 GPL 的理由：启动器是这个生态里的基础设施。有人想把它嵌进自己的
-启动器、有人想做付费整合包分发、有人只想改界面不想公开业务代码——GPL 会把这些
-全堵死，而它们并不伤害玩家。LGPL 保留了真正的自由（**改了我们代码的人必须公开改动**），
-同时允许闭源集成。
+| 目录 / 部分 | 许可 | 全文 | 为什么是这个 |
+| --- | --- | --- | --- |
+| `launcher-java/`（core + 现代界面） | **LGPL-3.0-or-later** | [`LICENSES/LGPL-3.0.txt`](LICENSES/LGPL-3.0.txt) | 启动器是生态里的基础设施：允许闭源集成，但改了本体必须公开改动 |
+| `ui-modules/voxel-web/`（网页界面） | **MIT** | [`LICENSES/MIT.txt`](LICENSES/MIT.txt) | 派生自 Voxel Launcher（MIT），派生作品必须保留 MIT |
+| `ui-modules/rtml-tui/`（终端界面） | **GPL-3.0-or-later** | [`LICENSES/GPL-3.0.txt`](LICENSES/GPL-3.0.txt) | 派生自 RTML（GPL-3.0），派生作品必须保持 GPL |
+| `plugins/`、`tools/`、`scripts/`、`native-rust/` | LGPL-3.0-or-later | 同上 | 本项目自有代码 |
+| `ui-modules/*/upstream/` | 各自上游许可 | 目录内 `LICENSE` | 上游原始代码，原样随附以便对照 |
 
-**不属于 LGPL 的部分**（详见 [`NOTICE`](NOTICE)）：
+每个源文件第一行区域都有 `SPDX-License-Identifier:`，标明它属于哪一片；
+`python3 tools/license-check.py` 会核对全仓库（含各分片 LICENSE 是否齐全）。
+
+三个许可可以在同一个发行包里共存：MIT 部分可任意使用（含闭源），
+GPL 部分只约束它自己那份代码的分发条件，LGPL 部分不受影响。
+
+- 只想用启动器 → **LGPL-3.0** 就够，和以前一样；
+- 想把「终端界面」拿去二次开发 → 按 **GPL-3.0** 开源你的修改；
+- 想复用「网页界面」的代码或样式 → **MIT**，署名即可。
+
+**不属于上面三个许可的部分**（详见 [`NOTICE`](NOTICE)）：
 
 - 原版「忘却的旋律」的图标、皮肤、横幅 → **版权属原作者，All rights reserved**，
-  在本仓库以明文文件存放，不适用 LGPL，本项目无权替原作者再授权；
-- `ui-modules/rtml-tui` → 衍生自 RTML Launcher，**保持 GPL-3.0**（单独加载的独立
-  模块，不改变仓库整体的 LGPL 性质）；
-- `ui-modules/voxel-web` → 样式表衍生自 Voxel Launcher（MIT），MIT 部分保留原许可。
+  在本仓库以明文文件存放，本项目无权替原作者再授权。
+
+### 上游代码随附
+
+两个派生模块都把上游原始代码**原样**放在 `upstream/` 下（Voxel Launcher v1.6.18
+的 `app/web` + `app/server.py` + `app/core`；RTML 的 `src/` + `Cargo.toml`），
+包括它们自己的 LICENSE。想核对「改了什么」，直接比对这两个目录就行。
+
+网页界面要做到「完整还原」，标准就是上游那 89 个 `/api/*` 接口；
+逐条进度见 [`docs/web功能对照.md`](docs/web功能对照.md)。
 
 ---
 

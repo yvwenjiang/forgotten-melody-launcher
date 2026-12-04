@@ -1,21 +1,10 @@
 #!/usr/bin/env bash
-# 忘却的旋律启动器重制版 — Copyright (C) 2025 yvwenjiang 及贡献者
+# SPDX-License-Identifier: LGPL-3.0-or-later
+# Copyright (C) 2025 yvwenjiang 及贡献者
 #
-# 本文件以 GNU 宽通用公共许可证第 3 版或更新版本（LGPL-3.0-or-later）授权。
-# 全文见项目根目录 LICENSE；第三方组件与原版素材的版权说明见 NOTICE。
+# 本文件属于「启动器本体」部分，以GNU 宽通用公共许可证第 3 版或更新版本（LGPL-3.0-or-later）发布，全文见 LICENSES/LGPL-3.0.txt。
+# 各部分分别授权的原因与边界见 NOTICE 的「各部分许可」。
 
-# 构建「附加界面模块」（ui-modules/*），产物与主启动器分开发行。
-#
-#   ./scripts/build-modules.sh [core-classes-dir] [输出目录]
-#   默认：build/classes-core  dist/modules
-#
-# 模块只依赖 launcher-core 的公开 API，不引用 launcher-ui；编译时 classpath
-# 只有 core 的 class 目录，因此「模块反向依赖主界面」会直接编译失败。
-#
-# 每个模块 JAR 的清单只写 Main-Class；业务类由主启动器的 Boot 解出 classes.bin
-# 后通过父类加载器提供，因此模块不能直接 `java -jar <模块>.jar`（core 的 class
-# 在 classes.bin 里，不在类路径上）。正确入口：
-#   java -jar launcher-core.jar --ui-module <模块>.jar
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"

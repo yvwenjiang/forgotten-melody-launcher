@@ -1,14 +1,10 @@
 #!/usr/bin/env bash
-# 忘却的旋律启动器重制版 — Copyright (C) 2025 yvwenjiang 及贡献者
+# SPDX-License-Identifier: LGPL-3.0-or-later
+# Copyright (C) 2025 yvwenjiang 及贡献者
 #
-# 本文件以 GNU 宽通用公共许可证第 3 版或更新版本（LGPL-3.0-or-later）授权。
-# 全文见项目根目录 LICENSE；第三方组件与原版素材的版权说明见 NOTICE。
+# 本文件属于「启动器本体」部分，以GNU 宽通用公共许可证第 3 版或更新版本（LGPL-3.0-or-later）发布，全文见 LICENSES/LGPL-3.0.txt。
+# 各部分分别授权的原因与边界见 NOTICE 的「各部分许可」。
 
-# 附加模块测试：本地 JSON-RPC 服务 + Python 插件系统（都应离线，几秒内跑完）。
-#
-#   ./scripts/plugin-test.sh            # 两个都跑（没有 python3 时跳过插件部分）
-#   ./scripts/plugin-test.sh core       # 只测本地服务
-#   ./scripts/plugin-test.sh plugin     # 只测插件
 set -euo pipefail
 SECONDS=0
 cd "$(dirname "$0")/.."
@@ -71,6 +67,8 @@ if [[ "$WHAT" == "all" || "$WHAT" == "plugin" ]]; then
         else
             echo "     跳过：没有 DISPLAY（需要图形环境才能建窗口）"
         fi
+        echo "== 许可分片（每个文件的 SPDX 头与目录策略一致） =="
+        python3 "$ROOT/tools/license-check.py"
         echo "== 数据目录覆盖（-Dmelody.home / FM_HOME） =="
         java -cp "$TOOLS:$CLASSES" PathsTest
         echo "== --ui retro|modern 参数解析 =="

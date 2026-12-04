@@ -1,18 +1,11 @@
 /*
- * 忘却的旋律启动器重制版 · voxel-web 前端渲染自检 — Copyright (C) 2025 yvwenjiang 及贡献者
+ * SPDX-License-Identifier: LGPL-3.0-or-later
+ * Copyright (C) 2025 yvwenjiang 及贡献者
  *
- * 本文件以 GNU 宽通用公共许可证第 3 版或更新版本（LGPL-3.0-or-later）授权。
- * 全文见项目根目录 LICENSE。
- *
- * 这里不跑浏览器：给 app.js 喂一套最小 DOM/网络桩，直接调用两个渲染函数，
- * 检查「下载游戏版本」与「内容管理（整合包）」两页真的渲染出了新控件。
- * 这样纯 JS 里的模板拼错（漏变量、少括号）在 CI 里就能发现，
- * 而不是等到打开网页才白屏。
- *
- *   node tools/web-render-test.js      # 需要 node；没有就跳过
- *
- * 退出码：0 全过；1 有失败。
+ * 本文件属于「启动器本体」部分，以GNU 宽通用公共许可证第 3 版或更新版本（LGPL-3.0-or-later）发布，全文见 LICENSES/LGPL-3.0.txt。
+ * 各部分分别授权的原因与边界见 NOTICE 的「各部分许可」。
  */
+
 const fs = require('fs');
 const el = { addEventListener() {}, innerHTML: '', textContent: '', classList: { toggle() {} },
              querySelector() { return null; }, value: '' };

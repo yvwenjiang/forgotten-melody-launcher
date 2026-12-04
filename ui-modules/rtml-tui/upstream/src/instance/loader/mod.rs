@@ -1,0 +1,328 @@
+// ========================================================================
+//                     项目许可说明 / License Notice
+// ========================================================================
+//
+// 本项目 RustedTuiMcLauncher (RTML) 基于 rmcl 项目开发。
+// Original code derived from rmcl (https://github.com/objz/rmcl).
+//
+// This is a modified version of rmcl. Modifications made in 2026 by RTML Contributors.
+//
+// Copyright (C) 2024-2026 objz (rmcl original author)
+// Copyright (C) 2026 RTML Contributors
+//
+// 本项目包含 rmcl 的原始代码以及 RTML 的新增功能。
+// This project contains original code from rmcl and additional features by RTML.
+//
+// 所有代码均采用 GPL-3.0 许可证授权。
+// All code is licensed under the GNU General Public License v3.0.
+//
+// 部分代码还参考/移植自 BonNext (https://github.com/anomalyco/BonNextMinecraftLauncher-Rust)。
+// Additional code referenced/ported from BonNext (https://github.com/anomalyco/BonNextMinecraftLauncher-Rust).
+//
+// Copyright (C) 2024-2026 anomalyco (BonNext author)
+//
+// The Terracotta online multiplayer (陶瓦联机) feature is modeled after
+// HMCL (Hello Minecraft! Launcher, https://github.com/HMCL-dev/HMCL),
+// Copyright (C) 2025 huangyuhui and contributors.
+//
+// ========================================================================
+
+
+// mod loader installation. each loader (fabric, forge, neoforge, quilt, vanilla)
+// implements the same trait so the UI can treat them uniformly: pick game version,
+// pick loader version, install. the actual installation strategies differ wildly
+// though (fabric/quilt just download jars, forge/neoforge run a whole java installer).
+
+mod fabric;
+mod forge;
+mod neoforge;
+mod quilt;
+mod vanilla;
+
+use std::path::Path;
+
+use async_trait::async_trait;
+use thiserror::Error;
+
+use crate::instance::models::ModLoader;
+use crate::net::{HttpClient, NetError};
+
+#[derive(Debug, Error)]
+pub enum InstallerError {
+    #[error("IO error: {0}")]
+    Io(#[from] std::io::Error),
+    #[error("Process failed: {0}")]
+    ProcessFailed(String),
+    #[error("Profile error: {0}")]
+    Profile(String),
+}
+
+#[derive(Debug, Error)]
+pub enum InstallError {
+    #[error("Download error: {0}")]
+    Download(#[from] NetError),
+    #[error("Installer error: {0}")]
+    Installer(#[from] InstallerError),
+}
+
+pub use vanilla::VanillaInstaller;
+
+#[derive(Debug, Clone)]
+pub struct GameVersion {
+    pub id: String,
+    pub stable: bool,
+}
+
+#[async_trait]
+pub trait ModLoaderInstaller: Send + Sync {
+    fn loader_type(&self) -> ModLoader;
+
+    async fn get_game_versions(&self, client: &HttpClient) -> Result<Vec<GameVersion>, NetError>;
+
+    async fn get_versions(
+        &self,
+        client: &HttpClient,
+        game_version: &str,
+    ) -> Result<Vec<String>, NetError>;
+
+    async fn install(
+        &self,
+        client: &HttpClient,
+        game_version: &str,
+        loader_version: &str,
+        instance_dir: &Path,
+        meta_dir: &Path,
+    ) -> Result<(), InstallError>;
+}
+
+// writes raw profile JSON bytes to meta_dir/loader-profiles/<filename>.
+// callers that already have the upstream bytes (fabric/quilt http fetch,
+// legacy forge versionInfo extract) use this directly to keep the on-disk
+// file byte-for-byte identical to the source.
+pub(crate) async fn save_profile_bytes(
+    meta_dir: &Path,
+    filename: &str,
+    bytes: &[u8],
+) -> std::io::Result<()> {
+    let profiles_dir = meta_dir.join("loader-profiles");
+    tokio::fs::create_dir_all(&profiles_dir).await?;
+    tokio::fs::write(profiles_dir.join(filename), bytes).await
+}
+
+// used by forge/neoforge. their java installer drops a version json into
+// .minecraft/versions/. we copy that file byte-for-byte to our loader
+// profile cache so launch-time code sees the full upstream JSON -
+// inheritsFrom, arguments.jvm, library rules, all of it - instead of a
+// stripped-down version that would silently drop modern features (e.g.
+// the --add-opens flags forge 1.17+ ships for java 17+ support).
+pub(crate) async fn save_installer_profile(
+    instance_dir: &Path,
+    meta_dir: &Path,
+    version_dir_name: &str,
+    profile_filename: &str,
+) -> Result<(), InstallerError> {
+    let ver_json_path = instance_dir
+        .join(".minecraft")
+        .join("versions")
+        .join(version_dir_name)
+        .join(format!("{version_dir_name}.json"));
+
+    if !ver_json_path.exists() {
+        tracing::debug!(
+            "Installer profile JSON missing: {}",
+            ver_json_path.display()
+        );
+        return Err(InstallerError::Profile(format!(
+            "Version JSON not found at {}",
+            ver_json_path.display()
+        )));
+    }
+
+    tracing::debug!(
+        "Saving installer profile {} from {}",
+        profile_filename,
+        ver_json_path.display()
+    );
+    let raw = tokio::fs::read(&ver_json_path).await?;
+
+    let profiles_dir = meta_dir.join("loader-profiles");
+    tokio::fs::create_dir_all(&profiles_dir).await?;
+    let profile_path = profiles_dir.join(profile_filename);
+    tokio::fs::write(&profile_path, &raw).await?;
+    tracing::debug!(
+        "Saved installer profile to {} ({} bytes)",
+        profile_path.display(),
+        raw.len()
+    );
+    Ok(())
+}
+
+pub fn get_installer(loader: ModLoader) -> Box<dyn ModLoaderInstaller + Send + Sync> {
+    match loader {
+        ModLoader::Vanilla => Box::new(vanilla::VanillaInstaller),
+        ModLoader::Fabric => Box::new(fabric::FabricInstaller),
+        ModLoader::Forge => Box::new(forge::ForgeInstaller),
+        ModLoader::NeoForge => Box::new(neoforge::NeoForgeInstaller),
+        ModLoader::Quilt => Box::new(quilt::QuiltInstaller),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // the factory maps every ModLoader variant to its concrete installer.
+    // covering all five arms catches a misordered match or a copy-paste typo
+    // that would route, say, NeoForge to the Forge installer.
+    #[rstest::rstest]
+    #[case::vanilla(ModLoader::Vanilla)]
+    #[case::forge(ModLoader::Forge)]
+    #[case::neoforge(ModLoader::NeoForge)]
+    #[case::fabric(ModLoader::Fabric)]
+    #[case::quilt(ModLoader::Quilt)]
+    fn get_installer_returns_matching_loader_type(#[case] loader: ModLoader) {
+        let installer = get_installer(loader);
+        assert_eq!(installer.loader_type(), loader);
+    }
+
+    #[tokio::test]
+    #[ignore = "hits live Mojang API"]
+    async fn test_vanilla_get_game_versions() {
+        let client = HttpClient::new();
+        let installer = VanillaInstaller;
+        let versions = installer.get_game_versions(&client).await.unwrap();
+        assert!(!versions.is_empty());
+        assert!(versions.iter().any(|v| v.id == "1.20.1"));
+    }
+
+    #[tokio::test]
+    async fn save_installer_profile_copies_raw_bytes_verbatim() {
+        use tempfile::TempDir;
+        let tmp = TempDir::new().unwrap();
+        let instance_dir = tmp.path().join("instance");
+        let meta_dir = tmp.path().join("meta");
+
+        // a synthetic installer version JSON with the modern arguments
+        // object - exactly the shape we used to strip.
+        let installer_json = br#"{
+            "id": "1.20.1-forge-47.2.0",
+            "inheritsFrom": "1.20.1",
+            "mainClass": "cpw.mods.bootstraplauncher.BootstrapLauncher",
+            "libraries": [{ "name": "net.minecraftforge:forge:47.2.0" }],
+            "arguments": {
+                "game": ["--launchTarget", "forge_client"],
+                "jvm": ["--add-opens", "java.base/sun.security.util=cpw.mods.securejarhandler"]
+            }
+        }"#;
+
+        let ver_dir = instance_dir
+            .join(".minecraft")
+            .join("versions")
+            .join("1.20.1-forge-47.2.0");
+        std::fs::create_dir_all(&ver_dir).unwrap();
+        let ver_json_path = ver_dir.join("1.20.1-forge-47.2.0.json");
+        std::fs::write(&ver_json_path, installer_json).unwrap();
+
+        save_installer_profile(
+            &instance_dir,
+            &meta_dir,
+            "1.20.1-forge-47.2.0",
+            "forge-1.20.1-47.2.0.json",
+        )
+        .await
+        .unwrap();
+
+        let saved = std::fs::read(
+            meta_dir
+                .join("loader-profiles")
+                .join("forge-1.20.1-47.2.0.json"),
+        )
+        .unwrap();
+        assert_eq!(
+            saved,
+            installer_json.to_vec(),
+            "saved profile should be byte-for-byte identical to installer output"
+        );
+    }
+
+    // shape-pinning test: a synthetic versionInfo from a 1.7.10 forge
+    // install_profile.json must deserialise as a LaunchProfile so the
+    // launch flow's render_args + resolve pipeline can consume it. no
+    // filesystem round-trip; serde_json directly on the literal bytes.
+    #[test]
+    fn legacy_forge_version_info_deserialises_as_launch_profile() {
+        let bytes = br#"{
+            "id": "1.7.10-Forge10.13.4.1614-1.7.10",
+            "mainClass": "net.minecraft.launchwrapper.Launch",
+            "minecraftArguments": "--username ${auth_player_name} --tweakClass cpw.mods.fml.common.launcher.FMLTweaker",
+            "libraries": [
+                { "name": "net.minecraftforge:forge:10.13.4.1614", "url": "http://files.minecraftforge.net/maven/" },
+                { "name": "net.minecraft:launchwrapper:1.9" }
+            ]
+        }"#;
+
+        let profile: crate::launch_profile::model::LaunchProfile =
+            serde_json::from_slice(bytes).unwrap();
+        assert_eq!(profile.id, "1.7.10-Forge10.13.4.1614-1.7.10");
+        assert_eq!(
+            profile.main_class.as_deref(),
+            Some("net.minecraft.launchwrapper.Launch")
+        );
+        // legacy forge profiles omit inheritsFrom; the launch flow's
+        // implicit fallback adds it before resolve.
+        assert!(profile.inherits_from.is_none());
+        assert!(
+            profile
+                .minecraft_arguments
+                .as_deref()
+                .unwrap()
+                .contains("--tweakClass")
+        );
+        assert_eq!(profile.libraries.len(), 2);
+        assert_eq!(
+            profile.libraries[0].name,
+            "net.minecraftforge:forge:10.13.4.1614"
+        );
+        assert_eq!(
+            profile.libraries[0].url.as_deref(),
+            Some("http://files.minecraftforge.net/maven/")
+        );
+        // legacy libs typically have no downloads.artifact; they resolve
+        // at launch time via maven_coord_to_path(name).
+        assert!(profile.libraries[0].downloads.is_none());
+    }
+
+    // shape-pinning test: a synthetic upstream fabric profile (no
+    // inheritsFrom, no arguments, libraries with name+url) must
+    // deserialise as a LaunchProfile so the install path can write it
+    // through to disk and the launch flow can read it back.
+    #[test]
+    fn raw_fabric_profile_bytes_parse_as_launch_profile() {
+        let bytes = br#"{
+            "id": "fabric-loader-0.14.21-1.20.1",
+            "mainClass": "net.fabricmc.loader.impl.launch.knot.KnotClient",
+            "libraries": [
+                { "name": "net.fabricmc:fabric-loader:0.14.21", "url": "https://maven.fabricmc.net/" },
+                { "name": "net.fabricmc:intermediary:1.20.1", "url": "https://maven.fabricmc.net/" }
+            ]
+        }"#;
+
+        let parsed: crate::launch_profile::model::LaunchProfile =
+            serde_json::from_slice(bytes).unwrap();
+        assert_eq!(parsed.id, "fabric-loader-0.14.21-1.20.1");
+        assert_eq!(
+            parsed.main_class.as_deref(),
+            Some("net.fabricmc.loader.impl.launch.knot.KnotClient")
+        );
+        // upstream Fabric profiles omit inheritsFrom; the launch flow's
+        // implicit fallback handles it before resolve.
+
+        assert!(parsed.inherits_from.is_none());
+        assert!(parsed.arguments.is_none());
+        assert_eq!(parsed.libraries.len(), 2);
+        assert_eq!(
+            parsed.libraries[0].url.as_deref(),
+            Some("https://maven.fabricmc.net/")
+        );
+    }
+}

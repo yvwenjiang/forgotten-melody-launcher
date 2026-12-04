@@ -1,8 +1,10 @@
 /*
- * 未尽之弦 · 网页界面的中文字体 — Copyright (C) 2025 yvwenjiang 及贡献者
+ * SPDX-License-Identifier: MIT
+ * Copyright (C) 2025 yvwenjiang 及贡献者
+ * Copyright (c) 2026 FlashyBow2077（Voxel Launcher 原作者）
  *
- * 本文件以 GNU 宽通用公共许可证第 3 版或更新版本（LGPL-3.0-or-later）授权。
- * 全文见项目根目录 LICENSE。
+ * 本文件属于「网页界面」部分，以MIT发布，全文见 LICENSES/MIT.txt。
+ * 各部分分别授权的原因与边界见 NOTICE 的「各部分许可」。
  */
 
 /*

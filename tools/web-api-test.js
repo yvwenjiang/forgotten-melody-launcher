@@ -1,19 +1,11 @@
 /*
- * 未尽之弦 · 网页界面 ↔ 后端接口对齐自检 — Copyright (C) 2025 yvwenjiang 及贡献者
+ * SPDX-License-Identifier: LGPL-3.0-or-later
+ * Copyright (C) 2025 yvwenjiang 及贡献者
  *
- * 本文件以 GNU 宽通用公共许可证第 3 版或更新版本（LGPL-3.0-or-later）授权。
- * 全文见项目根目录 LICENSE。
- *
- * 为什么需要这个：网页界面（app.js）和 Java 侧路由（WebServer.java）是两份
- * 各自演进的代码，最容易出现的不是「报错」，而是**静默失配**——
- *   · 页面调了一个后端根本没有的接口 → 点了没反应，控制台里才有 404；
- *   · 后端加了接口但页面没接 → 功能做了玩家看不到。
- * 这里做静态双向比对，node 就能跑，不需要起服务、不需要浏览器。
- *
- *   node tools/web-api-test.js
- *
- * 退出码：0 全过；1 有失败。
+ * 本文件属于「启动器本体」部分，以GNU 宽通用公共许可证第 3 版或更新版本（LGPL-3.0-or-later）发布，全文见 LICENSES/LGPL-3.0.txt。
+ * 各部分分别授权的原因与边界见 NOTICE 的「各部分许可」。
  */
+
 const fs = require('fs');
 const path = require('path');
 

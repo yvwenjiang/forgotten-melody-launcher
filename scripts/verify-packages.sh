@@ -1,23 +1,10 @@
 #!/usr/bin/env bash
-# 忘却的旋律启动器重制版 — Copyright (C) 2025 yvwenjiang 及贡献者
+# SPDX-License-Identifier: LGPL-3.0-or-later
+# Copyright (C) 2025 yvwenjiang 及贡献者
 #
-# 本文件以 GNU 宽通用公共许可证第 3 版或更新版本（LGPL-3.0-or-later）授权。
-# 全文见项目根目录 LICENSE；第三方组件与原版素材的版权说明见 NOTICE。
+# 本文件属于「启动器本体」部分，以GNU 宽通用公共许可证第 3 版或更新版本（LGPL-3.0-or-later）发布，全文见 LICENSES/LGPL-3.0.txt。
+# 各部分分别授权的原因与边界见 NOTICE 的「各部分许可」。
 
-# 逐个验证 dist/release/ 里每个发行包「解出来能用」。
-#
-#   ./scripts/verify-packages.sh [目录]
-#
-# 不是看文件大小对不对，而是真的解包、真的把 core 跑起来、真的连一次 JSON-RPC：
-#
-#   .deb          ar 解三件套 → tar 解 payload → 跑 --core-service → core.ping
-#   .rpm          rpm2cpio | cpio → 同样跑一遍
-#   .pkg.tar.zst  bsdtar 解 → 检查 .PKGINFO/.MTREE → 同样跑一遍
-#   .tar.gz       解压 → 检查启动脚本可执行 → 同样跑一遍
-#   .AppImage     自解包 → 检查 AppDir/AppRun/.desktop → 同样跑一遍
-#   -setup.exe    7z 列出 → 确认启动入口 / 自带 JRE / 许可文件
-#
-# 任何一项失败都会让脚本以非 0 退出。
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"

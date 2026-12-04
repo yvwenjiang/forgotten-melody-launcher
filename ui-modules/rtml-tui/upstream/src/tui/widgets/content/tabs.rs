@@ -1,0 +1,528 @@
+// ========================================================================
+//                     项目许可说明 / License Notice
+// ========================================================================
+//
+// 本项目 RustedTuiMcLauncher (RTML) 基于 rmcl 项目开发。
+// Original code derived from rmcl (https://github.com/objz/rmcl).
+//
+// This is a modified version of rmcl. Modifications made in 2026 by RTML Contributors.
+//
+// Copyright (C) 2024-2026 objz (rmcl original author)
+// Copyright (C) 2026 RTML Contributors
+//
+// 本项目包含 rmcl 的原始代码以及 RTML 的新增功能。
+// This project contains original code from rmcl and additional features by RTML.
+//
+// 所有代码均采用 GPL-3.0 许可证授权。
+// All code is licensed under the GNU General Public License v3.0.
+//
+// 部分代码还参考/移植自 BonNext (https://github.com/anomalyco/BonNextMinecraftLauncher-Rust)。
+// Additional code referenced/ported from BonNext (https://github.com/anomalyco/BonNextMinecraftLauncher-Rust).
+//
+// Copyright (C) 2024-2026 anomalyco (BonNext author)
+//
+// The Terracotta online multiplayer (陶瓦联机) feature is modeled after
+// HMCL (Hello Minecraft! Launcher, https://github.com/HMCL-dev/HMCL),
+// Copyright (C) 2025 huangyuhui and contributors.
+//
+// ========================================================================
+
+
+// the outer frame for the content area: tab bar, keybind footer,
+// and dispatching render calls to the active tab's widget.
+// also renders the instance name/version header with run state indicators.
+
+use ratatui::{
+    Frame,
+    layout::{Alignment, Constraint, Layout, Rect},
+    style::{Modifier, Style},
+    text::{Line, Span},
+    widgets::{Block, Borders, Paragraph},
+};
+use throbber_widgets_tui::{Throbber, ThrobberState};
+
+use crate::config::theme::{BORDER_STYLE, THEME};
+use crate::tui::app::FocusedArea;
+
+use crate::tui::widgets::styled_title;
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum ContentTab {
+    #[default]
+    Mods,
+    ResourcePacks,
+    Shaders,
+    Screenshots,
+    Worlds,
+    Logs,
+}
+
+impl ContentTab {
+    const ALL: &'static [ContentTab] = &[
+        ContentTab::Mods,
+        ContentTab::ResourcePacks,
+        ContentTab::Shaders,
+        ContentTab::Screenshots,
+        ContentTab::Worlds,
+        ContentTab::Logs,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            ContentTab::Mods => "模组",
+            ContentTab::ResourcePacks => "资源包",
+            ContentTab::Shaders => "光影",
+            ContentTab::Screenshots => "截图",
+            ContentTab::Worlds => "存档",
+            ContentTab::Logs => "日志",
+        }
+    }
+
+    pub fn index(self) -> usize {
+        Self::ALL.iter().position(|&t| t == self).unwrap_or(0)
+    }
+
+    pub fn next(self) -> Self {
+        Self::ALL[(self.index() + 1) % Self::ALL.len()]
+    }
+
+    pub fn previous(self) -> Self {
+        let idx = self.index();
+        Self::ALL[if idx == 0 {
+            Self::ALL.len() - 1
+        } else {
+            idx - 1
+        }]
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn render(
+    frame: &mut Frame,
+    area: Rect,
+    focused: FocusedArea,
+    tab: ContentTab,
+    instance: Option<&crate::instance::InstanceConfig>,
+    mods_state: &mut super::list::ContentListState,
+    resource_packs_state: &mut super::list::ContentListState,
+    shaders_state: &mut super::list::ContentListState,
+    worlds_state: &mut super::list::ContentListState,
+    screenshots_state: &mut crate::tui::widgets::screenshots_grid::ScreenshotsState,
+    logs_state: &mut crate::tui::widgets::logs_viewer::LogsState,
+    instances_dir: &std::path::Path,
+    picker: &ratatui_image::picker::Picker,
+) {
+    let theme = THEME.as_ref();
+    let is_focused = focused == FocusedArea::Content;
+
+    let border_color = if is_focused {
+        theme.accent()
+    } else {
+        theme.border()
+    };
+
+    let tab_titles: Vec<Span> = ContentTab::ALL
+        .iter()
+        .enumerate()
+        .flat_map(|(i, t)| {
+            let mut spans = Vec::new();
+            if i > 0 {
+                spans.push(Span::styled(
+                    "\u{2022}",
+                    Style::default().fg(theme.text_dim()),
+                ));
+            }
+            if i == tab.index() {
+                let style = Style::default()
+                    .fg(theme.accent())
+                    .add_modifier(Modifier::BOLD);
+                spans.push(Span::styled(format!(" {} ", t.label()), style));
+            } else {
+                spans.push(Span::styled(
+                    format!(" {} ", t.label()),
+                    Style::default().fg(theme.text()),
+                ));
+            }
+            spans
+        })
+        .collect();
+
+    let search_line = match tab {
+        ContentTab::Mods => mods_state.search.title_line(),
+        ContentTab::ResourcePacks => resource_packs_state.search.title_line(),
+        ContentTab::Shaders => shaders_state.search.title_line(),
+        ContentTab::Worlds => worlds_state.search.title_line(),
+        ContentTab::Screenshots => screenshots_state.search.title_line(),
+        ContentTab::Logs => {
+            if logs_state.viewer_focused {
+                logs_state.viewer_search.title_line()
+            } else {
+                logs_state.search.title_line()
+            }
+        }
+    };
+
+    let mut block = Block::default()
+        .title_top(Line::from(tab_titles))
+        .borders(Borders::ALL)
+        .border_type(BORDER_STYLE.to_border_type())
+        .border_style(Style::default().fg(border_color));
+
+    if let Some(sl) = search_line {
+        block = block.title_top(sl);
+    }
+
+    // keybinds change depending on which tab is active and whether
+    // the content panel or instances panel has focus
+    let kb: Option<&[(&str, &str)]> = if is_focused {
+        Some(match tab {
+            ContentTab::Mods | ContentTab::ResourcePacks | ContentTab::Shaders => &[
+                ("↑↓/jk", " 导航"),
+                ("Space", " 切换启用"),
+                ("d", " 删除"),
+                ("o", " 打开目录"),
+                ("←→/hl", " 切换标签"),
+                ("/", " 搜索"),
+                ("Tab", " 切换面板"),
+            ],
+            ContentTab::Worlds => &[
+                ("↑↓/jk", " 导航"),
+                ("d", " 删除"),
+                ("o", " 打开目录"),
+                ("←→/hl", " 切换标签"),
+                ("/", " 搜索"),
+                ("Tab", " 切换面板"),
+            ],
+            ContentTab::Screenshots => &[
+                ("Shift+HJKL", " 网格"),
+                ("Enter", " 打开"),
+                ("d", " 删除"),
+                ("o", " 打开目录"),
+                ("←→/hl", " 切换标签"),
+                ("/", " 搜索"),
+                ("Tab", " 切换面板"),
+            ],
+            ContentTab::Logs => {
+                if logs_state.viewer_focused {
+                    &[
+                        ("↑↓/jk", " 滚动"),
+                        ("g/G", " 顶部/底部"),
+                        ("d", " 删除"),
+                        ("Esc", " 返回"),
+                        ("/", " 搜索"),
+                    ]
+                } else {
+                    &[
+                        ("↑↓/jk", " 导航"),
+                        ("Enter", " 查看"),
+                        ("d", " 删除"),
+                        ("←→/hl", " 切换标签"),
+                        ("/", " 搜索"),
+                        ("Tab", " 切换面板"),
+                    ]
+                }
+            }
+        })
+    } else if focused == FocusedArea::Instances {
+        Some(&[
+            ("Enter/Space", " 启动"),
+            ("a", " 新建"),
+            ("i", " 导入"),
+            ("d", " 删除"),
+            ("r", " 重命名"),
+            ("o", " 打开目录"),
+            ("/", " 搜索"),
+            ("Esc", " 终止"),
+            ("Tab", " 切换面板"),
+        ])
+    } else {
+        None
+    };
+
+    if let Some(kb) = kb {
+        let lines =
+            crate::tui::widgets::popups::keybind_lines_wrapped(kb, area.width.saturating_sub(2));
+        for line in lines {
+            block = block.title_bottom(line);
+        }
+    }
+
+    let content_area = block.inner(area);
+    frame.render_widget(block, area);
+
+    // lazy-load: only scan when switching to an instance that hasn't been loaded yet
+    match tab {
+        ContentTab::Mods => {
+            if let Some(instance) = instance {
+                if mods_state.loaded_for.as_deref() != Some(instance.name.as_str()) {
+                    let content_dir = instances_dir
+                        .join(&instance.name)
+                        .join(".minecraft")
+                        .join("mods");
+                    mods_state.start_load(
+                        &content_dir,
+                        &instance.name,
+                        crate::instance::scan_one_mod,
+                        ".jar",
+                    );
+                    mods_state.watch_dir(content_dir);
+                }
+                super::list::render(
+                    frame,
+                    content_area,
+                    mods_state,
+                    is_focused,
+                    "加载模组中...",
+                    "没有安装模组",
+                    picker,
+                );
+            } else {
+                frame.render_widget(
+                    Paragraph::new("未选择实例")
+                        .style(Style::default().fg(theme.text_dim())),
+                    content_area,
+                );
+            }
+        }
+        ContentTab::ResourcePacks => {
+            if let Some(instance) = instance {
+                if resource_packs_state.loaded_for.as_deref() != Some(instance.name.as_str()) {
+                    let content_dir = instances_dir
+                        .join(&instance.name)
+                        .join(".minecraft")
+                        .join("resourcepacks");
+                    resource_packs_state.start_load(
+                        &content_dir,
+                        &instance.name,
+                        crate::instance::scan_one_resource_pack,
+                        ".zip",
+                    );
+                    resource_packs_state.watch_dir(content_dir);
+                }
+                super::list::render(
+                    frame,
+                    content_area,
+                    resource_packs_state,
+                    is_focused,
+                    "加载资源包中...",
+                    "没有安装资源包",
+                    picker,
+                );
+            } else {
+                frame.render_widget(
+                    Paragraph::new("未选择实例")
+                        .style(Style::default().fg(theme.text_dim())),
+                    content_area,
+                );
+            }
+        }
+        ContentTab::Shaders => {
+            if let Some(instance) = instance {
+                if shaders_state.loaded_for.as_deref() != Some(instance.name.as_str()) {
+                    let content_dir = instances_dir
+                        .join(&instance.name)
+                        .join(".minecraft")
+                        .join("shaderpacks");
+                    shaders_state.start_load(
+                        &content_dir,
+                        &instance.name,
+                        crate::instance::scan_one_shader,
+                        ".zip",
+                    );
+                    shaders_state.watch_dir(content_dir);
+                }
+                super::list::render(
+                    frame,
+                    content_area,
+                    shaders_state,
+                    is_focused,
+                    "加载光影中...",
+                    "没有安装光影",
+                    picker,
+                );
+            } else {
+                frame.render_widget(
+                    Paragraph::new("未选择实例")
+                        .style(Style::default().fg(theme.text_dim())),
+                    content_area,
+                );
+            }
+        }
+        ContentTab::Logs => {
+            if let Some(instance) = instance {
+                if logs_state.loaded_for.as_deref() != Some(instance.name.as_str()) {
+                    logs_state.start_load(instances_dir, &instance.name);
+                }
+                crate::tui::widgets::logs_viewer::render(
+                    frame,
+                    content_area,
+                    logs_state,
+                    is_focused,
+                );
+            } else {
+                frame.render_widget(
+                    Paragraph::new("未选择实例")
+                        .style(Style::default().fg(theme.text_dim())),
+                    content_area,
+                );
+            }
+        }
+        ContentTab::Screenshots => {
+            if let Some(instance) = instance {
+                if screenshots_state.loaded_for.as_deref() != Some(instance.name.as_str()) {
+                    screenshots_state.start_load(instances_dir, &instance.name);
+                }
+                crate::tui::widgets::screenshots_grid::render(
+                    frame,
+                    content_area,
+                    screenshots_state,
+                    is_focused,
+                );
+            } else {
+                frame.render_widget(
+                    Paragraph::new("未选择实例")
+                        .style(Style::default().fg(theme.text_dim())),
+                    content_area,
+                );
+            }
+        }
+        ContentTab::Worlds => {
+            if let Some(instance) = instance {
+                if worlds_state.loaded_for.as_deref() != Some(instance.name.as_str()) {
+                    let content_dir = instances_dir
+                        .join(&instance.name)
+                        .join(".minecraft")
+                        .join("saves");
+                    worlds_state.start_load(
+                        &content_dir,
+                        &instance.name,
+                        crate::instance::scan_one_world,
+                        "",
+                    );
+                    worlds_state.watch_dir(content_dir);
+                }
+                super::list::render(
+                    frame,
+                    content_area,
+                    worlds_state,
+                    is_focused,
+                    "加载存档中...",
+                    "没有存档",
+                    picker,
+                );
+            } else {
+                frame.render_widget(
+                    Paragraph::new("No instance selected.")
+                        .style(Style::default().fg(theme.text_dim())),
+                    content_area,
+                );
+            }
+        }
+    }
+}
+
+// the header bar above the content tabs, showing instance name, loader info,
+// and a spinner/error indicator when the instance is running or crashed
+
+pub fn title(
+    frame: &mut Frame,
+    area: Rect,
+    focused: FocusedArea,
+    instance: Option<&crate::instance::InstanceConfig>,
+    throbber_state: &mut ThrobberState,
+) {
+    let theme = THEME.as_ref();
+    let color = if focused == FocusedArea::Content {
+        theme.accent()
+    } else {
+        theme.border()
+    };
+
+    let block = Block::default()
+        .title(styled_title("内容", true))
+        .borders(Borders::ALL)
+        .border_type(BORDER_STYLE.to_border_type())
+        .border_style(Style::default().fg(color));
+
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+
+    match instance {
+        None => {
+            frame.render_widget(
+                Paragraph::new("未选择实例").style(Style::default().fg(theme.text_dim())),
+                inner,
+            );
+        }
+        Some(inst) => {
+            let [left_area, right_area] =
+                Layout::horizontal([Constraint::Min(0), Constraint::Length(32)]).areas(inner);
+
+            use crate::instance::running::RunState;
+            let run_state = crate::instance::running::get(&inst.name);
+
+            match run_state {
+                Some(RunState::Authenticating)
+                | Some(RunState::Running)
+                | Some(RunState::Starting) => {
+                    let throbber = Throbber::default()
+                        .label(inst.name.as_str())
+                        .style(
+                            Style::default()
+                                .fg(theme.text())
+                                .add_modifier(Modifier::BOLD),
+                        )
+                        .throbber_style(
+                            Style::default()
+                                .fg(theme.success())
+                                .add_modifier(Modifier::BOLD),
+                        )
+                        .throbber_set(throbber_widgets_tui::BRAILLE_EIGHT_DOUBLE)
+                        .use_type(throbber_widgets_tui::WhichUse::Spin);
+                    frame.render_stateful_widget(throbber, left_area, throbber_state);
+                }
+                Some(RunState::Crashed(_)) => {
+                    frame.render_widget(
+                        Paragraph::new(Line::from(vec![
+                            Span::styled(
+                                "\u{2717} ",
+                                Style::default()
+                                    .fg(theme.error())
+                                    .add_modifier(Modifier::BOLD),
+                            ),
+                            Span::styled(
+                                inst.name.as_str(),
+                                Style::default()
+                                    .fg(theme.text())
+                                    .add_modifier(Modifier::BOLD),
+                            ),
+                        ])),
+                        left_area,
+                    );
+                }
+                None => {
+                    frame.render_widget(
+                        Paragraph::new(Span::styled(
+                            inst.name.as_str(),
+                            Style::default()
+                                .fg(theme.text())
+                                .add_modifier(Modifier::BOLD),
+                        )),
+                        left_area,
+                    );
+                }
+            }
+
+            let loader_str = match &inst.loader_version {
+                Some(lv) => format!("{} \u{00b7} {} {}", inst.game_version, inst.loader, lv),
+                None => format!("{} \u{00b7} {}", inst.game_version, inst.loader),
+            };
+            frame.render_widget(
+                Paragraph::new(loader_str)
+                    .style(Style::default().fg(theme.text_dim()))
+                    .alignment(Alignment::Right),
+                right_area,
+            );
+        }
+    }
+}

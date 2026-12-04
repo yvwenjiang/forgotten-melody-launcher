@@ -1,12 +1,11 @@
 /*
- * 未尽之弦 · 数据目录覆盖 — Copyright (C) 2025 yvwenjiang 及贡献者
+ * SPDX-License-Identifier: LGPL-3.0-or-later
+ * Copyright (C) 2025 yvwenjiang 及贡献者
  *
- * 本文件以 GNU 宽通用公共许可证第 3 版或更新版本（LGPL-3.0-or-later）授权。
- * 全文见项目根目录 LICENSE。
- *
- * 测试/多开靠 -Dmelody.home=<目录> 或 FM_HOME 换掉数据根目录。这里验 -D 那条；
- * FM_HOME 只在 -D 没给时才读，逻辑同一行代码，子进程验证不划算。
+ * 本文件属于「启动器本体」部分，以GNU 宽通用公共许可证第 3 版或更新版本（LGPL-3.0-or-later）发布，全文见 LICENSES/LGPL-3.0.txt。
+ * 各部分分别授权的原因与边界见 NOTICE 的「各部分许可」。
  */
+
 import com.forgottenmelody.mc.Paths;
 
 public final class PathsTest {

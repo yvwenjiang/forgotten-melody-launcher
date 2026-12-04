@@ -1,35 +1,10 @@
 #!/usr/bin/env bash
-# 忘却的旋律启动器重制版 — Copyright (C) 2025 yvwenjiang 及贡献者
+# SPDX-License-Identifier: LGPL-3.0-or-later
+# Copyright (C) 2025 yvwenjiang 及贡献者
 #
-# 本文件以 GNU 宽通用公共许可证第 3 版或更新版本（LGPL-3.0-or-later）授权。
-# 全文见项目根目录 LICENSE；第三方组件与原版素材的版权说明见 NOTICE。
+# 本文件属于「启动器本体」部分，以GNU 宽通用公共许可证第 3 版或更新版本（LGPL-3.0-or-later）发布，全文见 LICENSES/LGPL-3.0.txt。
+# 各部分分别授权的原因与边界见 NOTICE 的「各部分许可」。
 
-# 打 v10 的全部发行物。
-#
-#   ./scripts/package.sh                    # 全部
-#   ./scripts/package.sh --only deb         # 只打 .deb
-#   ./scripts/package.sh --flavor tui       # 只打终端界面
-#   ./scripts/package.sh --arch aarch64     # 只打 ARM64
-#
-# 产物在 dist/release/，分三类：
-#
-#   一、可单独取用的零件
-#       forgotten-melody-core-<ver>.jar        业务层
-#       forgotten-melody-ui-<ver>.jar          Swing 界面（配合 core）
-#       forgotten-melody-tui-<ver>.jar         终端界面模块
-#       forgotten-melody-web-<ver>.jar         网页界面模块
-#       mc_download-<ver>-<os>-<arch>.{so,dll} Rust 下载核心（4 个平台组合）
-#       *.deflate                              同上的预压缩版（启动器会自己解压）
-#
-#   二、Linux 发行包（x86_64 + aarch64，各 3 个界面）
-#       .deb / .rpm / .pkg.tar.zst / .tar.gz / .AppImage(x86_64)
-#
-#   三、Windows（x86_64 + aarch64，各 3 个界面）
-#       *-setup.exe                 安装包，**安装时在线下载 Java**
-#       *-setup-nojava.exe          安装包，不装 Java（用系统已有的）
-#       *-portable.exe / *.zip      解压即用 / 双击即用，不安装
-#
-# 外部工具不需要 root：./scripts/get-tools.sh all（另需 aarch64 交叉链，见 docs/发行版打包.md）
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -208,8 +183,9 @@ stage_linux() {  # stage_linux <flavor> <arch> → 路径
     else
         sub "      注意：$arch 原生库缺失，该包不含下载加速（回退纯 Java）"
     fi
-    cp -f "$ROOT/LICENSE" "$ROOT/NOTICE" "$stage/usr/share/doc/$id/"
+    cp -f "$ROOT/LICENSE" "$ROOT/NOTICE" "$ROOT/LICENSES/"*.txt "$stage/usr/share/doc/$id/"
     cp -f "$ROOT/LICENSE" "$ROOT/NOTICE" "$share/"
+    mkdir -p "$share/LICENSES" && cp -f "$ROOT/LICENSES/"*.txt "$share/LICENSES/"
 
     if [[ "$flavor" != "tui" ]]; then
         cp -f "$ROOT/assets/unfinished-strings.png" \
@@ -428,6 +404,7 @@ make_tarball() {
     local lib="$NATIVE/$(native_name linux "$arch" so)"
     [[ -f "$lib" ]] && cp -f "$lib" "$dir/libmc_download.so"
     cp -f "$ROOT/LICENSE" "$ROOT/NOTICE" "$dir/"
+    mkdir -p "$dir/LICENSES" && cp -f "$ROOT/LICENSES/"*.txt "$dir/LICENSES/"
 
     local module=""
     case "$flavor" in
@@ -572,6 +549,7 @@ endlocal
 EOF
     fi
     cp -f "$ROOT/LICENSE" "$ROOT/NOTICE" "$dir/"
+    mkdir -p "$dir/LICENSES" && cp -f "$ROOT/LICENSES/"*.txt "$dir/LICENSES/"
     echo "$dir"
 }
 

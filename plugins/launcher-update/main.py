@@ -1,9 +1,9 @@
-# 未尽之弦 · Unfinished Strings — Copyright (C) 2025 yvwenjiang 及贡献者
+# SPDX-License-Identifier: LGPL-3.0-or-later
+# Copyright (C) 2025 yvwenjiang 及贡献者
 #
-# 本文件以 GNU 宽通用公共许可证第 3 版或更新版本（LGPL-3.0-or-later）授权。
-# 全文见项目根目录 LICENSE；第三方组件与原版素材的版权说明见 NOTICE。
+# 本文件属于「启动器本体」部分，以GNU 宽通用公共许可证第 3 版或更新版本（LGPL-3.0-or-later）发布，全文见 LICENSES/LGPL-3.0.txt。
+# 各部分分别授权的原因与边界见 NOTICE 的「各部分许可」。
 
-#!/usr/bin/env python3
 """启动器更新检查插件（原版 checkversion 的还原，但不自我替换）。"""
 
 import json
@@ -65,7 +65,9 @@ def recommended_asset(result):
 
 
 class Handler(BaseHTTPRequestHandler):
-    protocol_version = "HTTP/1.1"
+    # HTTP/1.0：一问一答就关连接。这些小面板没有并发压力，
+    # 换成 keep-alive 后偶尔会出现「客户端等响应、服务端等下一个请求」的挂起。
+    protocol_version = "HTTP/1.0"
 
     def log_message(self, fmt, *args):
         pass

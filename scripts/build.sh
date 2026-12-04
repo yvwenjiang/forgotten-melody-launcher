@@ -1,20 +1,10 @@
 #!/usr/bin/env bash
-# 忘却的旋律启动器重制版 — Copyright (C) 2025 yvwenjiang 及贡献者
+# SPDX-License-Identifier: LGPL-3.0-or-later
+# Copyright (C) 2025 yvwenjiang 及贡献者
 #
-# 本文件以 GNU 宽通用公共许可证第 3 版或更新版本（LGPL-3.0-or-later）授权。
-# 全文见项目根目录 LICENSE；第三方组件与原版素材的版权说明见 NOTICE。
+# 本文件属于「启动器本体」部分，以GNU 宽通用公共许可证第 3 版或更新版本（LGPL-3.0-or-later）发布，全文见 LICENSES/LGPL-3.0.txt。
+# 各部分分别授权的原因与边界见 NOTICE 的「各部分许可」。
 
-# 忘却的旋律启动器 · Linux/macOS 构建脚本
-#
-#   ./scripts/build.sh                 # Rust 核心 + Java JAR + 单文件 Windows EXE
-#   ./scripts/build.sh --no-exe        # 不生成 EXE（只出 JAR 与原生库）
-#
-# 产物：
-#   dist/linux/launcher.jar  dist/linux/libmc_download.so  dist/linux/run.sh
-#   dist/modules/rtml-tui.jar  dist/modules/voxel-web.jar   （附加界面模块，单独发行）
-#   dist/windows/忘却的旋律.exe           （单文件：JAR + DLL + 图标全部内嵌）
-#
-# 说明：单文件 EXE 由 Launch4j 3.50 生成（首次会自动从 Maven Central 下载到 build/launch4j）。
 set -euo pipefail
 
 # 优先使用 rustup 管理的工具链（系统 cargo 可能没有 nightly/build-std）
@@ -218,11 +208,16 @@ done
 # LGPL 第 4 条：分发二进制时必须附许可与第三方说明
 mkdir -p "$RES/META-INF"
 cp -f "$ROOT/LICENSE" "$ROOT/NOTICE" "$RES/META-INF/" 2>/dev/null || true
+# 分片授权：MIT / GPL-3.0 / LGPL-3.0 三份全文都必须随包（LGPL 与 GPL 互相引用）
+mkdir -p "$RES/META-INF/LICENSES" 2>/dev/null || true
+cp -f "$ROOT/LICENSES/"*.txt "$RES/META-INF/LICENSES/" 2>/dev/null || true
 # 不带界面资源，但许可与第三方说明必须跟着每个 JAR 走（LGPL 第 4 条）
 EMPTY_RES="$BUILD/resources-empty"
 rm -rf "$EMPTY_RES" && mkdir -p "$EMPTY_RES/META-INF"
 cp -f "$RES/META-INF/build-info.properties" "$EMPTY_RES/META-INF/" 2>/dev/null || true
 cp -f "$ROOT/LICENSE" "$ROOT/NOTICE" "$EMPTY_RES/META-INF/" 2>/dev/null || true
+mkdir -p "$EMPTY_RES/META-INF/LICENSES" 2>/dev/null || true
+cp -f "$ROOT/LICENSES/"*.txt "$EMPTY_RES/META-INF/LICENSES/" 2>/dev/null || true
 # 构建标识（发行物内部自证是哪次构建，重命名文件名也丢不掉）
 BUILD_COMMIT="$(cd "$ROOT" && git rev-parse --short HEAD 2>/dev/null || echo unknown)"
 [[ -n "$(cd "$ROOT" && git status --porcelain 2>/dev/null)" ]] && BUILD_COMMIT="$BUILD_COMMIT-dirty"

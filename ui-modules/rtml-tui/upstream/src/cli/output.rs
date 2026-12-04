@@ -1,0 +1,139 @@
+// ========================================================================
+//                     项目许可说明 / License Notice
+// ========================================================================
+//
+// 本项目 RustedTuiMcLauncher (RTML) 基于 rmcl 项目开发。
+// Original code derived from rmcl (https://github.com/objz/rmcl).
+//
+// This is a modified version of rmcl. Modifications made in 2026 by RTML Contributors.
+//
+// Copyright (C) 2024-2026 objz (rmcl original author)
+// Copyright (C) 2026 RTML Contributors
+//
+// 本项目包含 rmcl 的原始代码以及 RTML 的新增功能。
+// This project contains original code from rmcl and additional features by RTML.
+//
+// 所有代码均采用 GPL-3.0 许可证授权。
+// All code is licensed under the GNU General Public License v3.0.
+//
+// 部分代码还参考/移植自 BonNext (https://github.com/anomalyco/BonNextMinecraftLauncher-Rust)。
+// Additional code referenced/ported from BonNext (https://github.com/anomalyco/BonNextMinecraftLauncher-Rust).
+//
+// Copyright (C) 2024-2026 anomalyco (BonNext author)
+//
+// The Terracotta online multiplayer (陶瓦联机) feature is modeled after
+// HMCL (Hello Minecraft! Launcher, https://github.com/HMCL-dev/HMCL),
+// Copyright (C) 2025 huangyuhui and contributors.
+//
+// ========================================================================
+
+
+// plain-text table rendering for CLI output. no fancy box-drawing,
+// just left-aligned columns with two-space gaps. keeps it pipeable.
+
+use chrono::{DateTime, Utc};
+
+pub fn print_table(headers: &[&str], rows: &[Vec<String>]) {
+    print!("{}", render_table(headers, rows));
+}
+
+pub fn render_table(headers: &[&str], rows: &[Vec<String>]) -> String {
+    let widths = column_widths(headers, rows);
+    let mut out = String::new();
+
+    out.push_str(&render_row(
+        &headers
+            .iter()
+            .map(|value| value.to_string())
+            .collect::<Vec<_>>(),
+        &widths,
+    ));
+    out.push('\n');
+    out.push_str(&render_separator(&widths));
+    out.push('\n');
+
+    for row in rows {
+        out.push_str(&render_row(row, &widths));
+        out.push('\n');
+    }
+
+    out
+}
+
+pub fn format_datetime(value: &DateTime<Utc>) -> String {
+    value.format("%Y-%m-%d %H:%M:%S UTC").to_string()
+}
+
+pub fn active_marker(active: bool) -> &'static str {
+    if active { ">" } else { " " }
+}
+
+// find the widest value in each column to pad everything evenly
+
+fn column_widths(headers: &[&str], rows: &[Vec<String>]) -> Vec<usize> {
+    let mut widths: Vec<usize> = headers.iter().map(|header| header.len()).collect();
+
+    for row in rows {
+        if row.len() > widths.len() {
+            widths.resize(row.len(), 0);
+        }
+
+        for (index, value) in row.iter().enumerate() {
+            widths[index] = widths[index].max(value.len());
+        }
+    }
+
+    widths
+}
+
+fn render_row(row: &[String], widths: &[usize]) -> String {
+    widths
+        .iter()
+        .enumerate()
+        .map(|(index, width)| {
+            format!(
+                "{:<width$}",
+                row.get(index).map(String::as_str).unwrap_or(""),
+                width = width
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("  ")
+}
+
+fn render_separator(widths: &[usize]) -> String {
+    widths
+        .iter()
+        .map(|width| "-".repeat(*width))
+        .collect::<Vec<_>>()
+        .join("  ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{format_datetime, render_table};
+    use chrono::{TimeZone, Utc};
+
+    #[test]
+    fn render_table_aligns_columns() {
+        let rendered = render_table(
+            &["Name", "State"],
+            &[
+                vec!["Alpha".to_string(), "enabled".to_string()],
+                vec!["Longer Name".to_string(), "off".to_string()],
+            ],
+        );
+
+        let lines: Vec<&str> = rendered.lines().collect();
+        assert_eq!(lines[0], "Name         State  ");
+        assert_eq!(lines[1], "-----------  -------");
+        assert_eq!(lines[2], "Alpha        enabled");
+        assert_eq!(lines[3], "Longer Name  off    ");
+    }
+
+    #[test]
+    fn formats_datetime_consistently() {
+        let dt = Utc.with_ymd_and_hms(2024, 1, 2, 3, 4, 5).unwrap();
+        assert_eq!(format_datetime(&dt), "2024-01-02 03:04:05 UTC");
+    }
+}

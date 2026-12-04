@@ -1,17 +1,10 @@
 #!/usr/bin/env bash
-# 忘却的旋律启动器重制版 — Copyright (C) 2025 yvwenjiang 及贡献者
+# SPDX-License-Identifier: LGPL-3.0-or-later
+# Copyright (C) 2025 yvwenjiang 及贡献者
 #
-# 本文件以 GNU 宽通用公共许可证第 3 版或更新版本（LGPL-3.0-or-later）授权。
-# 全文见项目根目录 LICENSE；第三方组件与原版素材的版权说明见 NOTICE。
+# 本文件属于「启动器本体」部分，以GNU 宽通用公共许可证第 3 版或更新版本（LGPL-3.0-or-later）发布，全文见 LICENSES/LGPL-3.0.txt。
+# 各部分分别授权的原因与边界见 NOTICE 的「各部分许可」。
 
-# 安全性实测：把已实装 + 实验室功能在沙盘目录里跑一遍，校验「不会损坏玩家目录/存档」。
-#
-#   ./scripts/safety-test.sh                      # 沙盘场景（离线快通路），约 5 秒
-#   SAFETY_ONLY=S10 ./scripts/safety-test.sh      # 只跑某个场景
-#   SAFETY_ONLINE=1 ./scripts/safety-test.sh      # 关掉离线快通路（会真下游戏本体，很慢）
-#   SAFETY_REAL_PACK=1 ./scripts/safety-test.sh   # 追加真实整合包（Zombie Invade 100 Days）
-#
-# 所有场景都在 $TMPDIR/safety-work 与临时 user.home 下进行，不会碰真实的 .minecraft。
 set -euo pipefail
 
 

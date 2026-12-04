@@ -1,0 +1,115 @@
+// ========================================================================
+//                     项目许可说明 / License Notice
+// ========================================================================
+//
+// 本项目 RustedTuiMcLauncher (RTML) 基于 rmcl 项目开发。
+// Original code derived from rmcl (https://github.com/objz/rmcl).
+//
+// This is a modified version of rmcl. Modifications made in 2026 by RTML Contributors.
+//
+// Copyright (C) 2024-2026 objz (rmcl original author)
+// Copyright (C) 2026 RTML Contributors
+//
+// 本项目包含 rmcl 的原始代码以及 RTML 的新增功能。
+// This project contains original code from rmcl and additional features by RTML.
+//
+// 所有代码均采用 GPL-3.0 许可证授权。
+// All code is licensed under the GNU General Public License v3.0.
+//
+// 部分代码还参考/移植自 BonNext (https://github.com/anomalyco/BonNextMinecraftLauncher-Rust)。
+// Additional code referenced/ported from BonNext (https://github.com/anomalyco/BonNextMinecraftLauncher-Rust).
+//
+// Copyright (C) 2024-2026 anomalyco (BonNext author)
+//
+// The Terracotta online multiplayer (陶瓦联机) feature is modeled after
+// HMCL (Hello Minecraft! Launcher, https://github.com/HMCL-dev/HMCL),
+// Copyright (C) 2025 huangyuhui and contributors.
+//
+// ========================================================================
+
+
+// tui entrypoint: sets up the terminal, runs the app, cleans up on exit.
+
+pub mod app;
+pub mod error_buffer;
+mod event;
+mod input;
+pub mod logging;
+pub mod online;
+pub mod progress;
+mod render;
+pub mod widgets;
+
+use std::sync::atomic::{AtomicBool, Ordering};
+
+static REDRAW_REQUESTED: AtomicBool = AtomicBool::new(true);
+
+pub fn request_redraw() {
+    REDRAW_REQUESTED.store(true, Ordering::Release);
+}
+
+pub(super) fn take_redraw_request() -> bool {
+    REDRAW_REQUESTED.swap(false, Ordering::AcqRel)
+}
+
+pub type Tui = ratatui::DefaultTerminal;
+
+pub async fn show() -> color_eyre::Result<()> {
+    // restore the terminal before printing a panic. without this, a panic
+    // leaves raw mode + alternate screen active and looks like a freeze
+    let default_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let _ = crossterm::execute!(
+            std::io::stdout(),
+            crossterm::event::PopKeyboardEnhancementFlags
+        );
+        ratatui::restore();
+        default_hook(info);
+    }));
+
+    let mut terminal = ratatui::init();
+
+    // opt into enhanced keyboard protocol to distinguish key press vs release
+    let _ = crossterm::execute!(
+        std::io::stdout(),
+        crossterm::event::PushKeyboardEnhancementFlags(
+            crossterm::event::KeyboardEnhancementFlags::REPORT_EVENT_TYPES
+                | crossterm::event::KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES
+        )
+    );
+
+    // figure out the terminal's font cell size for rendering images.
+    // falls back to halfblock characters if the terminal doesn't respond
+
+    let mut picker = ratatui_image::picker::Picker::from_query_stdio()
+        .unwrap_or_else(|_| ratatui_image::picker::Picker::halfblocks());
+    let detected_protocol = picker.protocol_type();
+    let requested_protocol = match crate::config::SETTINGS.ui.image_protocol {
+        crate::config::settings::ImageProtocol::Halfblocks
+        | crate::config::settings::ImageProtocol::Quadrants => {
+            ratatui_image::picker::ProtocolType::Halfblocks
+        }
+        crate::config::settings::ImageProtocol::Kitty
+            if detected_protocol == ratatui_image::picker::ProtocolType::Kitty =>
+        {
+            ratatui_image::picker::ProtocolType::Kitty
+        }
+        crate::config::settings::ImageProtocol::Iterm2
+            if detected_protocol == ratatui_image::picker::ProtocolType::Iterm2 =>
+        {
+            ratatui_image::picker::ProtocolType::Iterm2
+        }
+        _ => ratatui_image::picker::ProtocolType::Halfblocks,
+    };
+    picker.set_protocol_type(requested_protocol);
+
+    let result = app::App::new(picker).run(&mut terminal).await;
+
+    let _ = crossterm::execute!(
+        std::io::stdout(),
+        crossterm::event::PopKeyboardEnhancementFlags
+    );
+
+    ratatui::restore();
+    result
+}

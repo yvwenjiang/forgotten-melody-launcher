@@ -1,19 +1,10 @@
 #!/usr/bin/env bash
-# 忘却的旋律启动器重制版 — Copyright (C) 2025 yvwenjiang 及贡献者
+# SPDX-License-Identifier: LGPL-3.0-or-later
+# Copyright (C) 2025 yvwenjiang 及贡献者
 #
-# 本文件以 GNU 宽通用公共许可证第 3 版或更新版本（LGPL-3.0-or-later）授权。
-# 全文见项目根目录 LICENSE；第三方组件与原版素材的版权说明见 NOTICE。
+# 本文件属于「启动器本体」部分，以GNU 宽通用公共许可证第 3 版或更新版本（LGPL-3.0-or-later）发布，全文见 LICENSES/LGPL-3.0.txt。
+# 各部分分别授权的原因与边界见 NOTICE 的「各部分许可」。
 
-# 在没有 Windows 机器时，用 Wine + Windows JRE 做「Windows 环境冒烟测试」。
-#
-#   ./scripts/wine-smoke.sh [uiScale]
-#
-# 做的事：
-#   1. 把当前源码打包成一个 probe JAR（不含 Windows DLL，纯 Java 也能跑通界面）；
-#   2. 编译 tools/WinProbe（通过 Boot 的打包类加载器反射构造各下载页面）；
-#   3. 在 Xvfb 上以指定 DPI 缩放运行 WinProbe，报告每个窗口的尺寸/位置是否落在屏幕内。
-#
-# 前置：wine、Xvfb、以及一份 Windows JRE（用环境变量 WINDOWS_JRE 指定 JRE 根目录）。
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"

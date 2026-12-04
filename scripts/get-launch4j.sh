@@ -1,16 +1,10 @@
 #!/usr/bin/env bash
-# 忘却的旋律启动器重制版 — Copyright (C) 2025 yvwenjiang 及贡献者
+# SPDX-License-Identifier: LGPL-3.0-or-later
+# Copyright (C) 2025 yvwenjiang 及贡献者
 #
-# 本文件以 GNU 宽通用公共许可证第 3 版或更新版本（LGPL-3.0-or-later）授权。
-# 全文见项目根目录 LICENSE；第三方组件与原版素材的版权说明见 NOTICE。
+# 本文件属于「启动器本体」部分，以GNU 宽通用公共许可证第 3 版或更新版本（LGPL-3.0-or-later）发布，全文见 LICENSES/LGPL-3.0.txt。
+# 各部分分别授权的原因与边界见 NOTICE 的「各部分许可」。
 
-# 下载并布置 Launch4j（无需安装），供 scripts/build.sh --exe 打包单文件 EXE。
-#
-# 产物：build/launch4j/
-#   launch4j.jar  launch4j-core.jar  lib/{xstream,xmlpull,kxml2}.jar
-#   head/  bin/  w32api/        （对应平台的 workdir，包含 windres/ld 与 PE 头）
-#
-# 所有文件来自 Maven Central（Launch4j 3.50），因此不需要访问 SourceForge。
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"

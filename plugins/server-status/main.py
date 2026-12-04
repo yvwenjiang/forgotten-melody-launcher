@@ -1,9 +1,9 @@
-# 未尽之弦 · Unfinished Strings — Copyright (C) 2025 yvwenjiang 及贡献者
+# SPDX-License-Identifier: LGPL-3.0-or-later
+# Copyright (C) 2025 yvwenjiang 及贡献者
 #
-# 本文件以 GNU 宽通用公共许可证第 3 版或更新版本（LGPL-3.0-or-later）授权。
-# 全文见项目根目录 LICENSE；第三方组件与原版素材的版权说明见 NOTICE。
+# 本文件属于「启动器本体」部分，以GNU 宽通用公共许可证第 3 版或更新版本（LGPL-3.0-or-later）发布，全文见 LICENSES/LGPL-3.0.txt。
+# 各部分分别授权的原因与边界见 NOTICE 的「各部分许可」。
 
-#!/usr/bin/env python3
 """服务器状态插件：还原原版「服务器列表 / 服务器主页」。
 
 原版把服务器主页开在系统浏览器里（www.mcsky.net）；重制版内核不内置服务器列表，
@@ -34,13 +34,22 @@ MIME = {
 
 ipc = PluginIPC()
 servers_lock = threading.Lock()
+# 内存里的一份收藏列表：HTTP 请求路径上不能碰 IPC。
+# 早先每个请求都 ipc.read_data，宿主一忙就把整个面板卡住（客户端等到超时）。
+servers_cache = []
 
 
 def load_servers():
+    return list(servers_cache)
+
+
+def reload_servers():
     value = ipc.read_data("servers", []) or []
     if not isinstance(value, list):
-        return []
-    return [str(item) for item in value if str(item).strip()]
+        value = []
+    global servers_cache
+    servers_cache = [str(item) for item in value if str(item).strip()]
+    return list(servers_cache)
 
 
 def save_servers(items):
@@ -53,6 +62,8 @@ def save_servers(items):
             seen.add(text)
             clean.append(text)
     ipc.write_data("servers", clean)
+    global servers_cache
+    servers_cache = clean
     return clean
 
 
@@ -64,7 +75,9 @@ def ping_all(targets, timeout=4.0):
 
 
 class Handler(BaseHTTPRequestHandler):
-    protocol_version = "HTTP/1.1"
+    # HTTP/1.0：一问一答就关连接。这些小面板没有并发压力，
+    # 换成 keep-alive 后偶尔会出现「客户端等响应、服务端等下一个请求」的挂起。
+    protocol_version = "HTTP/1.0"
 
     def log_message(self, fmt, *args):     # 不刷宿主日志
         pass
@@ -101,7 +114,14 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"servers": load_servers()})
             if parsed.path == "/api/ping":
                 targets = [query["host"]] if query.get("host") else load_servers()
-                return self._json({"results": ping_all(targets)})
+                box = {}
+                worker = threading.Thread(target=lambda: box.update(
+                    results=ping_all(targets, timeout=4.0)), daemon=True)
+                worker.start()
+                worker.join(timeout=6.0 * max(1, len(targets)))
+                if worker.is_alive():
+                    return self._json({"error": "查询超时，稍后再试"}, 504)
+                return self._json({"results": box.get("results", [])})
             if parsed.path == "/api/shutdown":
                 threading.Thread(target=self.server.shutdown, daemon=True).start()
                 return self._json({"ok": True})
@@ -143,7 +163,8 @@ def main():
     ipc.start()
     ipc.wait_initialized()
     with servers_lock:
-        ipc.log("已有 %d 个收藏服务器" % len(load_servers()))
+        reload_servers()
+        ipc.log("已有 %d 个收藏服务器" % len(servers_cache))
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     url = "http://127.0.0.1:%d/" % server.server_address[1]

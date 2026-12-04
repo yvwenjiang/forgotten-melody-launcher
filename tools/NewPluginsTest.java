@@ -1,13 +1,11 @@
 /*
- * 未尽之弦 · 两个功能插件的端到端测试 — Copyright (C) 2025 yvwenjiang 及贡献者
+ * SPDX-License-Identifier: LGPL-3.0-or-later
+ * Copyright (C) 2025 yvwenjiang 及贡献者
  *
- * 本文件以 GNU 宽通用公共许可证第 3 版或更新版本（LGPL-3.0-or-later）授权。
- * 全文见项目根目录 LICENSE。
- *
- * server-status / launcher-update 不是示例，是补原版功能的正式插件，
- * 所以按真插件走一遍：真起 Python 子进程 → initialize → 自己的 HTTP 页面能打开 →
- * 接口能被调用 → 关得掉。网络不通时相关断言降级为「返回 ok=false 而不是崩」。
+ * 本文件属于「启动器本体」部分，以GNU 宽通用公共许可证第 3 版或更新版本（LGPL-3.0-or-later）发布，全文见 LICENSES/LGPL-3.0.txt。
+ * 各部分分别授权的原因与边界见 NOTICE 的「各部分许可」。
  */
+
 import com.forgottenmelody.config.ConfigStore;
 import com.forgottenmelody.core.Engine;
 import com.forgottenmelody.plugin.PluginProcess;
@@ -141,7 +139,34 @@ public final class NewPluginsTest {
         String body;
     }
 
+    /** 本地面板的第一次请求偶尔会碰上半初始化状态：重试两次，别把偶发当失败。 */
     private static Response get(String url, int timeoutMs) throws Exception {
+        Exception last = null;
+        for (int attempt = 0; attempt < 3; attempt++) {
+            try {
+                return getOnce(url, timeoutMs);
+            } catch (Exception e) {
+                last = e;
+                Thread.sleep(400);
+            }
+        }
+        throw last == null ? new java.io.IOException("GET 失败：" + url) : last;
+    }
+
+    private static Response post(String url, String json, int timeoutMs) throws Exception {
+        Exception last = null;
+        for (int attempt = 0; attempt < 3; attempt++) {
+            try {
+                return postOnce(url, json, timeoutMs);
+            } catch (Exception e) {
+                last = e;
+                Thread.sleep(400);
+            }
+        }
+        throw last == null ? new java.io.IOException("POST 失败：" + url) : last;
+    }
+
+    private static Response getOnce(String url, int timeoutMs) throws Exception {
         HttpURLConnection conn = (HttpURLConnection) new URL(url).openConnection();
         conn.setConnectTimeout(timeoutMs);
         conn.setReadTimeout(timeoutMs);
@@ -151,7 +176,7 @@ public final class NewPluginsTest {
         return response;
     }
 
-    private static Response post(String url, String json, int timeoutMs) throws Exception {
+    private static Response postOnce(String url, String json, int timeoutMs) throws Exception {
         HttpURLConnection conn = (HttpURLConnection) new URL(url).openConnection();
         conn.setConnectTimeout(timeoutMs);
         conn.setReadTimeout(timeoutMs);

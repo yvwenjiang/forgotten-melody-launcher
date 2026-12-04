@@ -1,29 +1,10 @@
 #!/usr/bin/env bash
-# 忘却的旋律启动器重制版 — Copyright (C) 2025 yvwenjiang 及贡献者
+# SPDX-License-Identifier: LGPL-3.0-or-later
+# Copyright (C) 2025 yvwenjiang 及贡献者
 #
-# 本文件以 GNU 宽通用公共许可证第 3 版或更新版本（LGPL-3.0-or-later）授权。
-# 全文见项目根目录 LICENSE；第三方组件与原版素材的版权说明见 NOTICE。
-#
-# 把 dist/ 散落的产物整理成「一个界面一个目录、每个目录自带启动脚本」的测试布局。
-#
-#   ./scripts/make-test-dist.sh                 # 本机架构 → dist/test/
-#   ./scripts/make-test-dist.sh --arch aarch64  # 交叉整理 → dist/test/
-#   ./scripts/make-test-dist.sh --out /tmp/t    # 换输出目录
-#
-# 产物：
-#   dist/test/swing/        桌面版（core + ui 两个 JAR 分离，验证拆包）
-#   dist/test/retro/        2014 复刻界面（同一个 JAR，--ui retro 直接进）
-#   dist/test/swing-merged/ 便捷包（单个 launcher.jar，等同 Windows 单文件里的内容）
-#   dist/test/tui/          终端界面模块
-#   dist/test/web/          网页界面（内嵌窗口 / 浏览器 / 模块三种入口）
-#   dist/test/core-service/ 无界面 JSON-RPC 服务（给插件 / 自动化测）
-#   dist/test/plugins/      补齐内核没有的功能的 Python 插件（按需装）
-#   dist/test/README.md     每个目录怎么跑、怎么验
-#
-# 前提：先跑过
-#   ./scripts/compile-java.sh build/classes --separate
-#   ./scripts/build.sh --no-exe            # 出 dist/linux/ 与 dist/modules/
-#   ./scripts/build-native.sh              # 出 dist/native/（换架构时才必须）
+# 本文件属于「启动器本体」部分，以GNU 宽通用公共许可证第 3 版或更新版本（LGPL-3.0-or-later）发布，全文见 LICENSES/LGPL-3.0.txt。
+# 各部分分别授权的原因与边界见 NOTICE 的「各部分许可」。
+
 set -u
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"

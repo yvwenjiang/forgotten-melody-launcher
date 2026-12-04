@@ -1,28 +1,10 @@
 #!/usr/bin/env bash
-# 忘却的旋律启动器重制版 — Copyright (C) 2025 yvwenjiang 及贡献者
+# SPDX-License-Identifier: LGPL-3.0-or-later
+# Copyright (C) 2025 yvwenjiang 及贡献者
 #
-# 本文件以 GNU 宽通用公共许可证第 3 版或更新版本（LGPL-3.0-or-later）授权。
-# 全文见项目根目录 LICENSE；第三方组件与原版素材的版权说明见 NOTICE。
+# 本文件属于「启动器本体」部分，以GNU 宽通用公共许可证第 3 版或更新版本（LGPL-3.0-or-later）发布，全文见 LICENSES/LGPL-3.0.txt。
+# 各部分分别授权的原因与边界见 NOTICE 的「各部分许可」。
 
-# 编出 4 个平台组合的 Rust 下载核心，输出到 dist/native/。
-#
-#   ./scripts/build-native.sh              # linux-x86_64 / linux-aarch64 /
-#                                          # windows-x86_64 / windows-aarch64
-#   ./scripts/build-native.sh aarch64      # 只编 ARM64
-#
-# 产物命名：mc_download-<版本>-<os>-<arch>.{so,dll}
-# 这些文件会作为**独立发行物**上传，同时被打进各发行包。
-#
-# 为什么要单独一个脚本：交叉编译的参数（zig / llvm-mingw / 目标架构的
-# libcurl 头与库）非常啰嗦，混在 build.sh 里没人看得懂，也无法单独复现。
-#
-# 工具准备（都不需要 root）：
-#   rustup（用户态装到 ~/.cargo-fm）+ 这些 target：
-#       x86_64-unknown-linux-gnu   aarch64-unknown-linux-gnu
-#       x86_64-pc-windows-gnullvm  aarch64-pc-windows-gnullvm
-#   build/toolchain/zig/                  （aarch64 Linux 的 gcc/glibc/链接器）
-#   build/toolchain/llvm-mingw-*/         （Windows gnullvm 的 clang/lld/sysroot）
-#   build/toolchain/ala-arm64/usr/{include,lib}  （aarch64 的 libcurl + openssl）
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"

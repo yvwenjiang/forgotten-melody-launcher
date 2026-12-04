@@ -1,0 +1,133 @@
+// ========================================================================
+//                     项目许可说明 / License Notice
+// ========================================================================
+//
+// 本项目 RustedTuiMcLauncher (RTML) 基于 rmcl 项目开发。
+// Original code derived from rmcl (https://github.com/objz/rmcl).
+//
+// This is a modified version of rmcl. Modifications made in 2026 by RTML Contributors.
+//
+// Copyright (C) 2024-2026 objz (rmcl original author)
+// Copyright (C) 2026 RTML Contributors
+//
+// 本项目包含 rmcl 的原始代码以及 RTML 的新增功能。
+// This project contains original code from rmcl and additional features by RTML.
+//
+// 所有代码均采用 GPL-3.0 许可证授权。
+// All code is licensed under the GNU General Public License v3.0.
+//
+// 部分代码还参考/移植自 BonNext (https://github.com/anomalyco/BonNextMinecraftLauncher-Rust)。
+// Additional code referenced/ported from BonNext (https://github.com/anomalyco/BonNextMinecraftLauncher-Rust).
+//
+// Copyright (C) 2024-2026 anomalyco (BonNext author)
+//
+// The Terracotta online multiplayer (陶瓦联机) feature is modeled after
+// HMCL (Hello Minecraft! Launcher, https://github.com/HMCL-dev/HMCL),
+// Copyright (C) 2025 huangyuhui and contributors.
+//
+// ========================================================================
+
+
+// listing and deleting instance screenshots from the CLI
+
+use std::io;
+use std::path::{Path, PathBuf};
+
+use clap::ArgMatches;
+
+use super::utils::{confirm, require_instance, required_arg};
+use crate::cli::output::print_table;
+
+type CliResult = Result<(), Box<dyn std::error::Error>>;
+
+pub async fn handle_screenshot(matches: &ArgMatches) -> CliResult {
+    match matches.subcommand() {
+        Some(("list", sub_matches)) => list_screenshots(sub_matches),
+        Some(("delete", sub_matches)) => delete_screenshot(sub_matches),
+        _ => Ok(()),
+    }
+}
+
+fn list_screenshots(matches: &ArgMatches) -> CliResult {
+    let instance = required_arg(matches, "instance")?;
+    let instances_dir = crate::config::SETTINGS.paths.resolve_instances_dir();
+    require_instance(&instances_dir, instance)?;
+
+    let rows = crate::instance::screenshots::scan_screenshots(&instances_dir, instance)
+        .into_iter()
+        .map(|entry| {
+            vec![
+                entry.name,
+                entry.width.to_string(),
+                entry.height.to_string(),
+            ]
+        })
+        .collect::<Vec<_>>();
+
+    print_table(&["Name", "Width", "Height"], &rows);
+    Ok(())
+}
+
+fn delete_screenshot(matches: &ArgMatches) -> CliResult {
+    let name = required_arg(matches, "name")?;
+    let instance = required_arg(matches, "instance")?;
+    let instances_dir = crate::config::SETTINGS.paths.resolve_instances_dir();
+    require_instance(&instances_dir, instance)?;
+    let path = resolve_screenshot_path(&instances_dir, instance, name)?;
+
+    if !matches.get_flag("yes") && !confirm(&format!("Delete '{}'", name))? {
+        println!("Cancelled.");
+        return Ok(());
+    }
+
+    std::fs::remove_file(&path)?;
+    println!("Deleted '{}'.", name);
+    Ok(())
+}
+
+// resolve a screenshot's absolute path by name. the name must match a
+// scanned screenshot exactly, extension included.
+
+pub(crate) fn resolve_screenshot_path(
+    instances_dir: &Path,
+    instance: &str,
+    name: &str,
+) -> Result<PathBuf, io::Error> {
+    crate::instance::screenshots::scan_screenshots(instances_dir, instance)
+        .into_iter()
+        .find(|entry| entry.name == name)
+        .map(|entry| entry.path)
+        .ok_or_else(|| io::Error::other(format!("screenshot '{}' not found", name)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::resolve_screenshot_path;
+
+    #[test]
+    fn resolves_screenshot_by_name() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("demo/.minecraft/screenshots");
+        std::fs::create_dir_all(&dir).expect("screenshots directory should exist");
+        std::fs::write(dir.join("2024-01-02_03-04-05.png"), "not really a png")
+            .expect("write screenshot");
+
+        let path = resolve_screenshot_path(tmp.path(), "demo", "2024-01-02_03-04-05.png")
+            .expect("screenshot should resolve");
+        assert_eq!(
+            path.file_name().and_then(|name| name.to_str()),
+            Some("2024-01-02_03-04-05.png")
+        );
+    }
+
+    #[test]
+    fn rejects_missing_screenshot() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("demo/.minecraft/screenshots");
+        std::fs::create_dir_all(&dir).expect("screenshots directory should exist");
+
+        let err = resolve_screenshot_path(tmp.path(), "demo", "nope.png")
+            .expect_err("missing screenshot should error");
+        assert!(err.to_string().contains("not found"));
+    }
+}

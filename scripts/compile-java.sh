@@ -1,17 +1,10 @@
 #!/usr/bin/env bash
-# 忘却的旋律启动器重制版 — Copyright (C) 2025 yvwenjiang 及贡献者
+# SPDX-License-Identifier: LGPL-3.0-or-later
+# Copyright (C) 2025 yvwenjiang 及贡献者
 #
-# 本文件以 GNU 宽通用公共许可证第 3 版或更新版本（LGPL-3.0-or-later）授权。
-# 全文见项目根目录 LICENSE；第三方组件与原版素材的版权说明见 NOTICE。
+# 本文件属于「启动器本体」部分，以GNU 宽通用公共许可证第 3 版或更新版本（LGPL-3.0-or-later）发布，全文见 LICENSES/LGPL-3.0.txt。
+# 各部分分别授权的原因与边界见 NOTICE 的「各部分许可」。
 
-# 两阶段编译：先 core（业务，不含任何 Swing/AWT），再 ui（界面，依赖 core）。
-#
-#   ./scripts/compile-java.sh <输出目录>            # 合并产物（测试 / 打包用）
-#   ./scripts/compile-java.sh <输出目录> --separate # 额外保留 build/classes-core / classes-ui
-#
-# 为什么分两次 javac：
-#   core 编译时 classpath 里没有 ui，所以任何「业务反向依赖界面」都会立刻编译失败。
-#   这是两个 JAR 能否成立的硬性保证——不是靠代码评审，是靠编译器。
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"

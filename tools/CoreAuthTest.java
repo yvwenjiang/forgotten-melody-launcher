@@ -1,13 +1,9 @@
 /*
- * 忘却的旋律启动器重制版 · 本地服务认证回归测试 — Copyright (C) 2025 yvwenjiang 及贡献者
+ * SPDX-License-Identifier: LGPL-3.0-or-later
+ * Copyright (C) 2025 yvwenjiang 及贡献者
  *
- * 本文件以 GNU 宽通用公共许可证第 3 版或更新版本（LGPL-3.0-or-later）授权。
- * 全文见项目根目录 LICENSE。
- *
- * 「只监听 127.0.0.1」不是访问控制——同机器上任何进程都能连进来。这一组测试守的是
- * 真正的门：令牌怎么生成、怎么比较、猜错会怎样、令牌文件谁能读。
- *
- *   java -cp build/classes:build/classes-test CoreAuthTest
+ * 本文件属于「启动器本体」部分，以GNU 宽通用公共许可证第 3 版或更新版本（LGPL-3.0-or-later）发布，全文见 LICENSES/LGPL-3.0.txt。
+ * 各部分分别授权的原因与边界见 NOTICE 的「各部分许可」。
  */
 
 import com.forgottenmelody.config.ConfigStore;

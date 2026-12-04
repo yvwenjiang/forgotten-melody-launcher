@@ -1,18 +1,9 @@
 /*
- * 忘却的旋律启动器重制版 · 网络安全回归测试 — Copyright (C) 2025 yvwenjiang 及贡献者
+ * SPDX-License-Identifier: LGPL-3.0-or-later
+ * Copyright (C) 2025 yvwenjiang 及贡献者
  *
- * 本文件以 GNU 宽通用公共许可证第 3 版或更新版本（LGPL-3.0-or-later）授权。
- * 全文见项目根目录 LICENSE。
- *
- * 这些都是「出事之前看不出问题、出事之后再补就晚了」的项，所以每一条都要能
- * 离线跑、失败会红：
- *
- *   1. 明文 HTTP 一律拒绝，只有回环地址放行；
- *   2. HTTPS → HTTP 的重定向必须被拦下（最常见的一击）；
- *   3. 账号文件（存 accessToken）在磁盘上必须是 0600；
- *   4. 整合包解压不能把文件写到目标目录之外（zip-slip）。
- *
- *   java -cp build/classes:build/classes-test NetworkSecurityTest
+ * 本文件属于「启动器本体」部分，以GNU 宽通用公共许可证第 3 版或更新版本（LGPL-3.0-or-later）发布，全文见 LICENSES/LGPL-3.0.txt。
+ * 各部分分别授权的原因与边界见 NOTICE 的「各部分许可」。
  */
 
 import com.forgottenmelody.auth.AccountStore;

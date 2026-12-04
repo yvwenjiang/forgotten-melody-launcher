@@ -1,18 +1,10 @@
 #!/usr/bin/env bash
-# 未尽之弦 · Unfinished Strings — Copyright (C) 2025 yvwenjiang 及贡献者
+# SPDX-License-Identifier: LGPL-3.0-or-later
+# Copyright (C) 2025 yvwenjiang 及贡献者
 #
-# 本文件以 GNU 宽通用公共许可证第 3 版或更新版本（LGPL-3.0-or-later）授权。
-# 全文见项目根目录 LICENSE。
+# 本文件属于「启动器本体」部分，以GNU 宽通用公共许可证第 3 版或更新版本（LGPL-3.0-or-later）发布，全文见 LICENSES/LGPL-3.0.txt。
+# 各部分分别授权的原因与边界见 NOTICE 的「各部分许可」。
 
-# 内嵌网页「汉字变方框」的回归探针：真开一个 JavaFX WebView 加载我们的页面，
-# 在页面 canvas 里画「中 / 文 / 测」，比较三个字的像素指纹。
-#
-#   ./scripts/web-font-probe.sh              # 自动起一个临时服务，跑完就关
-#   ./scripts/web-font-probe.sh --port 8790  # 用指定端口
-#
-# 判据：三个指纹**全相同 = 豆腐块**（现在应当不全相同）。
-# 同时跑一遍「去掉 /fonts.css」的对照，如果对照也是 3 个不同指纹，
-# 说明这次的探针没测出东西（可能是别的原因），脚本会报错。
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"

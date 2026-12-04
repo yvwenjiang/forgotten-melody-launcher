@@ -1,17 +1,11 @@
 /*
- * 未尽之弦 · 内嵌网页中文字体探针 — Copyright (C) 2025 yvwenjiang 及贡献者
+ * SPDX-License-Identifier: LGPL-3.0-or-later
+ * Copyright (C) 2025 yvwenjiang 及贡献者
  *
- * 本文件以 GNU 宽通用公共许可证第 3 版或更新版本（LGPL-3.0-or-later）授权。
- * 全文见项目根目录 LICENSE。
- *
- * 为什么需要它：汉字变成「空心方框」时，四个字画出来是**同一个位图**。
- * 所以判据很直接——在页面的 canvas 里画「中 / 文 / 测」，取它们的像素指纹：
- *
- *   指纹全相同  → 豆腐块（字体没生效）
- *   指纹不全相同 → 真字形（修好了）
- *
- * 用法见 scripts/web-font-probe.sh（它会起服务、跑两遍：带字体 / 去掉字体做对照）。
+ * 本文件属于「启动器本体」部分，以GNU 宽通用公共许可证第 3 版或更新版本（LGPL-3.0-or-later）发布，全文见 LICENSES/LGPL-3.0.txt。
+ * 各部分分别授权的原因与边界见 NOTICE 的「各部分许可」。
  */
+
 import javafx.application.Application;
 import javafx.application.Platform;
 import javafx.scene.Scene;

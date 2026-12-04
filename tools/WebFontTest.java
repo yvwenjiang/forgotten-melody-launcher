@@ -1,12 +1,11 @@
 /*
- * 未尽之弦 · 内嵌网页的中文字体 — Copyright (C) 2025 yvwenjiang 及贡献者
+ * SPDX-License-Identifier: LGPL-3.0-or-later
+ * Copyright (C) 2025 yvwenjiang 及贡献者
  *
- * 本文件以 GNU 宽通用公共许可证第 3 版或更新版本（LGPL-3.0-or-later）授权。
- * 全文见项目根目录 LICENSE。
- *
- * 这里只测「找字体、生成 CSS」这段纯逻辑。真正证明方框被修好的是
- * scripts/web-font-probe.sh（要 JavaFX，跑得慢，单独一条线）。
+ * 本文件属于「启动器本体」部分，以GNU 宽通用公共许可证第 3 版或更新版本（LGPL-3.0-or-later）发布，全文见 LICENSES/LGPL-3.0.txt。
+ * 各部分分别授权的原因与边界见 NOTICE 的「各部分许可」。
  */
+
 package com.forgottenmelody.ui.voxel;
 
 import java.io.File;

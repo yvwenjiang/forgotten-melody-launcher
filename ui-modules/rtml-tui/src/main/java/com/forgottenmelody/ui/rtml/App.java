@@ -1,11 +1,10 @@
 /*
- * 忘却的旋律启动器重制版 · 终端界面模块 — Copyright (C) 2025 yvwenjiang 及贡献者
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ * Copyright (C) 2025 yvwenjiang 及贡献者
+ * Copyright (C) MEKCCK 及 RTML 贡献者
  *
- * 本模块的布局与配色衍生自 RTML Launcher（GPL-3.0），因此本模块整体保持
- * GNU 通用公共许可证第 3 版（GPL-3.0），而不是仓库其余部分的 LGPL-3.0。
- * 全文见同目录 COPYING；说明见项目根目录 NOTICE。
- *
- * 本程序不含任何担保，甚至不含适销性或特定用途适用性的默示担保。
+ * 本文件属于「终端界面」部分，以GNU 通用公共许可证第 3 版或更新版本（GPL-3.0-or-later）发布，全文见 LICENSES/GPL-3.0.txt。
+ * 各部分分别授权的原因与边界见 NOTICE 的「各部分许可」。
  */
 
 /*

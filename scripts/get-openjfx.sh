@@ -1,17 +1,10 @@
 #!/usr/bin/env bash
-# 未尽之弦 · Unfinished Strings — Copyright (C) 2025 yvwenjiang 及贡献者
+# SPDX-License-Identifier: LGPL-3.0-or-later
+# Copyright (C) 2025 yvwenjiang 及贡献者
 #
-# 本文件以 GNU 宽通用公共许可证第 3 版或更新版本（LGPL-3.0-or-later）授权。
-# 全文见项目根目录 LICENSE。
+# 本文件属于「启动器本体」部分，以GNU 宽通用公共许可证第 3 版或更新版本（LGPL-3.0-or-later）发布，全文见 LICENSES/LGPL-3.0.txt。
+# 各部分分别授权的原因与边界见 NOTICE 的「各部分许可」。
 
-# 下载 JavaFX 运行时，让网页界面可以「嵌进 Java 窗口」运行。
-#
-#   ./scripts/get-openjfx.sh              # 按当前系统/架构下载到 ~/.forgotten-melody/javafx
-#   ./scripts/get-openjfx.sh --dir <路径>  # 指定目录（打包到发行版时用）
-#   ./scripts/get-openjfx.sh --java 17     # 指定 JavaFX 大版本（默认 21，需要 JDK 17+）
-#
-# 为什么不在发行包里：JavaFX WebView 带一整套 WebKit，六个 jar 合起来约 50 MB。
-# 启动器本体只有 1 MB，所以做成「装了就有内嵌窗口，没装就用系统浏览器」。
 set -euo pipefail
 
 VERSION="21.0.2"

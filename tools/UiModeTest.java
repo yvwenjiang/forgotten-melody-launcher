@@ -1,12 +1,11 @@
 /*
- * 未尽之弦 · --ui retro|modern 参数解析 — Copyright (C) 2025 yvwenjiang 及贡献者
+ * SPDX-License-Identifier: LGPL-3.0-or-later
+ * Copyright (C) 2025 yvwenjiang 及贡献者
  *
- * 本文件以 GNU 宽通用公共许可证第 3 版或更新版本（LGPL-3.0-or-later）授权。
- * 全文见项目根目录 LICENSE。
- *
- * 2014 界面靠这一行参数进得去，所以单独盯一下：
- * 不认识的取值要忽略（不能把玩家卡在半开的窗口上），缺参数不能崩。
+ * 本文件属于「启动器本体」部分，以GNU 宽通用公共许可证第 3 版或更新版本（LGPL-3.0-or-later）发布，全文见 LICENSES/LGPL-3.0.txt。
+ * 各部分分别授权的原因与边界见 NOTICE 的「各部分许可」。
  */
+
 package com.forgottenmelody.ui;
 
 public final class UiModeTest {

@@ -1,8 +1,24 @@
 未尽之弦 · Unfinished Strings（内部标识仍为 Forgotten Melody Launcher）
 Copyright (C) 2025 yvwenjiang 及贡献者
 
-本项目的**代码**以 GNU 宽通用公共许可证第 3 版（LGPL-3.0-or-later）授权，
-全文见根目录 `LICENSE`。简而言之：
+本项目的代码**按目录分片授权**，不是一个许可覆盖全部：
+
+| 目录 / 部分 | 许可 | 许可证全文 | 为什么 |
+| --- | --- | --- | --- |
+| `launcher-java/`（core + 现代 Swing 界面） | LGPL-3.0-or-later | `LICENSES/LGPL-3.0.txt` | 本项目主体：允许闭源项目当库用，改了本体就要开源 |
+| `ui-modules/voxel-web/`（网页界面） | **MIT** | `LICENSES/MIT.txt` | 派生自 Voxel Launcher（MIT），必须保留 MIT |
+| `ui-modules/rtml-tui/`（终端界面） | **GPL-3.0-or-later** | `LICENSES/GPL-3.0.txt` | 派生自 RTML（GPL-3.0），派生作品必须保持 GPL |
+| `plugins/`、`tools/`、`scripts/`、`native-rust/` | LGPL-3.0-or-later | `LICENSES/LGPL-3.0.txt` | 本项目自有代码 |
+| `ui-modules/*/upstream/` | 各自上游许可 | 见各目录内 `LICENSE` | 上游原始代码，原封不动随附 |
+
+每个源文件头部都有 `SPDX-License-Identifier:` 标明它属于哪一片；
+`python3 scripts/license-apply.py --check` 会核对全仓库，不符就报错。
+
+三个许可可以共存于同一个发行包：MIT 部分可被任意使用（包括闭源），
+GPL 部分只约束它自己那份代码的分发条件，LGPL 部分不受影响。
+**想只拿「终端界面」二次开发 → 按 GPL-3.0 开源你的修改；只想用启动器本身 → LGPL-3.0 就够。**
+
+下面的说明针对**主体（LGPL-3.0-or-later）**那部分，简而言之：
 
 - 你可以把它用在闭源项目里，只要你遵循 LGPL 第 4 条（动态链接、或提供
   重新链接的手段），并且把对本项目代码的修改按 LGPL 公开；

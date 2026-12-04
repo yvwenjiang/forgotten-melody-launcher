@@ -1,13 +1,11 @@
 /*
- * 未尽之弦 · 内嵌网页窗口的可用性判定 — Copyright (C) 2025 yvwenjiang 及贡献者
+ * SPDX-License-Identifier: LGPL-3.0-or-later
+ * Copyright (C) 2025 yvwenjiang 及贡献者
  *
- * 本文件以 GNU 宽通用公共许可证第 3 版或更新版本（LGPL-3.0-or-later）授权。
- * 全文见项目根目录 LICENSE。
- *
- * 这里只测「找不到 JavaFX 时能不能干净地降级」——真的把网页渲染出来需要
- * JavaFX（约 50 MB），不随发行包分发，所以那部分只能人工跑：
- *   ./scripts/get-openjfx.sh && java -jar launcher-ui.jar --web
+ * 本文件属于「启动器本体」部分，以GNU 宽通用公共许可证第 3 版或更新版本（LGPL-3.0-or-later）发布，全文见 LICENSES/LGPL-3.0.txt。
+ * 各部分分别授权的原因与边界见 NOTICE 的「各部分许可」。
  */
+
 package com.forgottenmelody.ui.voxel;
 
 import java.io.File;

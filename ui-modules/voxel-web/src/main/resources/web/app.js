@@ -1,9 +1,12 @@
-/* ------------------------------------------------------------------
- * Voxel Launcher —— 未尽之弦的网页界面
+/*
+ * SPDX-License-Identifier: MIT
+ * Copyright (C) 2025 yvwenjiang 及贡献者
+ * Copyright (c) 2026 FlashyBow2077（Voxel Launcher 原作者）
  *
- * 交互与 DOM 结构参考 Voxel Launcher（MIT，见 style.css 顶部说明），
- * 但业务调用全部换成本模块的 /api/*（Java 侧再转给 launcher-core）。
- * ------------------------------------------------------------------ */
+ * 本文件属于「网页界面」部分，以MIT发布，全文见 LICENSES/MIT.txt。
+ * 各部分分别授权的原因与边界见 NOTICE 的「各部分许可」。
+ */
+
 'use strict';
 
 const S = {

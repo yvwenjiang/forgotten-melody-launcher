@@ -1,19 +1,9 @@
 /*
- * 忘却的旋律启动器重制版 · 内容服务（Rust ⇄ Java）一致性测试 — Copyright (C) 2025 yvwenjiang 及贡献者
+ * SPDX-License-Identifier: LGPL-3.0-or-later
+ * Copyright (C) 2025 yvwenjiang 及贡献者
  *
- * 本文件以 GNU 宽通用公共许可证第 3 版或更新版本（LGPL-3.0-or-later）授权。
- * 全文见项目根目录 LICENSE。
- *
- * 内容服务从 Java 迁到 Rust 之后，最怕的不是"报错"，而是"两套实现悄悄不一致"：
- * 字段名变了、下载量变成科学计数法、gameVersions 从字符串变数组……界面看起来
- * 还能用，但显示是错的。所以这里做两件事：
- *
- *   1. **契约检查（离线可跑）**：Rust 的请求/响应字段名与 Java 侧一致，
- *      数值是整数、gameVersions/loaders 是空格分隔字符串。
- *   2. **一致性检查（联网才跑）**：同一次搜索分别走 Rust 与 Java 两套实现，
- *      比较 id 顺序与字段值。用 SAFETY_ONLINE=1 打开。
- *
- *   java -cp build/classes:build/classes-test ContentServiceTest
+ * 本文件属于「启动器本体」部分，以GNU 宽通用公共许可证第 3 版或更新版本（LGPL-3.0-or-later）发布，全文见 LICENSES/LGPL-3.0.txt。
+ * 各部分分别授权的原因与边界见 NOTICE 的「各部分许可」。
  */
 
 import com.forgottenmelody.download.NativeCore;

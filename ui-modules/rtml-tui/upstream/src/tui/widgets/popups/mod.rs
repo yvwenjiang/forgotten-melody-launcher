@@ -1,0 +1,165 @@
+// ========================================================================
+//                     项目许可说明 / License Notice
+// ========================================================================
+//
+// 本项目 RustedTuiMcLauncher (RTML) 基于 rmcl 项目开发。
+// Original code derived from rmcl (https://github.com/objz/rmcl).
+//
+// This is a modified version of rmcl. Modifications made in 2026 by RTML Contributors.
+//
+// Copyright (C) 2024-2026 objz (rmcl original author)
+// Copyright (C) 2026 RTML Contributors
+//
+// 本项目包含 rmcl 的原始代码以及 RTML 的新增功能。
+// This project contains original code from rmcl and additional features by RTML.
+//
+// 所有代码均采用 GPL-3.0 许可证授权。
+// All code is licensed under the GNU General Public License v3.0.
+//
+// 部分代码还参考/移植自 BonNext (https://github.com/anomalyco/BonNextMinecraftLauncher-Rust)。
+// Additional code referenced/ported from BonNext (https://github.com/anomalyco/BonNextMinecraftLauncher-Rust).
+//
+// Copyright (C) 2024-2026 anomalyco (BonNext author)
+//
+// The Terracotta online multiplayer (陶瓦联机) feature is modeled after
+// HMCL (Hello Minecraft! Launcher, https://github.com/HMCL-dev/HMCL),
+// Copyright (C) 2025 huangyuhui and contributors.
+//
+// ========================================================================
+
+
+// shared utilities for popup widgets: layout helpers, word wrapping, keybind rendering.
+// individual popup types live in their own submodules.
+
+pub mod base;
+pub mod confirm;
+pub mod error;
+pub mod import_modpack;
+pub mod mod_download;
+pub mod new_instance;
+
+use ratatui::layout::Rect;
+
+// figures out the (width, height) a text block will need after word wrapping.
+// used to size popups before rendering so they fit their content snugly.
+pub fn word_wrap_size(text: &str, max_inner_width: usize) -> (usize, usize) {
+    if text.is_empty() || max_inner_width == 0 {
+        return (0, 1);
+    }
+
+    let mut lines: usize = 1;
+    let mut current_line_len: usize = 0;
+    let mut widest_line: usize = 0;
+
+    for word in text.split_whitespace() {
+        let word_len = word.len().min(max_inner_width);
+        if current_line_len == 0 {
+            current_line_len = word_len;
+        } else if current_line_len + 1 + word_len <= max_inner_width {
+            current_line_len += 1 + word_len;
+        } else {
+            widest_line = widest_line.max(current_line_len);
+            lines += 1;
+            current_line_len = word_len;
+        }
+    }
+    widest_line = widest_line.max(current_line_len);
+
+    (widest_line, lines)
+}
+
+pub fn top_right_rect(frame: Rect, inner_w: usize, inner_h: usize) -> Rect {
+    let popup_w = (inner_w + 2) as u16;
+    let popup_h = (inner_h + 2) as u16;
+    let popup_w = popup_w.min(frame.width.saturating_sub(4));
+    let popup_h = popup_h.min(frame.height.saturating_sub(2));
+    let x = frame.width.saturating_sub(popup_w + 2);
+    let y = 1u16;
+    Rect {
+        x,
+        y,
+        width: popup_w,
+        height: popup_h,
+    }
+}
+
+pub fn keybind_line(binds: &[(&str, &str)]) -> ratatui::text::Line<'static> {
+    use crate::config::theme::THEME;
+    use ratatui::{
+        style::{Modifier, Style},
+        text::{Line, Span},
+    };
+    let theme = THEME.as_ref();
+    let key_style = Style::default()
+        .fg(theme.accent())
+        .add_modifier(Modifier::BOLD);
+    let label_style = Style::default().fg(theme.text());
+
+    let mut spans: Vec<Span<'static>> = Vec::new();
+    for (i, (key, label)) in binds.iter().enumerate() {
+        if i > 0 {
+            spans.push(Span::styled("  ", label_style));
+        }
+        spans.push(Span::styled(format!("[{}]", key), key_style));
+        if !label.is_empty() {
+            spans.push(Span::styled(label.to_string(), label_style));
+        }
+    }
+    Line::from(spans)
+}
+
+// same as keybind_line but wraps to multiple rows when the popup is too narrow
+// to fit everything on one line
+
+pub fn keybind_lines_wrapped(
+    binds: &[(&str, &str)],
+    max_width: u16,
+) -> Vec<ratatui::text::Line<'static>> {
+    use crate::config::theme::THEME;
+    use ratatui::{
+        style::{Modifier, Style},
+        text::{Line, Span},
+    };
+    let theme = THEME.as_ref();
+    let key_style = Style::default()
+        .fg(theme.accent())
+        .add_modifier(Modifier::BOLD);
+    let label_style = Style::default().fg(theme.text());
+
+    let mut rows: Vec<Line<'static>> = Vec::new();
+    let mut current_spans: Vec<Span<'static>> = Vec::new();
+    let mut current_width: usize = 0;
+
+    for (i, (key, label)) in binds.iter().enumerate() {
+        let sep_w = if i > 0 && !current_spans.is_empty() {
+            2
+        } else {
+            0
+        };
+        let item_w = key.len() + 2 + label.len();
+        let needed = sep_w + item_w;
+
+        if !current_spans.is_empty() && current_width + needed > max_width as usize {
+            rows.push(Line::from(current_spans).right_aligned());
+            current_spans = Vec::new();
+            current_width = 0;
+        }
+
+        if !current_spans.is_empty() {
+            current_spans.push(Span::styled("  ", label_style));
+            current_width += 2;
+        }
+
+        current_spans.push(Span::styled(format!("[{}]", key), key_style));
+        if !label.is_empty() {
+            current_spans.push(Span::styled(label.to_string(), label_style));
+        }
+        current_width += item_w;
+    }
+
+    if !current_spans.is_empty() {
+        rows.push(Line::from(current_spans).right_aligned());
+    }
+
+    rows
+}

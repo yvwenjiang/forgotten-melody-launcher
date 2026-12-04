@@ -1,11 +1,12 @@
-/* ------------------------------------------------------------------
- * Voxel Web —— 忘却的旋律启动器网页界面
+/*
+ * SPDX-License-Identifier: MIT
+ * Copyright (C) 2025 yvwenjiang 及贡献者
+ * Copyright (c) 2026 FlashyBow2077（Voxel Launcher 原作者）
  *
- * 样式表来自 Voxel Launcher（https://gitee.com/flashybow2077/voxel-launcher，
- * MIT License, Copyright (c) FlashyBow2077 / Lucky_Starlight_Cat），
- * 仅做少量删改：去掉上游依赖的 /bg.jpg 背景（默认用 CSS 渐变），
- * 并补充本模块自己的少量布局类。
- * ------------------------------------------------------------------ */
+ * 本文件属于「网页界面」部分，以MIT发布，全文见 LICENSES/MIT.txt。
+ * 各部分分别授权的原因与边界见 NOTICE 的「各部分许可」。
+ */
+
 /* LauncherX UI */
 :root {
   --bg: #fbfbfb;

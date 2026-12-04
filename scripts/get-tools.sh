@@ -1,20 +1,10 @@
 #!/usr/bin/env bash
-# 忘却的旋律启动器重制版 — Copyright (C) 2025 yvwenjiang 及贡献者
+# SPDX-License-Identifier: LGPL-3.0-or-later
+# Copyright (C) 2025 yvwenjiang 及贡献者
 #
-# 本文件以 GNU 宽通用公共许可证第 3 版或更新版本（LGPL-3.0-or-later）授权。
-# 全文见项目根目录 LICENSE；第三方组件与原版素材的版权说明见 NOTICE。
+# 本文件属于「启动器本体」部分，以GNU 宽通用公共许可证第 3 版或更新版本（LGPL-3.0-or-later）发布，全文见 LICENSES/LGPL-3.0.txt。
+# 各部分分别授权的原因与边界见 NOTICE 的「各部分许可」。
 
-# 取打包用的外部工具到 build/toolchain/（**不需要 root**）。
-#
-#   ./scripts/get-tools.sh rpm       # rpmbuild（Arch 包 + 依赖链）
-#   ./scripts/get-tools.sh nsis      # NSIS 3.10（Windows 版，用 wine 跑 makensis）
-#   ./scripts/get-tools.sh jre       # Temurin JRE 8 x64（Windows 安装包自带运行时）
-#   ./scripts/get-tools.sh appimage  # appimagetool（解包运行，不需要 FUSE）
-#   ./scripts/get-tools.sh all
-#
-# 为什么自己下工具而不是 apt/dnf/pacman -S：这些机器上都没有 root。
-# Arch 的包是 .pkg.tar.zst，用 bsdtar 直接解到本地前缀即可；rpm-tools 需要
-# 一套较旧的 nettle（libnettle.so.8），所以从 archive.archlinux.org 取 3.x。
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"

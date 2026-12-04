@@ -1,0 +1,7 @@
+GNU 宽通用公共许可证第 3 版或更新版本（LGPL-3.0-or-later）— 本目录专用
+
+launcher-java/（core + ui）是启动器本体，以 LGPL-3.0-or-later 发布。
+完整文本见仓库根目录 LICENSES/LGPL-3.0.txt（并附带 LICENSES/GPL-3.0.txt）。
+
+LGPL 的含义（一句话）：你可以把启动器当库用、随自己的产品一起分发，
+改动本体的那部分源码仍要开源；换了实现但接口不变的插件/界面模块不必开源。

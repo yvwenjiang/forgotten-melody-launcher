@@ -1,18 +1,11 @@
 /*
- * 未尽之弦 · 界面外观自检（窗口标题 / 图标 / 2014 角标） — Copyright (C) 2025 yvwenjiang 及贡献者
+ * SPDX-License-Identifier: LGPL-3.0-or-later
+ * Copyright (C) 2025 yvwenjiang 及贡献者
  *
- * 本文件以 GNU 宽通用公共许可证第 3 版或更新版本（LGPL-3.0-or-later）授权。
- * 全文见项目根目录 LICENSE。
- *
- * 这三件事都只能「跑起来看」，静态检查看不出来：
- *   1. 窗口标题就是任务栏 / Alt-Tab / 托盘提示里显示的那一行；
- *   2. 两个界面的图标必须是不同的两张图（现代=自有美术，2014=原版末影人头）；
- *   3. 2014 界面左下角的角标要保持原版风味，不能被改名波及。
- *
- *   DISPLAY=:78 java -cp build/classes:build/tools AppearanceTest
- *
- * 没有图形环境时直接跳过（退出码 0）。
+ * 本文件属于「启动器本体」部分，以GNU 宽通用公共许可证第 3 版或更新版本（LGPL-3.0-or-later）发布，全文见 LICENSES/LGPL-3.0.txt。
+ * 各部分分别授权的原因与边界见 NOTICE 的「各部分许可」。
  */
+
 import com.forgottenmelody.mc.MinecraftLauncher;
 import com.forgottenmelody.ui.MainFrame;
 import com.forgottenmelody.ui.RetroFrame;

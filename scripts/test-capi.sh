@@ -1,12 +1,10 @@
 #!/usr/bin/env bash
-# 忘却的旋律启动器重制版 — Copyright (C) 2025 yvwenjiang 及贡献者
+# SPDX-License-Identifier: LGPL-3.0-or-later
+# Copyright (C) 2025 yvwenjiang 及贡献者
 #
-# 本文件以 GNU 宽通用公共许可证第 3 版或更新版本（LGPL-3.0-or-later）授权。
-# 全文见项目根目录 LICENSE；第三方组件与原版素材的版权说明见 NOTICE。
+# 本文件属于「启动器本体」部分，以GNU 宽通用公共许可证第 3 版或更新版本（LGPL-3.0-or-later）发布，全文见 LICENSES/LGPL-3.0.txt。
+# 各部分分别授权的原因与边界见 NOTICE 的「各部分许可」。
 
-# 验证「动态库可单独发布」：构建 cdylib → 用 C ABI（Python ctypes）做冒烟测试。
-#
-# 覆盖：mcx_version / mcx_scan_versions（正常与错误路径）/ mcx_free 内存释放。
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"

@@ -1,0 +1,14 @@
+GNU 通用公共许可证第 3 版（GPL-3.0）— 本目录专用
+
+本目录（ui-modules/rtml-tui/）是「终端界面」部分，整体以 GPL-3.0-or-later 发布。
+它源自 RTML（https://github.com/MEKCCK/RTML，GPL-3.0），上游原始代码保留在
+本目录的 upstream/ 下。
+
+完整许可证文本见仓库根目录 LICENSES/GPL-3.0.txt。
+
+为什么这部分不是 LGPL：RTML 是 GPL-3.0，派生作品必须整体保持 GPL-3.0。
+GPL 与 LGPL 的代码在同一个发行包里共存是允许的：LGPL 部分不受 GPL 影响，
+GPL 部分不能反向让内核变成 GPL——它只约束自己这份代码的分发条件。
+
+换句话说：想只拿「终端界面」去二次开发，就要按 GPL-3.0（开源你的修改）；
+只想用启动器本身，LGPL-3.0 就够，和以前一样。
