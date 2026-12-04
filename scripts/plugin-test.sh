@@ -34,46 +34,54 @@ javac --release 8 -nowarn -encoding UTF-8 -cp "$CLASSES" -d "$TOOLS" \
     tools/PluginSystemTest.java tools/H5PluginTest.java \
     tools/AiPluginTest.java tools/PythonRuntimeTest.java tools/SplitTest.java \
     tools/UiModuleTest.java tools/ContentServiceTest.java tools/NetworkSecurityTest.java \
-    tools/CoreAuthTest.java
+    tools/CoreAuthTest.java tools/AppearanceTest.java
 
 if [[ "$WHAT" == "all" || "$WHAT" == "core" ]]; then
     rm -rf /tmp/plugin-test-home-core /tmp/plugin-test-home-plugin
 echo "== 本地 JSON-RPC 服务 =="
-    java -Duser.home=/tmp/plugin-test-home-core -cp "$CLASSES:$TOOLS" CoreServiceTest
+    java -Duser.home=/tmp/plugin-test-home-core -cp "$TOOLS:$CLASSES" CoreServiceTest
     echo "== --core-service 指定地址（回归：Boot 曾把参数丢掉） =="
-    java -cp "$CLASSES:$TOOLS" CoreServiceCliTest "$CLASSES"
+    java -cp "$TOOLS:$CLASSES" CoreServiceCliTest "$CLASSES"
     echo "== 本地服务认证（令牌/权限/暴力猜解） =="
-    java -cp "$CLASSES:$TOOLS" CoreAuthTest
+    java -cp "$TOOLS:$CLASSES" CoreAuthTest
 
     echo "== 网络安全与本地秘密（协议/重定向/账号权限/zip-slip） =="
-    java -cp "$CLASSES:$TOOLS" NetworkSecurityTest
+    java -cp "$TOOLS:$CLASSES" NetworkSecurityTest
 
     echo "== 内容服务（Rust 实现）契约与一致性 =="
     java --enable-native-access=ALL-UNNAMED \
         -Djava.library.path="$ROOT/native-rust/target/release" \
-        -cp "$CLASSES:$TOOLS" ContentServiceTest
+        -cp "$TOOLS:$CLASSES" ContentServiceTest
 fi
 
 if [[ "$WHAT" == "all" || "$WHAT" == "plugin" ]]; then
     echo "== Python 插件系统 =="
     if command -v python3 >/dev/null 2>&1 || command -v python >/dev/null 2>&1; then
         java -Duser.home=/tmp/plugin-test-home-plugin -Dmelody.plugins="$ROOT/plugins" \
-             -cp "$CLASSES:$TOOLS" PluginSystemTest
+             -cp "$TOOLS:$CLASSES" PluginSystemTest
         echo "== H5 插件（本地 HTTP 面板） =="
         rm -rf /tmp/h5-plugin-home
         java -Duser.home=/tmp/h5-plugin-home -Dmelody.plugins="$ROOT/plugins" \
-             -cp "$CLASSES:$TOOLS" H5PluginTest
+             -cp "$TOOLS:$CLASSES" H5PluginTest
+        echo "== 界面外观（窗口标题 / 图标 / 2014 角标） =="
+        if [[ -n "${DISPLAY:-}" ]]; then
+            rm -rf /tmp/appearance-home
+            java -Duser.home=/tmp/appearance-home \
+                 -cp "$CLASSES:$ROOT/launcher-java/ui/src/main/resources:$TOOLS" AppearanceTest
+        else
+            echo "     跳过：没有 DISPLAY（需要图形环境才能建窗口）"
+        fi
         echo "== 两个 JAR 的架构约束（core 无 Swing / ui 只含界面） =="
-        java -cp "$CLASSES:$TOOLS" SplitTest "$ROOT/dist/linux"
+        java -cp "$TOOLS:$CLASSES" SplitTest "$ROOT/dist/linux"
         echo "== 附加界面模块（rtml-tui / voxel-web 端到端） =="
-        java -cp "$CLASSES:$TOOLS" UiModuleTest "$ROOT/dist/linux/launcher-core.jar" "$ROOT/dist/modules"
+        java -cp "$TOOLS:$CLASSES" UiModuleTest "$ROOT/dist/linux/launcher-core.jar" "$ROOT/dist/modules"
         echo "== Python 探测与自动安装 =="
         rm -rf /tmp/python-runtime-home
-        java -Duser.home=/tmp/python-runtime-home -cp "$CLASSES:$TOOLS" PythonRuntimeTest
+        java -Duser.home=/tmp/python-runtime-home -cp "$TOOLS:$CLASSES" PythonRuntimeTest
         echo "== 本地 AI 分析插件（diagnose.read 端到端） =="
         rm -rf /tmp/ai-plugin-home
         java -Duser.home=/tmp/ai-plugin-home -Dmelody.plugins="$ROOT/plugins" \
-             -cp "$CLASSES:$TOOLS" AiPluginTest
+             -cp "$TOOLS:$CLASSES" AiPluginTest
     else
         echo "     没有 Python，跳过（插件本身不影响启动器运行）"
     fi

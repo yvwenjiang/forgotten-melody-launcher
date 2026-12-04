@@ -29,7 +29,7 @@ const root = path.join(__dirname, '..');
 const src = fs.readFileSync(
   path.join(root, 'ui-modules/voxel-web/src/main/resources/web/app.js'), 'utf8');
 const harness = src + `
-;globalThis.__S = S; globalThis.__render = { renderVersions, renderContent, renderHome };`;
+;globalThis.__S = S; globalThis.__render = { renderVersions, renderContent, renderHome, renderSettings };`;
 eval(harness);
 const S = globalThis.__S;
 S.state = {
@@ -53,6 +53,27 @@ const content = globalThis.__render.renderContent();
 checks.push(['整合包搜索框', content.includes('contentQuery')]);
 checks.push(['整合包本地安装', content.includes('installLocalPack')]);
 checks.push(['整合包说明', content.includes('新实例')]);
+
+// 设置页：详情区块的署名与仓库地址（MIT 署名义务要在分发物里可见），
+// 以及 Java 列表的「删除」只对启动器下载过的显示。
+S.state = Object.assign({}, S.state, {
+  version: '10.0.0', channel: '正式版',
+  settings: { sources: [{ id: 'official', name: '官方' }] },
+});
+S.javaList = [
+  { major: 21, path: '/opt/jdk21', vendor: 'Temurin', x64: true, downloaded: true },
+  { major: 8, path: '/usr/lib/jvm/java-8', vendor: 'Oracle', x64: true },
+];
+const settings = globalThis.__render.renderSettings();
+checks.push(['详情区块', settings.includes('<h2>详情</h2>')]);
+checks.push(['Voxel Launcher 署名', settings.includes('Voxel Launcher')]);
+checks.push(['Voxel 仓库链接', settings.includes('gitee.com/flashybow2077/voxel-launcher')]);
+checks.push(['本仓库链接', settings.includes('github.com/yvwenjiang/forgotten-melody-launcher')]);
+checks.push(['RTML 署名', settings.includes('github.com/MEKCCK/RTML')]);
+checks.push(['无继承声明', settings.includes('并非原「忘却的旋律启动器」')]);
+checks.push(['Java 删除按钮仅对已下载显示',
+  (settings.match(/data-act="deleteJava"/g) || []).length === 1]);
+
 let bad = 0;
 for (const [name, ok] of checks) {
   console.log((ok ? '  OK   ' : '  FAIL ') + name);
