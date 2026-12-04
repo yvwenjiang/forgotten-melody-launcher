@@ -558,13 +558,27 @@ final class Data {
 
     /** 在线搜索内容。返回项目列表（字段见 FacadeContent.projectJson）。 */
     List<Map<String, Object>> searchContent(String type, String query, String source) {
+        return searchContent(type, query, source, 0, 0, 30);
+    }
+
+    /**
+     * 带排序与分页的搜索。
+     *
+     * @param sortIndex 0 相关度 1 下载量 2 收藏数 3 最新发布 4 最近更新
+     * @param offset    从第几条开始（「加载更多」用）
+     * @param limit     一页多少条
+     */
+    List<Map<String, Object>> searchContent(String type, String query, String source,
+                                            int sortIndex, int offset, int limit) {
         java.util.Map<String, Object> body = new LinkedHashMap<String, Object>();
         body.put("type", Browse.facadeType(type));
         body.put("query", query);
         body.put("source", source);
         body.put("id", facade.selectedId());
-        body.put("limit", Integer.valueOf(30));
-        status = "正在搜索 " + query;
+        body.put("sort", Browse.sortId(sortIndex));
+        body.put("offset", Integer.valueOf(Math.max(0, offset)));
+        body.put("limit", Integer.valueOf(Math.max(1, Math.min(50, limit))));
+        status = "正在搜索 " + query + "（" + Browse.sortLabel(sortIndex) + "）";
         return asMapList(facade.content.search(body));
     }
 

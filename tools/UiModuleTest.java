@@ -101,9 +101,14 @@ public final class UiModuleTest {
         // 版本页与帮助页：版本向导入口
         String versions = snapshot(core, module, home, width, height, "--view", "versions");
         check(versions.contains("版本列表"), "版本页列出本地版本");
-        String help = snapshot(core, module, home, width, height, "--view", "help");
+        // 帮助页比一屏长：用高一点的窗口把整张表渲染完整（小窗口下会滚动）
+        String help = snapshot(core, module, home, width, 40, "--view", "help");
         check(help.contains("向导"), "帮助页说明了版本向导（n）");
         check(help.contains("内容页") && help.contains("搜索"), "帮助页说明了内容页的在线下载入口");
+        check(help.contains("n / s / m") && help.contains("更多") && help.contains("排序"),
+                "帮助页说明了浏览面板的更多/排序/换源（n / s / m）");
+        String helpSmall = snapshot(core, module, home, width, height, "--view", "help");
+        check(helpSmall.contains("滚动"), "帮助页放不下时给出滚动提示（不再静默截断）");
     }
 
     /** 渲染一帧快照并返回纯文本（失败时把退出码写进输出，交由 check 判定）。 */
@@ -292,6 +297,24 @@ public final class UiModuleTest {
             String unknown = httpGet(base + "/voxel/api/definitely-not-a-real-endpoint", false);
             check(unknown.contains("\"ok\":false") && unknown.contains("尚未实现"),
                     "未知接口回 ok:false 并说明");
+
+            // 下载功能：四类资源都能搜（分页 + 排序参数认得），列表接口认得单数种类
+            String[] kinds = {"mod", "modpack", "shader", "resourcepack"};
+            int searchOk = 0;
+            for (String kind : kinds) {
+                String body = httpGet(base + "/api/content/search?type=" + kind
+                        + "&query=sodium&limit=2&offset=0&sort=downloads", true);
+                if (body.contains("\"items\"")) {
+                    searchOk++;
+                }
+            }
+            check(searchOk == kinds.length,
+                    "四类资源都能搜索（模组/整合包/光影/资源包）  " + searchOk + "/" + kinds.length);
+
+            String packFiles = httpGet(base + "/api/content/files?kind=resourcepack", true);
+            check(packFiles.contains("\"items\""), "已安装列表认得资源包（单数写法）");
+            String shaderFiles = httpGet(base + "/api/content/files?kind=shader", true);
+            check(shaderFiles.contains("\"items\""), "已安装列表认得光影（单数写法）");
 
             check(httpCode(base + "/api/state") == 403,
                     "缺 X-Voxel 头时拒绝（CSRF 防护）");

@@ -30,7 +30,8 @@ javac --release 8 -nowarn -encoding UTF-8 -cp "$CLASSES" -d "$TOOLS" \
     tools/PluginSystemTest.java tools/H5PluginTest.java \
     tools/AiPluginTest.java tools/PythonRuntimeTest.java tools/SplitTest.java \
     tools/UiModuleTest.java tools/ContentServiceTest.java tools/NetworkSecurityTest.java \
-    tools/CoreAuthTest.java tools/AppearanceTest.java tools/WebWindowTest.java tools/PathsTest.java tools/UiModeTest.java tools/NewPluginsTest.java tools/WebFontTest.java tools/VoxelPluginTest.java
+    tools/CoreAuthTest.java tools/AppearanceTest.java tools/WebWindowTest.java tools/PathsTest.java tools/UiModeTest.java tools/NewPluginsTest.java tools/WebFontTest.java tools/VoxelPluginTest.java \
+    tools/ContentFilesTest.java tools/ContentDownloadTest.java
 
 if [[ "$WHAT" == "all" || "$WHAT" == "core" ]]; then
     rm -rf /tmp/plugin-test-home-core /tmp/plugin-test-home-plugin
@@ -87,6 +88,12 @@ if [[ "$WHAT" == "all" || "$WHAT" == "plugin" ]]; then
         java -cp "$TOOLS:$CLASSES" SplitTest "$ROOT/dist/linux"
         echo "== 附加界面模块（rtml-tui / voxel-web 端到端） =="
         java -cp "$TOOLS:$CLASSES" UiModuleTest "$ROOT/dist/linux/launcher-core.jar" "$ROOT/dist/modules"
+        echo "== 内容文件列表（单数/复数写法一致，两个界面都靠它） =="
+        java -cp "$TOOLS:$CLASSES" ContentFilesTest
+        echo "== 内容下载（搜索 → 下载 → 落盘 → 列表可见，回环服务器） =="
+        java --enable-native-access=ALL-UNNAMED \
+            -Djava.library.path="$ROOT/native-rust/target/release" \
+            -cp "$TOOLS:$CLASSES" ContentDownloadTest
         echo "== 网页接口桥（插件补内核缺的能力，真起进程） =="
         bash "$ROOT/tools/web-bridge-test.sh" "$ROOT/dist/linux/launcher-core.jar" \
             "$ROOT/dist/modules/voxel-web.jar"

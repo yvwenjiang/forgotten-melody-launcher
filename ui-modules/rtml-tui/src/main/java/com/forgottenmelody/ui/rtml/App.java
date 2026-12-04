@@ -65,6 +65,8 @@ final class App {
     private int cursor;
     private int listScroll;
     private int contentTab;
+    /** 帮助页滚动位置（键位表比一屏长，早先下半截被静默切掉）。 */
+    private int helpScroll;
     private int contentCursor;
     private int contentScroll;
     private int settingsCursor;
@@ -757,7 +759,7 @@ final class App {
         int w = contentW;
         String[][] keys = {
                 {"1 - 5", "启动 / 版本 / 内容 / 账号 / 设置"},
-                {"l / ?", "日志 / 帮助"},
+                {"l / ?", "日志 / 帮助（日志页 a 诊断）"},
                 {"↑ ↓", "在实例、模组、账号、设置之间移动"},
                 {"Enter", "执行当前项（启动 / 切换 / 编辑）"},
                 {"← →", "内容页切换分类；设置页调整数值"},
@@ -767,10 +769,10 @@ final class App {
                 {"m / g", "重命名实例 / 生成启动脚本"},
                 {"j / Delete", "导入外部实例 / 删除版本（版本页）"},
                 {"M", "安装本地整合包（新实例）"},
-                {"s / k / c", "内容页：在线搜索下载 / 本地安装 / 补全依赖"},
+                {"s / k / c", "内容页：在线搜索 / 本地安装 / 补依赖"},
+                {"n / s / m", "搜索结果：更多 / 排序 / 换源"},
                 {"Delete", "内容页：删除选中模组或文件"},
                 {"e / w", "账号页：外置登录 / 微软正版登录"},
-                {"a", "日志页：诊断崩溃"},
                 {"J", "设置页：下载 Java"},
                 {"x", "结束正在运行的游戏（账号页为删除）"},
                 {"r", "重新扫描本地版本"},
@@ -779,11 +781,29 @@ final class App {
                 {"t", "切换配色主题"},
                 {"q", "退出（再按一次确认）"}
         };
-        int row = y;
-        for (int i = 0; i < keys.length && row < y + contentH; i++, row++) {
-            screen.text(x, row, keys[i][0], 14, new Screen.Style(theme.accent(), theme.background(), true));
-            screen.text(x + 14, row, keys[i][1], Math.max(0, w - 14),
+        // 一屏放不下就滚动，别静默截断：早先 22 行只画得下前 12 行，「翻页/换源/换排序」
+        // 这些提示正好在后半截里——帮助页看不见它们，等于没帮助。
+        int labelW = 14;
+        int visible = Math.max(1, contentH - (keys.length > contentH ? 1 : 0));
+        int maxScroll = Math.max(0, keys.length - visible);
+        if (helpScroll > maxScroll) {
+            helpScroll = maxScroll;
+        }
+        if (helpScroll < 0) {
+            helpScroll = 0;
+        }
+        for (int i = helpScroll; i < keys.length && i < helpScroll + visible; i++) {
+            int row = y + (i - helpScroll);
+            screen.text(x, row, keys[i][0], labelW,
+                    new Screen.Style(theme.accent(), theme.background(), true));
+            screen.text(x + labelW, row, keys[i][1], Math.max(0, w - labelW),
                     new Screen.Style(theme.text(), theme.background()));
+        }
+        if (maxScroll > 0) {
+            String more = " ↑/↓ 滚动（" + (helpScroll + 1) + "-"
+                    + Math.min(keys.length, helpScroll + visible) + " / " + keys.length + "）";
+            screen.text(x, y + contentH - 1, more, Math.max(0, w),
+                    new Screen.Style(theme.textDim(), theme.background()));
         }
     }
 
@@ -1053,6 +1073,12 @@ final class App {
             panel.cursor = 0;
         } else if ("end".equals(key)) {
             panel.cursor = Math.max(0, items.size() - 1);
+        } else if ("n".equals(key) && panel.mode == Browse.Mode.CONTENT && panel.stage == 0) {
+            panel.more(data);
+        } else if ("s".equals(key) && panel.mode == Browse.Mode.CONTENT && panel.stage == 0) {
+            panel.cycleSort();
+            panel.search(data, panel.lastQuery);
+            toast("排序：" + Browse.sortLabel(panel.sortIndex));
         } else if ("m".equals(key) && panel.mode == Browse.Mode.CONTENT && panel.stage == 0) {
             panel.toggleSource();
             panel.search(data, panel.lastQuery);
@@ -1133,6 +1159,15 @@ final class App {
         }
         if ("?".equals(key) || "h".equals(key)) {
             view = View.HELP;
+            helpScroll = 0;
+            return;
+        }
+        if (view == View.HELP && ("up".equals(key) || "k".equals(key))) {
+            helpScroll = Math.max(0, helpScroll - 1);
+            return;
+        }
+        if (view == View.HELP && ("down".equals(key) || "j".equals(key))) {
+            helpScroll++;
             return;
         }
         if ("q".equals(key)) {

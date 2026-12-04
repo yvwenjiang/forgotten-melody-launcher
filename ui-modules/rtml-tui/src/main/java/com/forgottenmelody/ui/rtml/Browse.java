@@ -49,6 +49,14 @@ final class Browse {
     volatile String lastQuery = "";
     volatile boolean loading = true;
     volatile boolean failed;
+    /** 还能不能继续翻页（上次返回的条数达到一页上限就认为还有）。 */
+    volatile boolean hasMore;
+    /** 排序：0 相关度 1 下载量 2 收藏数 3 最新发布 4 最近更新。 */
+    volatile int sortIndex;
+    /** 一页多少条（内核上限 50，这里留点余量）。 */
+    static final int PAGE_SIZE = 30;
+    private static final String[] SORTS = {"relevance", "downloads", "follows", "newest", "updated"};
+    private static final String[] SORT_LABELS = {"相关度", "下载量", "收藏数", "最新发布", "最近更新"};
 
     /** 当前阶段的可见条目（stage 0/1/2 共用，切阶段时整体替换）。 */
     final List<Map<String, Object>> items = new ArrayList<Map<String, Object>>();
@@ -85,6 +93,18 @@ final class Browse {
         return "模组";
     }
 
+    static String sortId(int index) {
+        return SORTS[Math.max(0, Math.min(SORTS.length - 1, index))];
+    }
+
+    static String sortLabel(int index) {
+        return SORT_LABELS[Math.max(0, Math.min(SORT_LABELS.length - 1, index))];
+    }
+
+    static int sortCount() {
+        return SORTS.length;
+    }
+
     static String loaderLabel(String loader) {
         for (int i = 0; i < LOADERS.length; i++) {
             if (LOADERS[i].equals(loader)) {
@@ -118,7 +138,8 @@ final class Browse {
         loading = true;
         failed = false;
         lastQuery = query == null ? "" : query;
-        status = "正在搜索" + typeLabel(type) + "：" + query;
+        hasMore = false;
+        status = "正在搜索" + typeLabel(type) + "：" + query + "（" + sortLabel(sortIndex) + "）";
         stage = 0;
         cursor = 0;
         scroll = 0;
@@ -130,14 +151,18 @@ final class Browse {
             @Override
             public void run() {
                 try {
-                    List<Map<String, Object>> found = data.searchContent(type, query, source);
+                    List<Map<String, Object>> found = data.searchContent(type, query, source,
+                            sortIndex, 0, PAGE_SIZE);
                     synchronized (items) {
                         items.clear();
                         items.addAll(found);
                     }
+                    hasMore = found.size() >= PAGE_SIZE;
                     status = found.isEmpty()
-                            ? "没有找到" + typeLabel(type) + "（换个关键词，或按 m 换源）"
-                            : "找到 " + found.size() + " 个" + typeLabel(type) + " · " + source;
+                            ? "没有找到" + typeLabel(type) + "（换个关键词，或按 m 换源 / s 换排序）"
+                            : "找到 " + found.size() + " 个" + typeLabel(type) + " · " + source
+                                    + " · " + sortLabel(sortIndex)
+                                    + (hasMore ? " · n 加载更多" : "");
                 } catch (Throwable error) {
                     failed = true;
                     status = "搜索失败：" + Data.shortMessage(error);
@@ -146,6 +171,46 @@ final class Browse {
                 }
             }
         }, "rtml-search").start();
+    }
+
+    /** 「加载更多」：追加下一页（不回顶部，光标留在原处）。 */
+    void more(final Data data) {
+        if (loading || !hasMore || mode != Mode.CONTENT || stage != 0) {
+            return;
+        }
+        final int offset;
+        synchronized (items) {
+            offset = items.size();
+        }
+        loading = true;
+        status = "正在加载更多" + typeLabel(type) + "（已有 " + offset + " 个）…";
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    List<Map<String, Object>> found = data.searchContent(type, lastQuery, source,
+                            sortIndex, offset, PAGE_SIZE);
+                    synchronized (items) {
+                        items.addAll(found);
+                    }
+                    hasMore = found.size() >= PAGE_SIZE;
+                    status = found.isEmpty()
+                            ? "没有更多了（共 " + offset + " 个）"
+                            : "已显示 " + (offset + found.size()) + " 个" + typeLabel(type)
+                                    + (hasMore ? " · n 继续" : " · 到底了");
+                } catch (Throwable error) {
+                    hasMore = false;
+                    status = "加载更多失败：" + Data.shortMessage(error);
+                } finally {
+                    loading = false;
+                }
+            }
+        }, "rtml-more").start();
+    }
+
+    /** 换排序：同一个关键词按新排序再搜一次。 */
+    void cycleSort() {
+        sortIndex = (sortIndex + 1) % SORTS.length;
     }
 
     /** 进入某个项目的文件列表（后台拉取）。 */
@@ -322,7 +387,7 @@ final class Browse {
             return "j/k 移动 · Enter 安装这个文件 · m 换源 · Esc 返回结果";
         }
         return loading ? "正在搜索…  Esc 关闭"
-                : "j/k 移动 · Enter 看文件 · m Modrinth/CurseForge · Esc 关闭";
+                : "j/k 移动 · Enter 看文件 · m 换源 · s 换排序 · n 加载更多 · Esc 关闭";
     }
 
     /** 一次性把状态列表拷出来（绘制时用，避免并发修改）。 */

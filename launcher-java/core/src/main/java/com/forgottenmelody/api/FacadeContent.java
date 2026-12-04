@@ -66,17 +66,21 @@ public final class FacadeContent {
     public List<Object> files(String id, String kind) {
         Facade.Entry e = facade.entry(id);
         List<Object> out = new ArrayList<Object>();
-        if (e == null) {
+        // 版本列表里暂时没有这个 id（刚建好还没扫描到）也要能列：否则「刚装完的材质包
+        // 列表是空的」——界面上看就是装失败了。
+        String useId = e == null ? id : e.id;
+        if (useId == null || useId.trim().isEmpty()) {
             return out;
         }
-        File dir = facade.instanceDir(e.id);
-        String folder = "resourcepacks".equals(kind) ? "resourcepacks"
-                : "shaderpacks".equals(kind) ? "shaderpacks" : "";
+        File dir = facade.instanceDir(useId);
+        String k = normalizeKind(kind);
+        String folder = "resourcepack".equals(k) ? "resourcepacks"
+                : "shader".equals(k) ? "shaderpacks" : "";
         if (!folder.isEmpty()) {
             File[] files = new File(dir, folder).listFiles();
             if (files != null) {
                 for (File f : files) {
-                    if (!f.isFile()) {
+                    if (!f.isFile() || isPartial(f.getName())) {
                         continue;
                     }
                     Map<String, Object> m = new LinkedHashMap<String, Object>();
@@ -88,7 +92,7 @@ public final class FacadeContent {
                     out.add(m);
                 }
             }
-        } else if ("world".equals(kind) || "saves".equals(kind)) {
+        } else if ("world".equals(k)) {
             File[] dirs = new File(dir, "saves").listFiles();
             if (dirs != null) {
                 for (File f : dirs) {
@@ -100,14 +104,17 @@ public final class FacadeContent {
                     m.put("path", f.getAbsolutePath());
                     m.put("size", Long.valueOf(sizeOf(f)));
                     m.put("enabled", Boolean.TRUE);
+                    // 目录在、但还没有 level.dat 的，通常是正在复制/刚建的世界：
+                    // 列表里照样列出来（别让玩家以为存档丢了），但标成「未完成」。
+                    m.put("valid", Boolean.valueOf(new File(f, "level.dat").isFile()));
                     out.add(m);
                 }
             }
-        } else if ("screenshot".equals(kind)) {
+        } else if ("screenshot".equals(k)) {
             File[] files = new File(dir, "screenshots").listFiles();
             if (files != null) {
                 for (File f : files) {
-                    if (!f.isFile()) {
+                    if (!f.isFile() || isPartial(f.getName())) {
                         continue;
                     }
                     Map<String, Object> m = new LinkedHashMap<String, Object>();
@@ -161,14 +168,16 @@ public final class FacadeContent {
 
     public boolean deleteFile(String id, String kind, String name) {
         Facade.Entry e = facade.entry(id);
-        if (e == null) {
+        String useId = e == null ? id : e.id;
+        if (useId == null || useId.trim().isEmpty()) {
             return false;
         }
-        File base = facade.instanceDir(e.id);
-        String folder = "resourcepack".equals(kind) ? "resourcepacks"
-                : "shader".equals(kind) ? "shaderpacks"
-                : "world".equals(kind) ? "saves"
-                : "screenshot".equals(kind) ? "screenshots" : "";
+        File base = facade.instanceDir(useId);
+        String k = normalizeKind(kind);
+        String folder = "resourcepack".equals(k) ? "resourcepacks"
+                : "shader".equals(k) ? "shaderpacks"
+                : "world".equals(k) ? "saves"
+                : "screenshot".equals(k) ? "screenshots" : "";
         if (folder.isEmpty()) {
             return false;
         }
@@ -218,6 +227,63 @@ public final class FacadeContent {
         } catch (Exception e) {
             throw new IllegalStateException("搜索失败：" + e.getMessage());
         }
+    }
+
+    /**
+     * 内容种类归一：单数/复数/常见别名都收。
+     *
+     * <p>早先 {@code files()} 只认 `resourcepacks`/`shaderpacks`（复数），而网页和 TUI 传的是
+     * `resourcepack`/`shader`（单数）——结果是**已安装的光影/材质包永远是空列表、计数永远是 0**。
+     * 归一放在一处，别再让两边各猜一种写法。
+     */
+    static String normalizeKind(String kind) {
+        String k = kind == null ? "" : kind.trim().toLowerCase(Locale.ROOT);
+        if ("resourcepacks".equals(k) || "resource_pack".equals(k) || "texturepack".equals(k)
+                || "texturepacks".equals(k) || "texture_pack".equals(k)) {
+            return "resourcepack";
+        }
+        if ("shaders".equals(k) || "shaderpack".equals(k) || "shaderpacks".equals(k)) {
+            return "shader";
+        }
+        if ("worlds".equals(k) || "saves".equals(k) || "save".equals(k)) {
+            return "world";
+        }
+        if ("screenshots".equals(k)) {
+            return "screenshot";
+        }
+        if ("mods".equals(k) || "datapack".equals(k) || "datapacks".equals(k)) {
+            // 数据包目前和模组共用「模组」页：放进 mods/ 会被游戏忽略，所以只在读取时按模组处理
+            return "mod".equals(k) ? "mod" : k;
+        }
+        return k.isEmpty() ? "mod" : k;
+    }
+
+    /**
+     * 下载中间文件不算「已安装内容」。
+     *
+     * <p>下载器先写 `.part` 再改名，网断了会留下半截文件——早先它会被列进「已安装资源包」，
+     * 玩家看到的是一个装了但游戏不认的文件。
+     */
+    private static boolean isPartial(String name) {
+        String lower = name == null ? "" : name.toLowerCase(Locale.ROOT);
+        return lower.endsWith(".part") || lower.endsWith(".tmp") || lower.endsWith(".download")
+                || lower.endsWith(".crdownload");
+    }
+
+    /** 项目标题 → 能当文件名的样子（标题里可能有 / : | 之类）。 */
+    private static String safeFileName(String title) {
+        String text = title == null ? "" : title.trim();
+        StringBuilder out = new StringBuilder();
+        for (int i = 0; i < text.length() && out.length() < 80; i++) {
+            char ch = text.charAt(i);
+            if ("\\/:*?\"<>|".indexOf(ch) >= 0 || ch < 0x20) {
+                out.append('_');
+            } else {
+                out.append(ch);
+            }
+        }
+        String name = out.toString().trim();
+        return name.isEmpty() ? "content" : name;
     }
 
     private static String normalizeType(String type) {
@@ -286,9 +352,12 @@ public final class FacadeContent {
                 if ("curseforge".equals(source)) {
                     String folder = "resourcepack".equals(type) ? "resourcepacks"
                             : "shader".equals(type) ? "shaderpacks" : "mods";
+                    // 材质包/光影是 .zip：写成 .jar 游戏根本不会认
+                    String ext = "resourcepack".equals(type) || "shader".equals(type)
+                            ? ".zip" : ".jar";
                     File dest = new File(instance, folder);
                     File file = CurseForge.download(facade.config.getCurseForgeKey(),
-                            cfModId, cfFileId, title + ".jar", 0, dest,
+                            cfModId, cfFileId, safeFileName(title) + ext, 0, dest,
                             task.progressCallback(), task.cancelCheck());
                     facade.refresh();
                     return "已安装：" + file.getName();

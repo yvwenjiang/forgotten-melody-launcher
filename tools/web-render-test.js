@@ -47,6 +47,28 @@ checks.push(['整合包搜索框', content.includes('contentQuery')]);
 checks.push(['整合包本地安装', content.includes('installLocalPack')]);
 checks.push(['整合包说明', content.includes('新实例')]);
 
+// 下载功能：排序、分页、装完提示（四项资源都要能搜到并下载）
+S.contentTab = 'shader';
+const shaderPage = globalThis.__render.renderContent();
+checks.push(['光影页有搜索框', shaderPage.includes('contentQuery')]);
+checks.push(['排序下拉', shaderPage.includes('contentSort')]);
+checks.push(['排序项含下载量', shaderPage.includes('下载量')]);
+S.contentResults = Array.from({ length: 24 }, (_v, i) => ({ id: 'p' + i, title: 'Shader ' + i }));
+S.contentMore = true;
+S.contentQuery = 'shaders';
+const morePage = globalThis.__render.renderContent();
+checks.push(['加载更多按钮', morePage.includes('moreContent')]);
+checks.push(['显示已加载条数', morePage.includes('已显示 24 个')]);
+S.contentResults = [];
+S.contentMore = false;
+S.contentTab = 'resourcepack';
+const packPage = globalThis.__render.renderContent();
+checks.push(['资源包页可搜索', packPage.includes('contentQuery')]);
+checks.push(['资源包支持本地安装', packPage.includes('installLocalContent')]);
+S.contentTab = 'mod';
+const modPage = globalThis.__render.renderContent();
+checks.push(['模组页有补依赖', modPage.includes('dependencies')]);
+
 // 设置页：详情区块的署名与仓库地址（MIT 署名义务要在分发物里可见），
 // 以及 Java 列表的「删除」只对启动器下载过的显示。
 S.state = Object.assign({}, S.state, {

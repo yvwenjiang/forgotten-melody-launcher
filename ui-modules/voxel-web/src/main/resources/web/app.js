@@ -20,6 +20,11 @@ const S = {
   contentSource: 'modrinth',
   contentQuery: '',
   contentResults: [],
+  contentSort: 'relevance',
+  contentOffset: 0,
+  contentTotal: 0,
+  contentMore: false,
+  contentNote: '',
   contentProject: null,
   contentVersions: [],
   contentBusy: false,
@@ -510,8 +515,14 @@ function renderContent() {
             <option value="modrinth" ${S.contentSource === 'modrinth' ? 'selected' : ''}>Modrinth</option>
             <option value="curseforge" ${S.contentSource === 'curseforge' ? 'selected' : ''}>CurseForge</option>
           </select>
+          <select class="input" id="contentSort" style="max-width:130px" data-act="contentSort">
+            ${[['relevance', '相关度'], ['downloads', '下载量'], ['follows', '收藏数'],
+               ['newest', '最新发布'], ['updated', '最近更新']]
+              .map(([id, label]) => `<option value="${id}" ${S.contentSort === id ? 'selected' : ''}>${label}</option>`).join('')}
+          </select>
           <button class="btn primary" data-act="searchContent">搜索</button>
         </div>
+        ${S.contentNote ? `<p class="muted" style="font-size:11.5px;margin:8px 0 0">${esc(S.contentNote)}</p>` : ''}
         ${S.contentBusy ? '<div class="empty"><div class="spinner"></div></div>' : ''}
         ${!S.contentBusy && S.contentResults.length ? `<div class="result-list">${S.contentResults.map((p) => `
           <div class="result"><b title="${esc(p.title)}">${esc(p.title)}</b>
@@ -519,7 +530,10 @@ function renderContent() {
             <div class="meta"><span class="tag blue">${esc(p.source || S.contentSource)}</span>
               <span class="muted">${fmtNum(p.downloads)} 下载</span></div>
             <div class="flex gap8"><button class="btn sm primary" data-act="contentFiles"
-              data-project="${esc(p.id)}" data-title="${esc(p.title)}" data-cf="${p.cfId || 0}">选择文件</button></div></div>`).join('')}</div>` : ''}
+              data-project="${esc(p.id)}" data-title="${esc(p.title)}" data-cf="${p.cfId || 0}">选择文件</button></div></div>`).join('')}
+          ${S.contentMore ? `<div class="flex center" style="margin-top:10px">
+            <button class="btn" data-act="moreContent">加载更多（已显示 ${S.contentResults.length} 个）</button></div>` : ''}
+        </div>` : ''}
         ${S.contentProject ? `<div style="margin-top:14px">
           <div class="flex between center"><b style="font-size:13px">${esc(S.contentProject.title)} 的文件</b>
             <button class="btn sm" data-act="closeProject">关闭</button></div>
@@ -790,6 +804,29 @@ function modalValues() {
 
 /* ------------------------------------------------------------------ 数据加载 */
 
+/** 一页多少个：和内核的 limit 上限（50）留出余量，也照顾小窗口。 */
+const PAGE_SIZE = 24;
+
+async function searchContent(offset) {
+  return api('/api/content/search?type=' + encodeURIComponent(S.contentTab)
+    + '&query=' + encodeURIComponent(S.contentQuery)
+    + '&source=' + encodeURIComponent(S.contentSource)
+    + '&sort=' + encodeURIComponent(S.contentSort)
+    + '&id=' + encodeURIComponent(S.selected)
+    + '&offset=' + (offset || 0)
+    + '&limit=' + PAGE_SIZE);
+}
+
+function describeSearch() {
+  const label = S.contentTab === 'modpack' ? '整合包'
+    : S.contentTab === 'shader' ? '光影'
+    : S.contentTab === 'resourcepack' ? '资源包' : '模组';
+  const source = S.contentSource === 'curseforge' ? 'CurseForge' : 'Modrinth';
+  const shown = S.contentResults.length;
+  return `在 ${source} 搜索${label}「${S.contentQuery || '（热门）'}」：已显示 ${shown} 个`
+    + (S.contentMore ? '，可以继续加载' : '');
+}
+
 async function loadContent() {
   const cur = current();
   if (!cur) return;
@@ -1011,6 +1048,9 @@ async function doAction(name, el) {
       S.contentTab = el.dataset.tab;
       S.contentProject = null;
       S.contentResults = [];
+      S.contentOffset = 0;
+      S.contentMore = false;
+      S.contentNote = '';
       if (S.contentTab !== 'mod') S.mods = S.mods;
       render();
       return;
@@ -1019,6 +1059,11 @@ async function doAction(name, el) {
       await api('/api/select', { id });
       await loadContent();
       return;
+    case 'contentSort': {
+      S.contentSort = el.value || 'relevance';
+      doAction('searchContent', document.body);
+      return;
+    }
     case 'searchContent': {
       const query = ($('#contentQuery') || {}).value || '';
       const source = ($('#contentSource') || {}).value || 'modrinth';
@@ -1027,14 +1072,28 @@ async function doAction(name, el) {
       S.contentProject = null;
       S.contentBusy = true;
       S.contentResults = [];
+      S.contentOffset = 0;
+      S.contentMore = false;
+      S.contentNote = '';
       render();
-      const result = await api('/api/content/search?type=' + encodeURIComponent(S.contentTab)
-        + '&query=' + encodeURIComponent(S.contentQuery)
-        + '&source=' + encodeURIComponent(source)
-        + '&id=' + encodeURIComponent(S.selected)
-        + '&limit=24');
+      const result = await searchContent(0);
       S.contentBusy = false;
       S.contentResults = result.items || [];
+      S.contentMore = (result.items || []).length >= PAGE_SIZE;
+      S.contentNote = result.ok === false ? '' : describeSearch();
+      if (result.ok === false) toast(result.message, false);
+      if (S.view === 'content') render();
+      return;
+    }
+    case 'moreContent': {
+      if (S.contentBusy || !S.contentMore) return;
+      S.contentBusy = true;
+      render();
+      const result = await searchContent(S.contentResults.length);
+      S.contentBusy = false;
+      const more = result.items || [];
+      S.contentResults = S.contentResults.concat(more);
+      S.contentMore = more.length >= PAGE_SIZE;
       if (result.ok === false) toast(result.message, false);
       if (S.view === 'content') render();
       return;
@@ -1084,8 +1143,10 @@ async function doAction(name, el) {
         cfId: el.dataset.cfmod || project.cfId || 0, cfFileId: el.dataset.cffile || 0,
         title: project.title,
       });
-      toast(result.message || '已开始安装', result.ok !== false);
+      toast(result.message || '已开始安装（进度见右下角）', result.ok !== false);
+      S.contentNote = '正在下载：进度和日志在右下角；装完会自动刷新已安装列表。';
       await refresh(false);
+      setTimeout(loadContent, 1500);
       return;
     }
     case 'installLocalContent': {
@@ -1462,6 +1523,7 @@ function bind() {
     if (event.key !== 'Enter') return;
     const id = event.target && event.target.id;
     if (id === 'contentQuery') { event.preventDefault(); doAction('searchContent', document.body); }
+    if (id === 'contentSort') { S.contentSort = target.value || 'relevance'; doAction('searchContent', document.body); }
     if (id === 'localPath' || id === 'packPath') { event.preventDefault(); event.target.blur(); }
     if (id === 'instMc') { event.preventDefault(); loadLoaderVersions(); }
   });
