@@ -72,6 +72,15 @@ checks.push(['界面名称沿用上游', settings.includes('（就是这个网�
 checks.push(['Voxel 仓库链接', settings.includes('gitee.com/flashybow2077/voxel-launcher')]);
 checks.push(['本仓库链接', settings.includes('github.com/yvwenjiang/forgotten-melody-launcher')]);
 checks.push(['RTML 署名', settings.includes('github.com/MEKCCK/RTML')]);
+// 汉字在 JavaFX WebView 里会变方框：页面必须挂上启动器生成的 /fonts.css，
+// 并且字体栈末尾要有 @font-face 的族名兜底（拉丁字母仍用系统原生字体）。
+const webDir = path.join(__dirname, '..', 'ui-modules/voxel-web/src/main/resources/web');
+const html = fs.readFileSync(path.join(webDir, 'index.html'), 'utf8');
+const css = fs.readFileSync(path.join(webDir, 'style.css'), 'utf8');
+checks.push(['页面挂载 /fonts.css（中文兜底字体）', html.includes('href="/fonts.css"')]);
+checks.push(['fonts.css 在 style.css 之前', html.indexOf('/fonts.css') < html.indexOf('/style.css')]);
+checks.push(['字体栈含 Melody CJK', css.includes('"Melody CJK"')]);
+checks.push(['等宽字体栈也含 Melody CJK', css.includes('Consolas, "Melody CJK", monospace')]);
 checks.push(['无继承声明', settings.includes('并非原「忘却的旋律启动器」')]);
 checks.push(['Java 删除按钮仅对已下载显示',
   (settings.match(/data-act="deleteJava"/g) || []).length === 1]);

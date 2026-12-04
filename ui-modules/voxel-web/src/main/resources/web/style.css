@@ -91,7 +91,10 @@ body {
   margin: 0;
   background: var(--bg);
   color: var(--text);
-  font-family: "Microsoft YaHei UI", "PingFang SC", "Segoe UI", system-ui, -apple-system, sans-serif;
+  /* "Melody CJK" 放在最后：拉丁字母仍用系统原生字体，逐字回退把汉字交给它。
+     它是 /fonts.css 里由启动器生成的 @font-face，只在 WebView 里生效。 */
+  font-family: "Microsoft YaHei UI", "PingFang SC", "Segoe UI", system-ui, -apple-system,
+               "Melody CJK", sans-serif;
   font-size: 14px;
   /* 不要用 antialiased：Windows 上会强制灰度抗锯齿，中文小字会明显发虚 */
   -webkit-font-smoothing: auto;
@@ -600,7 +603,7 @@ select.input { padding-left: 12px; cursor: pointer; }
 .crash-tips li::marker { color: var(--accent); }
 .crash-snippet {
   margin-top: 8px; background: var(--surface-2); border-radius: 8px; padding: 8px 10px;
-  font-family: ui-monospace, Consolas, monospace; font-size: 11px; color: var(--text-3);
+  font-family: ui-monospace, Consolas, "Melody CJK", monospace; font-size: 11px; color: var(--text-3);
   word-break: break-all; max-height: 80px; overflow: auto;
 }
 /* 崩溃分析：主因卡片 / 结构化事实 / 可点建议 */
@@ -659,7 +662,7 @@ select.input { padding-left: 12px; cursor: pointer; }
 .acct-item { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); }
 .acct-item.active { border-color: var(--accent); background: var(--accent-weak); }
 .device-box { display: flex; align-items: center; gap: 18px; padding: 18px; background: var(--surface-2); border-radius: 12px; margin-top: 14px; }
-.device-code { font-size: 26px; font-weight: 700; letter-spacing: 4px; font-family: ui-monospace, Consolas, monospace; color: var(--accent-text); }
+.device-code { font-size: 26px; font-weight: 700; letter-spacing: 4px; font-family: ui-monospace, Consolas, "Melody CJK", monospace; color: var(--accent-text); }
 .ms-modal-head { align-items: center; }
 .ms-brand { display: flex; align-items: center; gap: 10px; }
 .ms-brand-ico {
@@ -694,7 +697,7 @@ select.input { padding-left: 12px; cursor: pointer; }
 .switch input:checked + i { background: var(--accent); }
 .switch input:checked + i:after { transform: translateX(18px); }
 
-textarea.input { height: auto; padding: 10px 12px; resize: vertical; line-height: 1.6; font-family: ui-monospace, Consolas, monospace; font-size: 12px; }
+textarea.input { height: auto; padding: 10px 12px; resize: vertical; line-height: 1.6; font-family: ui-monospace, Consolas, "Melody CJK", monospace; font-size: 12px; }
 
 /* ---------------- Modal ---------------- */
 .modal-root { position: fixed; inset: 0; z-index: 60; display: none; }
@@ -826,9 +829,9 @@ textarea.input { height: auto; padding: 10px 12px; resize: vertical; line-height
   background: linear-gradient(90deg, var(--accent), var(--accent-text));
   box-shadow: 0 0 10px rgba(19, 112, 243, .35); transition: width .35s ease-out; }
 .progress.err i { background: linear-gradient(90deg, var(--danger), #ff9090); box-shadow: none; }
-.task-log { margin-top: 8px; background: var(--surface-2); border-radius: 8px; padding: 8px; font-family: ui-monospace, Consolas, monospace; font-size: 11px; color: var(--text-2); max-height: 140px; overflow-y: auto; white-space: pre-wrap; word-break: break-all; line-height: 1.55; }
+.task-log { margin-top: 8px; background: var(--surface-2); border-radius: 8px; padding: 8px; font-family: ui-monospace, Consolas, "Melody CJK", monospace; font-size: 11px; color: var(--text-2); max-height: 140px; overflow-y: auto; white-space: pre-wrap; word-break: break-all; line-height: 1.55; }
 
-.log-box { background: var(--surface-2); border: 1px solid var(--border); border-radius: 10px; padding: 12px; font-family: ui-monospace, Consolas, monospace; font-size: 11.5px; line-height: 1.65; max-height: 480px; overflow: auto; white-space: pre-wrap; word-break: break-all; color: var(--text-2); }
+.log-box { background: var(--surface-2); border: 1px solid var(--border); border-radius: 10px; padding: 12px; font-family: ui-monospace, Consolas, "Melody CJK", monospace; font-size: 11.5px; line-height: 1.65; max-height: 480px; overflow: auto; white-space: pre-wrap; word-break: break-all; color: var(--text-2); }
 
 /* ---------------- Toast ---------------- */
 .toast-root { position: fixed; top: 18px; left: 50%; transform: translateX(-50%); z-index: 80; display: flex; flex-direction: column; gap: 8px; align-items: center; }
@@ -844,7 +847,7 @@ textarea.input { height: auto; padding: 10px 12px; resize: vertical; line-height
 .spinner { width: 15px; height: 15px; border: 2px solid var(--surface-3); border-top-color: var(--accent); border-radius: 50%; animation: spin .8s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 
-.mono { font-family: ui-monospace, Consolas, monospace; }
+.mono { font-family: ui-monospace, Consolas, "Melody CJK", monospace; }
 .muted { color: var(--text-2); }
 .flex { display: flex; }
 .gap8 { gap: 8px; }

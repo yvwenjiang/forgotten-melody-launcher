@@ -5,6 +5,10 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Voxel Launcher · 未尽之弦 Web 界面</title>
 <link rel="icon" type="image/png" href="/favicon.png">
+<!-- 中文字体：由启动器在 /fonts.css 里按本机实际存在的字体生成 @font-face。
+     JavaFX WebView 里汉字会变成空心方框，就是因为字体族解析拿不到汉字字形；
+     用 @font-face 交给 WebKit 自己加载才画得出来。 -->
+<link rel="stylesheet" href="/fonts.css">
 <link rel="stylesheet" href="/style.css">
 <style>
   /* 本模块自己的少量补充：不改变上游 Voxel 的视觉语言 */

@@ -169,6 +169,16 @@ final class WebServer {
     }
 
     private void handleStatic(HttpExchange exchange, String path) throws IOException {
+        // 中文字体：CSS 是动态生成的，字体文件直接从磁盘流出去（不进 assets，几十 MB）
+        if ("/fonts.css".equals(path)) {
+            exchange.getResponseHeaders().set("Cache-Control", "no-store");
+            send(exchange, 200, "text/css; charset=utf-8", WebFonts.css().getBytes(UTF8));
+            return;
+        }
+        if ("/font/cjk".equals(path)) {
+            serveCjkFont(exchange);
+            return;
+        }
         String name = "/".equals(path) ? "index.html" : path.substring(1);
         if (name.contains("..") || name.contains("/")) {
             send(exchange, 404, "text/plain; charset=utf-8", "not found".getBytes(UTF8));
@@ -194,6 +204,37 @@ final class WebServer {
         exchange.getResponseHeaders().set("Cache-Control", "no-store");
         exchange.getResponseHeaders().set("X-Content-Type-Options", "nosniff");
         send(exchange, 200, type, body);
+    }
+
+    /**
+     * 把系统里那个中文字体文件原样发出去，让 WebKit 自己加载。
+     *
+     * <p>不 gzip、不改字节：字体已经压缩过，再压一遍纯属浪费 CPU；
+     * 内容里带 fonts.css 引用的 /font/cjk，所以每次都会命中这里。
+     */
+    private void serveCjkFont(HttpExchange exchange) throws IOException {
+        java.io.File file = WebFonts.cjk();
+        if (file == null || !file.isFile()) {
+            send(exchange, 404, "text/plain; charset=utf-8",
+                    "本机没有可用的中文字体".getBytes(UTF8));
+            return;
+        }
+        exchange.getResponseHeaders().set("Cache-Control", "max-age=3600");
+        exchange.getResponseHeaders().set("X-Content-Type-Options", "nosniff");
+        exchange.getResponseHeaders().set("Content-Type", WebFonts.contentType(file));
+        exchange.sendResponseHeaders(200, file.length());
+        java.io.InputStream in = new java.io.FileInputStream(file);
+        try {
+            java.io.OutputStream out = exchange.getResponseBody();
+            byte[] chunk = new byte[64 * 1024];
+            int n;
+            while ((n = in.read(chunk)) > 0) {
+                out.write(chunk, 0, n);
+            }
+            out.flush();
+        } finally {
+            in.close();
+        }
     }
 
     private void handleApi(HttpExchange exchange, String path) throws IOException {
