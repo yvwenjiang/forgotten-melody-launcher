@@ -1044,9 +1044,7 @@ final class App {
         }
         if ("esc".equals(key)) {
             if (panel.mode == Browse.Mode.CONTENT && panel.stage == 1) {
-                panel.stage = 0;
-                panel.cursor = 0;
-                panel.scroll = 0;
+                panel.backToSearch();
                 return;
             }
             if (panel.mode == Browse.Mode.VERSION && panel.stage > 0) {

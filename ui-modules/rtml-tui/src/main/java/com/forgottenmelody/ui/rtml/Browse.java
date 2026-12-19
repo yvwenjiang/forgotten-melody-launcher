@@ -62,6 +62,12 @@ final class Browse {
     final List<Map<String, Object>> items = new ArrayList<Map<String, Object>>();
     /** 选中的项目（stage 1 安装时要用它的 id/cfId/title）。 */
     Map<String, Object> project;
+    private List<Map<String, Object>> searchItems;
+    private String searchStatus;
+    private int searchCursor;
+    private int searchScroll;
+    // 在 items 锁内更新；离开文件列表时让在途结果失效。
+    private int filesRequest;
 
     int cursor;
     int scroll;
@@ -199,8 +205,7 @@ final class Browse {
                             : "已显示 " + (offset + found.size()) + " 个" + typeLabel(type)
                                     + (hasMore ? " · n 继续" : " · 到底了");
                 } catch (Throwable error) {
-                    hasMore = false;
-                    status = "加载更多失败：" + Data.shortMessage(error);
+                    status = "加载更多失败，按 n 重试：" + Data.shortMessage(error);
                 } finally {
                     loading = false;
                 }
@@ -215,14 +220,20 @@ final class Browse {
 
     /** 进入某个项目的文件列表（后台拉取）。 */
     void openFiles(final Data data, final Map<String, Object> picked) {
-        project = picked;
-        loading = true;
-        failed = false;
-        status = "正在读取 " + str(picked.get("title")) + " 的文件…";
-        stage = 1;
-        cursor = 0;
-        scroll = 0;
+        final int request;
         synchronized (items) {
+            request = ++filesRequest;
+            searchItems = new ArrayList<Map<String, Object>>(items);
+            searchStatus = status;
+            searchCursor = cursor;
+            searchScroll = scroll;
+            project = picked;
+            loading = true;
+            failed = false;
+            status = "正在读取 " + str(picked.get("title")) + " 的文件…";
+            stage = 1;
+            cursor = 0;
+            scroll = 0;
             items.clear();
         }
         new Thread(new Runnable() {
@@ -232,20 +243,41 @@ final class Browse {
                     final List<Map<String, Object>> files =
                             data.contentFiles(type, source, picked);
                     synchronized (items) {
-                        items.clear();
+                        if (request != filesRequest) return;
                         items.addAll(files);
+                        status = files.isEmpty()
+                                ? "没有匹配当前实例的文件（可能不支持这个游戏版本/加载器）"
+                                : files.size() + " 个文件";
                     }
-                    status = files.isEmpty()
-                            ? "没有匹配当前实例的文件（可能不支持这个游戏版本/加载器）"
-                            : files.size() + " 个文件";
                 } catch (Throwable error) {
-                    failed = true;
-                    status = "读取文件列表失败：" + Data.shortMessage(error);
+                    synchronized (items) {
+                        if (request != filesRequest) return;
+                        failed = true;
+                        status = "读取文件列表失败：" + Data.shortMessage(error);
+                    }
                 } finally {
-                    loading = false;
+                    synchronized (items) {
+                        if (request == filesRequest) loading = false;
+                    }
                 }
             }
         }, "rtml-files").start();
+    }
+
+    void backToSearch() {
+        synchronized (items) {
+            filesRequest++;
+            items.clear();
+            if (searchItems != null) items.addAll(searchItems);
+            searchItems = null;
+            project = null;
+            cursor = searchCursor;
+            scroll = searchScroll;
+            status = searchStatus;
+            stage = 0;
+            failed = false;
+            loading = false;
+        }
     }
 
     /** 从某个项目/文件发起安装。返回给用户看的一句话。 */
@@ -253,7 +285,8 @@ final class Browse {
         final Map<String, Object> target = project == null ? new LinkedHashMap<String, Object>() : project;
         if ("modpack".equals(type)) {
             data.installModpackOnline(source, str(target.get("id")), str(file.get("id")),
-                    num(file.get("cfFileId")), num(target.get("cfId")), str(target.get("title")));
+                    num(file.get("cfFileId")), num(file.get("cfId")) > 0
+                            ? num(file.get("cfId")) : num(target.get("cfId")), str(target.get("title")));
             return "正在安装整合包 " + str(target.get("title"));
         }
         data.installContent(type, source, target, file);

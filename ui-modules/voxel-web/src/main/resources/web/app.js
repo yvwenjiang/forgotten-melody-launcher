@@ -21,8 +21,7 @@ const S = {
   contentQuery: '',
   contentResults: [],
   contentSort: 'relevance',
-  contentOffset: 0,
-  contentTotal: 0,
+  contentRequest: 0,
   contentMore: false,
   contentNote: '',
   contentProject: null,
@@ -126,7 +125,7 @@ async function refresh(full) {
     if (!st.instances) st.instances = [];
     S.state = st;
     if (!S.selected || !st.instances.some((item) => item.id === S.selected)) {
-      S.selected = st.selectedId || (st.instances[0] && st.instances[0].id) || '';
+      selectContentInstance(st.selectedId || (st.instances[0] && st.instances[0].id) || '');
     }
     updateChips();
     renderTask();
@@ -515,7 +514,7 @@ function renderContent() {
             <option value="modrinth" ${S.contentSource === 'modrinth' ? 'selected' : ''}>Modrinth</option>
             <option value="curseforge" ${S.contentSource === 'curseforge' ? 'selected' : ''}>CurseForge</option>
           </select>
-          <select class="input" id="contentSort" style="max-width:130px" data-act="contentSort">
+          <select class="input" id="contentSort" style="max-width:130px">
             ${[['relevance', '相关度'], ['downloads', '下载量'], ['follows', '收藏数'],
                ['newest', '最新发布'], ['updated', '最近更新']]
               .map(([id, label]) => `<option value="${id}" ${S.contentSort === id ? 'selected' : ''}>${label}</option>`).join('')}
@@ -531,7 +530,8 @@ function renderContent() {
               <span class="muted">${fmtNum(p.downloads)} 下载</span>
               ${p.installed ? `<span class="tag green" title="已安装为 ${esc(p.installedFile || '')}">已安装</span>` : ''}</div>
             <div class="flex gap8"><button class="btn sm ${p.installed ? '' : 'primary'}" data-act="contentFiles"
-              data-project="${esc(p.id)}" data-title="${esc(p.title)}" data-cf="${p.cfId || 0}">${p.installed ? '换版本 / 重装' : '选择文件'}</button></div></div>`).join('')}
+              data-project="${esc(p.id)}" data-title="${esc(p.title)}" data-source="${esc(p.source || S.contentSource)}"
+              data-cf="${p.cfId || 0}">${p.installed ? '换版本 / 重装' : '选择文件'}</button></div></div>`).join('')}
           ${S.contentMore ? `<div class="flex center" style="margin-top:10px">
             <button class="btn" data-act="moreContent">加载更多（已显示 ${S.contentResults.length} 个）</button></div>` : ''}
         </div>` : ''}
@@ -808,6 +808,47 @@ function modalValues() {
 /** 一页多少个：和内核的 limit 上限（50）留出余量，也照顾小窗口。 */
 const PAGE_SIZE = 24;
 
+function clearContentSearch() {
+  S.contentRequest++;
+  S.contentBusy = false;
+  S.contentResults = [];
+  S.contentMore = false;
+  S.contentNote = '';
+  S.contentProject = null;
+  S.contentVersions = [];
+}
+
+function selectContentInstance(id) {
+  if (S.selected === id) return;
+  S.selected = id;
+  clearContentSearch();
+  S.mods = [];
+  S.files = {};
+  S.counts = {};
+}
+
+async function updateContentRequest(path, apply, onError) {
+  const request = ++S.contentRequest;
+  S.contentBusy = true;
+  if (S.view === 'content') $('#view').innerHTML = renderContent();
+  try {
+    const result = await path();
+    if (request !== S.contentRequest) return;
+    if (result.ok === false) throw new Error(result.message || result.error || '请求失败');
+    apply(result.items || []);
+  } catch (error) {
+    if (request === S.contentRequest) {
+      onError(error.message);
+      toast(error.message, false);
+    }
+  } finally {
+    if (request === S.contentRequest) {
+      S.contentBusy = false;
+      if (S.view === 'content') $('#view').innerHTML = renderContent();
+    }
+  }
+}
+
 async function searchContent(offset) {
   return api('/api/content/search?type=' + encodeURIComponent(S.contentTab)
     + '&query=' + encodeURIComponent(S.contentQuery)
@@ -836,13 +877,14 @@ async function loadContent() {
   const tab = S.contentTab;
   if (tab === 'mod') {
     const result = await api('/api/mods?id=' + encodeURIComponent(cur.id));
-    S.mods = result.items || [];
+    if (S.selected === cur.id) S.mods = result.items || [];
   } else if (tab !== 'modpack') {
     const result = await api('/api/content/files?id=' + encodeURIComponent(cur.id)
       + '&kind=' + encodeURIComponent(tab));
-    S.files[tab] = result.items || [];
+    if (S.selected === cur.id) S.files[tab] = result.items || [];
   }
   const counts = await api('/api/content/counts?id=' + encodeURIComponent(cur.id));
+  if (S.selected !== cur.id || S.contentTab !== tab) return;
   if (counts && counts.ok !== false) S.counts = counts;
   if (S.view === 'content') {
     const view = $('#view');
@@ -1005,16 +1047,14 @@ async function doAction(name, el) {
       return;
     }
     case 'select':
-      S.selected = id;
+      selectContentInstance(id);
       await api('/api/select', { id });
       render();
       return;
     case 'goContent':
-      S.selected = id;
+      selectContentInstance(id);
       await api('/api/select', { id });
       S.view = 'content';
-      S.contentProject = null;
-      S.contentResults = [];
       render();
       return;
     case 'openInstance':
@@ -1049,78 +1089,55 @@ async function doAction(name, el) {
     }
     case 'contentTab':
       S.contentTab = el.dataset.tab;
-      S.contentProject = null;
-      S.contentResults = [];
-      S.contentOffset = 0;
-      S.contentMore = false;
-      S.contentNote = '';
-      if (S.contentTab !== 'mod') S.mods = S.mods;
+      clearContentSearch();
       render();
       return;
     case 'reloadContent':
-      S.selected = id;
+      selectContentInstance(id);
       await api('/api/select', { id });
       await loadContent();
       return;
-    case 'contentSort': {
-      S.contentSort = el.value || 'relevance';
-      doAction('searchContent', document.body);
-      return;
-    }
     case 'searchContent': {
       const query = ($('#contentQuery') || {}).value || '';
       const source = ($('#contentSource') || {}).value || 'modrinth';
       S.contentQuery = query.trim();
       S.contentSource = source;
-      S.contentProject = null;
-      S.contentBusy = true;
-      S.contentResults = [];
-      S.contentOffset = 0;
-      S.contentMore = false;
-      S.contentNote = '';
-      render();
-      const result = await searchContent(0);
-      S.contentBusy = false;
-      S.contentResults = result.items || [];
-      S.contentMore = (result.items || []).length >= PAGE_SIZE;
-      S.contentNote = result.ok === false ? '' : describeSearch();
-      if (result.ok === false) toast(result.message, false);
-      if (S.view === 'content') render();
+      clearContentSearch();
+      await updateContentRequest(() => searchContent(0), (items) => {
+        S.contentResults = items;
+        S.contentMore = items.length >= PAGE_SIZE;
+        S.contentNote = describeSearch();
+      }, (message) => { S.contentNote = '搜索失败：' + message; });
       return;
     }
     case 'moreContent': {
       if (S.contentBusy || !S.contentMore) return;
-      S.contentBusy = true;
-      render();
-      const result = await searchContent(S.contentResults.length);
-      S.contentBusy = false;
-      const more = result.items || [];
-      S.contentResults = S.contentResults.concat(more);
-      S.contentMore = more.length >= PAGE_SIZE;
-      if (result.ok === false) toast(result.message, false);
-      if (S.view === 'content') render();
+      await updateContentRequest(() => searchContent(S.contentResults.length), (items) => {
+        S.contentResults = S.contentResults.concat(items);
+        S.contentMore = items.length >= PAGE_SIZE;
+        S.contentNote = describeSearch();
+      }, (message) => { S.contentNote = '加载更多失败，可重试：' + message; });
       return;
     }
     case 'contentFiles': {
-      S.contentProject = { title: el.dataset.title, id: el.dataset.project,
-        cfId: el.dataset.cf, source: S.contentSource };
+      const project = { title: el.dataset.title, id: el.dataset.project,
+        cfId: el.dataset.cf, source: el.dataset.source || S.contentSource };
+      S.contentProject = project;
       S.contentVersions = [];
-      S.contentBusy = true;
-      render();
       const cur = current();
-      const result = await api('/api/content/versions?source=' + encodeURIComponent(S.contentSource)
-        + '&projectId=' + encodeURIComponent(el.dataset.project)
-        + '&cfId=' + encodeURIComponent(el.dataset.cf || 0)
+      await updateContentRequest(() => api('/api/content/versions?source=' + encodeURIComponent(project.source)
+        + '&projectId=' + encodeURIComponent(project.id)
+        + '&cfId=' + encodeURIComponent(project.cfId || 0)
         + '&loader=' + encodeURIComponent(cur ? cur.loader : '')
         + '&mc=' + encodeURIComponent(cur ? cur.mcVersion : '')
-        + '&instance=' + encodeURIComponent(S.selected));
-      S.contentBusy = false;
-      S.contentVersions = result.items || [];
-      if (result.ok === false) toast(result.message, false);
-      if (S.view === 'content') render();
+        + '&instance=' + encodeURIComponent(S.selected)), (items) => {
+        S.contentVersions = items;
+      }, (message) => { S.contentNote = '读取文件列表失败：' + message; });
       return;
     }
     case 'closeProject':
+      S.contentRequest++;
+      S.contentBusy = false;
       S.contentProject = null;
       S.contentVersions = [];
       render();
@@ -1130,7 +1147,7 @@ async function doAction(name, el) {
       if (S.contentTab === 'modpack') {
         const pack = await api('/api/content/modpack', {
           id: S.selected, source: project.source || S.contentSource, projectId: project.id,
-          versionId: el.dataset.version, cfId: project.cfId || 0,
+          versionId: el.dataset.version, cfModId: el.dataset.cfmod || project.cfId || 0,
           cfFileId: el.dataset.cffile || 0, title: project.title,
         });
         S.packInstallNote = pack.ok === false ? ('安装失败：' + (pack.message || ''))
@@ -1143,7 +1160,7 @@ async function doAction(name, el) {
       const result = await api('/api/content/install', {
         id: S.selected, source: project.source || S.contentSource, type: S.contentTab,
         projectId: project.id, versionId: el.dataset.version,
-        cfId: el.dataset.cfmod || project.cfId || 0, cfFileId: el.dataset.cffile || 0,
+        cfModId: el.dataset.cfmod || project.cfId || 0, cfFileId: el.dataset.cffile || 0,
         title: project.title,
       });
       toast(result.message || '已开始安装（进度见右下角）', result.ok !== false);
@@ -1491,6 +1508,9 @@ function bind() {
       doAction('toggleMod', el);
     } else if (el.dataset && el.dataset.change === 'loader') {
       loadLoaderVersions();
+    } else if (el.id === 'contentSort') {
+      S.contentSort = el.value || 'relevance';
+      doAction('searchContent', document.body);
     } else if (el.id === 'instMc') {
       S.installMc = el.value;
       loadOptifine(el.value.trim());
@@ -1526,7 +1546,6 @@ function bind() {
     if (event.key !== 'Enter') return;
     const id = event.target && event.target.id;
     if (id === 'contentQuery') { event.preventDefault(); doAction('searchContent', document.body); }
-    if (id === 'contentSort') { S.contentSort = target.value || 'relevance'; doAction('searchContent', document.body); }
     if (id === 'localPath' || id === 'packPath') { event.preventDefault(); event.target.blur(); }
     if (id === 'instMc') { event.preventDefault(); loadLoaderVersions(); }
   });

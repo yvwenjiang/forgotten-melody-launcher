@@ -7,10 +7,13 @@
  */
 
 const fs = require('fs');
+const listeners = {};
 const el = { addEventListener() {}, innerHTML: '', textContent: '', classList: { toggle() {} },
-             querySelector() { return null; }, value: '' };
+             querySelector() { return null; }, appendChild() {}, value: '', dataset: {} };
 global.document = {
-  addEventListener() {}, querySelector() { return el; }, querySelectorAll() { return []; },
+  addEventListener(name, fn) { listeners[name] = fn; },
+  querySelector() { return el; }, querySelectorAll() { return []; },
+  createElement() { return { style: {}, remove() {} }; },
   documentElement: { dataset: {} }, body: el, activeElement: null,
 };
 global.localStorage = { getItem() { return null; }, setItem() {} };
@@ -116,9 +119,70 @@ checks.push(['无继承声明', settings.includes('并非原「忘却的旋律�
 checks.push(['Java 删除按钮仅对已下载显示',
   (settings.match(/data-act="deleteJava"/g) || []).length === 1]);
 
-let bad = 0;
-for (const [name, ok] of checks) {
-  console.log((ok ? '  OK   ' : '  FAIL ') + name);
-  if (!ok) bad++;
+async function testContentActions() {
+  const { doAction } = global.window.Voxel;
+  const response = (body) => ({ ok: true, status: 200, text: async () => JSON.stringify(body) });
+  // 等待应用的初次 /api/state 请求结束，再安装回环模拟响应。
+  await new Promise(setImmediate);
+  S.state = { instances: [{ id: 'demo' }], selectedId: 'demo', settings: {} };
+  S.selected = 'demo';
+  S.view = 'content';
+  S.contentTab = 'mod';
+  let finishSearch;
+  global.fetch = (url) => url.startsWith('/api/content/search')
+    ? new Promise((resolve) => { finishSearch = resolve; }) : Promise.resolve(response({}));
+  const stale = doAction('searchContent', el);
+  await doAction('contentTab', { dataset: { tab: 'shader' } });
+  finishSearch(response({ items: [{ id: 'stale-mod' }] }));
+  await stale;
+  checks.push(['切换分类后忽略在途的旧搜索', !S.contentBusy && S.contentResults.length === 0]);
+
+  S.contentResults = Array.from({ length: 24 }, (_v, i) => ({ id: String(i) }));
+  S.contentMore = true;
+  let offset;
+  global.fetch = async (url) => {
+    if (!url.startsWith('/api/content/search')) return response({});
+    offset = new URL(url, 'http://localhost').searchParams.get('offset');
+    throw new Error('offline');
+  };
+  await doAction('moreContent', el);
+  checks.push(['分页失败保留结果并允许重试', !S.contentBusy && S.contentMore
+    && S.contentResults.length === 24 && S.contentNote.includes('可重试')]);
+  checks.push(['分页使用实际偏移量', offset === '24']);
+  global.fetch = async () => response({ items: [{ id: 'new' }] });
+  await doAction('moreContent', el);
+  checks.push(['分页重试追加结果并更新条数', !S.contentMore && S.contentResults.length === 25
+    && S.contentNote.includes('25 个')]);
+
+  let request;
+  global.fetch = async (url, options) => {
+    if (url.startsWith('/api/content/search')) request = url;
+    if (url === '/api/state') return response(S.state);
+    return response({});
+  };
+  listeners.change({ target: { id: 'contentSort', value: 'downloads' } });
+  await new Promise(setImmediate);
+  checks.push(['修改排序立即重搜', request && request.includes('sort=downloads')]);
+
+  S.contentProject = { source: 'curseforge', id: 'project', cfId: 123, title: 'Project' };
+  let installBody;
+  global.fetch = async (url, options) => {
+    if (url === '/api/content/install') installBody = JSON.parse(options.body);
+    if (url === '/api/state') return response(S.state);
+    return response({});
+  };
+  await doAction('installContentFile', { dataset: { version: 'v1', cffile: '456' } });
+  checks.push(['CurseForge 安装按核心契约传项目 ID', installBody && installBody.cfModId === 123]);
 }
-process.exit(bad ? 1 : 0);
+
+testContentActions().then(() => {
+  let bad = 0;
+  for (const [name, ok] of checks) {
+    console.log((ok ? '  OK   ' : '  FAIL ') + name);
+    if (!ok) bad++;
+  }
+  process.exit(bad ? 1 : 0);
+}).catch((error) => {
+  console.error(error);
+  process.exit(1);
+});
