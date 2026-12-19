@@ -15,6 +15,7 @@
 <p align="center">
   <a href="https://github.com/yvwenjiang/forgotten-melody-launcher/releases">下载发行版</a> ·
   <a href="#下载与安装">安装说明</a> ·
+  <a href="#界面截图">界面截图</a> ·
   <a href="#3-架构">项目架构</a> ·
   <a href="docs/更新日志.md">更新日志</a>
 </p>
@@ -37,6 +38,18 @@
 从 [GitHub Releases](https://github.com/yvwenjiang/forgotten-melody-launcher/releases) 选择适合系统和 CPU 架构的发行包。第一次使用，建议选**桌面版**；习惯在 SSH 里操作，可选**终端版**；喜欢浏览器界面，可选**网页版**。
 
 启动器本身需要 **Java 8 或更高版本**。Windows 提供可在线安装 Java 的安装包；便携版和不含 Java 的安装包使用系统已有的 Java。**启动器使用的 Java 与 Minecraft 实例所需的 Java 是两回事**，后者取决于游戏版本和加载器。
+
+### 界面截图
+
+以下截图来自实际运行的启动器，使用独立的演示实例与离线账号。
+
+| 桌面版 · 启动首页 | 网页版 · 启动首页 |
+| --- | --- |
+| [![桌面版启动首页](docs/screenshots/desktop.png)](docs/screenshots/desktop.png) | [![网页版启动首页](docs/screenshots/web.png)](docs/screenshots/web.png) |
+
+**终端版 · 版本列表**
+
+[![终端版版本列表](docs/screenshots/tui.png)](docs/screenshots/tui.png)
 
 ### 项目沿革与声明
 
