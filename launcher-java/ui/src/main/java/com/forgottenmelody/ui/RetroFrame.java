@@ -29,8 +29,12 @@ import java.awt.Graphics;
 import java.awt.Graphics2D;
 import java.awt.Point;
 import java.awt.RenderingHints;
+import java.awt.SystemTray;
+import java.awt.TrayIcon;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
+import java.awt.event.WindowAdapter;
+import java.awt.event.WindowEvent;
 import java.awt.image.BufferedImage;
 import java.io.File;
 import java.io.InputStream;
@@ -48,6 +52,9 @@ import java.util.List;
  */
 public final class RetroFrame extends JFrame {
 
+    private static final String LEGACY_TITLE = "MineCraft Launcher";
+    private static final String LEGACY_TRAY_TITLE = "忘却的旋律启动器";
+    private static final String LEGACY_WATERMARK = "MineCraft Launcher 5.31";
     private static final int W = 1280;
     private static final int H = 720;
 
@@ -68,11 +75,7 @@ public final class RetroFrame extends JFrame {
     private BufferedImage blurredCache;
 
     public RetroFrame(MainFrame modern) {
-        // 窗口标题就是任务栏 / Alt-Tab / 托盘提示里显示的那一行。
-        // 2014 界面以前硬编码了旧名字，切过来之后系统栏里写着「忘却的旋律启动器」，
-        // 与现代界面对不上——现在统一用新品牌名，只留「· 2014」区分界面。
-        super("未尽之弦 · Unfinished Strings v" + MinecraftLauncher.LAUNCHER_UI_VERSION + " "
-                + MinecraftLauncher.LAUNCHER_CHANNEL + " · 2014");
+        super(LEGACY_TITLE);
         this.modern = modern;
         this.background = loadBackground();
         // 2014 界面的图标是原版「末影人头」（原版素材，版权属原作者，见 NOTICE），
@@ -80,6 +83,37 @@ public final class RetroFrame extends JFrame {
         BufferedImage retroIcon = Backgrounds.image("/mclauncher.png");
         if (retroIcon != null) {
             setIconImage(retroIcon);
+            addWindowListener(new WindowAdapter() {
+                private TrayIcon icon;
+
+                @Override
+                public void windowOpened(WindowEvent event) {
+                    if (!isDisplayable() || icon != null) return;
+                    try {
+                        if (!SystemTray.isSupported()) return;
+                        TrayIcon candidate = new TrayIcon(retroIcon, LEGACY_TRAY_TITLE);
+                        candidate.setImageAutoSize(true);
+                        candidate.addActionListener(e -> SwingUtilities.invokeLater(() -> {
+                            if (!isDisplayable()) return;
+                            setVisible(true);
+                            setExtendedState(getExtendedState() & ~ICONIFIED);
+                            toFront();
+                        }));
+                        SystemTray.getSystemTray().add(candidate);
+                        icon = candidate;
+                    } catch (java.awt.AWTException | UnsupportedOperationException | SecurityException ignored) {
+                        // 托盘不可用时保留原版窗口图标，正常启动。
+                    }
+                }
+
+                @Override
+                public void windowClosed(WindowEvent event) {
+                    if (icon != null) {
+                        SystemTray.getSystemTray().remove(icon);
+                        icon = null;
+                    }
+                }
+            });
         }
 
         setUndecorated(true);
@@ -217,9 +251,7 @@ public final class RetroFrame extends JFrame {
         ui.add(openDir);
 
         // 左下角水印
-        watermark = new JLabel("MineCraft Launcher 5.31 · v"
-                + MinecraftLauncher.LAUNCHER_UI_VERSION + " " + MinecraftLauncher.LAUNCHER_CHANNEL
-                + " · 重制版");
+        watermark = new JLabel(LEGACY_WATERMARK);
         watermark.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 14));
         watermark.setForeground(new Color(0xFF, 0x00, 0x00));
         watermark.setBounds(10, getHeight() - 10 - 18, 520, 18);
@@ -468,7 +500,7 @@ public final class RetroFrame extends JFrame {
     }
 
     static String title() {
-        return "忘却的旋律启动器 v" + MinecraftLauncher.LAUNCHER_UI_VERSION + " "
+        return "未尽之弦 v" + MinecraftLauncher.LAUNCHER_UI_VERSION + " "
                 + MinecraftLauncher.LAUNCHER_CHANNEL;
     }
 }

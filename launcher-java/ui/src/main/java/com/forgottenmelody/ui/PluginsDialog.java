@@ -55,6 +55,7 @@ import java.util.List;
 public final class PluginsDialog extends JDialog {
 
     private final ConfigStore config;
+    private final com.forgottenmelody.api.FacadePlugins pluginManager;
     private final DefaultListModel<Row> model = new DefaultListModel<Row>();
     private final JList<Row> list = new JList<Row>(model);
     private final JTextArea logArea = Skin.textArea("", false);
@@ -112,6 +113,7 @@ public final class PluginsDialog extends JDialog {
     public PluginsDialog(Window owner, ConfigStore config) {
         super(owner, "插件管理", Dialog.ModalityType.APPLICATION_MODAL);
         this.config = config;
+        this.pluginManager = new com.forgottenmelody.api.FacadePlugins(config);
 
         JPanel root = new JPanel(new BorderLayout(0, 8));
         root.setBackground(Skin.CARD);
@@ -185,6 +187,9 @@ public final class PluginsDialog extends JDialog {
         deleteButton.addActionListener(e -> deletePlugin());
         toggleButton.addActionListener(e -> togglePlugin());
         left.add(installButton);
+        JButton store = Skin.button("插件商店…", false);
+        store.addActionListener(e -> openStore());
+        left.add(store);
         left.add(toggleButton);
         left.add(deleteButton);
 
@@ -255,7 +260,16 @@ public final class PluginsDialog extends JDialog {
             serviceLabel.setText("本地服务：未启动（可在「启动设置」里启用）");
         }
         PluginSystem system = Bootstrap.plugins();
-        List<PluginProcess> plugins = system != null ? system.plugins() : scanOnly().plugins();
+        PluginSystem scanner = scanOnly();
+        java.util.Map<File, PluginProcess> live = new java.util.HashMap<File, PluginProcess>();
+        if (system != null) {
+            for (PluginProcess plugin : system.plugins()) live.put(plugin.dir(), plugin);
+        }
+        List<PluginProcess> plugins = new java.util.ArrayList<PluginProcess>();
+        for (PluginProcess installed : scanner.scan()) {
+            PluginProcess running = live.get(installed.dir());
+            plugins.add(running == null ? installed : running);
+        }
         for (PluginProcess plugin : plugins) {
             Row row = new Row(plugin);
             model.addElement(row);
@@ -287,9 +301,7 @@ public final class PluginsDialog extends JDialog {
         stopButton.setEnabled(enableBox.isSelected());
         Row row = list.getSelectedValue();
         if (row != null) {
-            boolean disabled = Bootstrap.plugins() != null
-                    ? Bootstrap.plugins().isDisabled(row.plugin.manifest().id)
-                    : scanOnly().isDisabled(row.plugin.manifest().id);
+            boolean disabled = scanner.isDisabled(row.plugin.manifest().id);
             toggleButton.setText(disabled ? "启用" : "禁用");
         }
     }
@@ -375,6 +387,45 @@ public final class PluginsDialog extends JDialog {
         }
     }
 
+    private void openStore() {
+        final com.forgottenmelody.api.FacadePlugins plugins = pluginManager;
+        try {
+            List<Object> entries = plugins.catalog();
+            if (entries.isEmpty()) {
+                status.setText("商店暂无插件");
+                return;
+            }
+            String[] labels = new String[entries.size()];
+            for (int i = 0; i < labels.length; i++) {
+                java.util.Map<String, Object> item = com.forgottenmelody.util.Json.obj(entries.get(i));
+                labels[i] = item.get("name") + " · " + item.get("version") + " (" + item.get("id") + ")";
+            }
+            javax.swing.JComboBox<String> choices = new javax.swing.JComboBox<String>(labels);
+            if (javax.swing.JOptionPane.showConfirmDialog(this, new Object[]{choices,
+                    "下载后默认禁用。启用插件会以当前用户权限运行 Python 代码。"},
+                    "插件商店", javax.swing.JOptionPane.OK_CANCEL_OPTION) != javax.swing.JOptionPane.OK_OPTION) return;
+            String id = String.valueOf(com.forgottenmelody.util.Json.obj(entries.get(choices.getSelectedIndex())).get("id"));
+            status.setText("正在下载 " + id);
+            new javax.swing.SwingWorker<Void, Void>() {
+                @Override protected Void doInBackground() throws Exception {
+                    plugins.installFromCatalog(id);
+                    return null;
+                }
+                @Override protected void done() {
+                    try {
+                        get();
+                        refresh();
+                        status.setText("已安装（默认禁用）：" + id);
+                    } catch (Exception e) {
+                        status.setText("安装失败：" + (e.getCause() == null ? e.getMessage() : e.getCause().getMessage()));
+                    }
+                }
+            }.execute();
+        } catch (Exception e) {
+            status.setText("读取商店失败：" + e.getMessage());
+        }
+    }
+
     private void installPlugin() {
         JFileChooser chooser = new JFileChooser();
         chooser.setDialogTitle("选择插件文件夹或 .zip");
@@ -388,7 +439,7 @@ public final class PluginsDialog extends JDialog {
             public void run() {
                 String message;
                 try {
-                    File target = scanOnly().install(source);
+                    File target = pluginManager.installLocal(source);
                     message = "已安装到 " + target.getName();
                 } catch (Exception e) {
                     message = "安装失败：" + e.getMessage();
@@ -396,8 +447,8 @@ public final class PluginsDialog extends JDialog {
                 final String text = message;
                 SwingUtilities.invokeLater(new Runnable() {
                     public void run() {
+                        refresh();
                         status.setText(text);
-                        reload();
                     }
                 });
             }
@@ -406,43 +457,42 @@ public final class PluginsDialog extends JDialog {
 
     private void deletePlugin() {
         Row row = list.getSelectedValue();
-        if (row == null) {
-            return;
-        }
+        if (row == null) return;
         String id = row.plugin.manifest().id;
-        boolean confirmed = ConfirmDialog.ask(this, "删除插件",
-                "确定要删除插件 " + id + " 吗？\n" + row.plugin.dir().getAbsolutePath()
-                        + "\n\n只会删除这个插件目录，不会碰存档或模组。", "删除");
-        if (!confirmed) {
-            return;
-        }
-        PluginSystem system = Bootstrap.plugins();
-        boolean ok;
-        if (system != null) {
-            row.plugin.stop(2000);
-            ok = system.delete(row.plugin);
-        } else {
-            ok = scanOnly().delete(row.plugin);
-        }
-        status.setText(ok ? "已删除 " + id : "删除失败（可能目录被占用）");
-        reload();
+        if (!ConfirmDialog.ask(this, "卸载插件", "将 " + id
+                + " 移到插件目录下的 .melody-removed-plugins，继续？", "卸载")) return;
+        runManagement(() -> pluginManager.uninstall(id), "已归档插件 " + id);
     }
 
     private void togglePlugin() {
         Row row = list.getSelectedValue();
-        if (row == null) {
-            return;
-        }
-        PluginSystem system = Bootstrap.plugins();
-        PluginSystem worker = system != null ? system : scanOnly();
+        if (row == null) return;
         String id = row.plugin.manifest().id;
-        boolean disable = !worker.isDisabled(id);
-        worker.setDisabled(id, disable);
-        if (disable) {
-            row.plugin.stop(2000);
-        }
-        status.setText(disable ? "已禁用 " + id + "（重新启用后再启动）" : "已启用 " + id);
-        refresh();
+        boolean enable = scanOnly().isDisabled(id);
+        if (enable && !ConfirmDialog.ask(this, "启用插件", "仅启用可信插件。"
+                + id + " 将以当前用户权限运行，继续？", "启用")) return;
+        runManagement(() -> pluginManager.setEnabled(id, enable), (enable ? "已启用 " : "已禁用 ") + id);
+    }
+
+    @FunctionalInterface
+    private interface ManagementAction { void run() throws Exception; }
+
+    private void runManagement(ManagementAction action, String success) {
+        new javax.swing.SwingWorker<Void, Void>() {
+            @Override protected Void doInBackground() throws Exception {
+                action.run();
+                return null;
+            }
+            @Override protected void done() {
+                refresh();
+                try {
+                    get();
+                    status.setText(success);
+                } catch (Exception e) {
+                    status.setText("操作失败：" + (e.getCause() == null ? e.getMessage() : e.getCause().getMessage()));
+                }
+            }
+        }.execute();
     }
 
     private void startAll() {
@@ -469,11 +519,7 @@ public final class PluginsDialog extends JDialog {
     }
 
     private void reload() {
-        PluginSystem system = Bootstrap.plugins();
-        if (system != null) {
-            system.reload();
-            system.loadDisabled();
-        }
+        noticeUntil = 0;
         refresh();
     }
 }

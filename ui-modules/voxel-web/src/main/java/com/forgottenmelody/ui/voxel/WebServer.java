@@ -48,6 +48,7 @@ final class WebServer {
     private static final String API_HEADER = "X-Voxel";
 
     private final Facade facade = Facade.get();
+    private final com.forgottenmelody.api.FacadePlugins plugins = facade.plugins;
     private final HttpServer server;
     private final CountDownLatch stopped = new CountDownLatch(1);
     private final Map<String, byte[]> assets = new LinkedHashMap<String, byte[]>();
@@ -83,7 +84,7 @@ final class WebServer {
         loadAsset("style.css");
         loadAsset("app.js");
         loadAsset("logo.png");
-        loadAsset("favicon.png");
+        assets.put("favicon.png", assets.get("logo.png"));
     }
 
     private void loadAsset(String name) {
@@ -290,7 +291,11 @@ final class WebServer {
     }
 
     private void get(HttpExchange exchange, String path) throws Exception {
-        if ("/api/state".equals(path)) {
+        if ("/api/plugins".equals(path)) {
+            json(exchange, 200, plugins.installed());
+        } else if ("/api/plugins/catalog".equals(path)) {
+            json(exchange, 200, list("items", plugins.catalog()));
+        } else if ("/api/state".equals(path)) {
             json(exchange, 200, facade.state());
         } else if ("/api/versions/remote".equals(path)) {
             List<Object> list = facade.install.remoteVersions(
@@ -343,7 +348,19 @@ final class WebServer {
 
     private void post(HttpExchange exchange, String path, Map<String, Object> body)
             throws Exception {
-        if ("/api/launch".equals(path)) {
+        if ("/api/plugins/manage".equals(path)) {
+            String id = Facade.str(body.get("id"), "");
+            switch (Facade.str(body.get("action"), "")) {
+                case "install": plugins.installFromCatalog(id); break;
+                case "enable": plugins.setEnabled(id, true); break;
+                case "disable": plugins.setEnabled(id, false); break;
+                case "delete": plugins.uninstall(id); break;
+                case "system-on": plugins.setSystemEnabled(true); break;
+                case "system-off": plugins.setSystemEnabled(false); break;
+                default: throw new IllegalArgumentException("未知插件操作");
+            }
+            json(exchange, 200, ok("操作完成"));
+        } else if ("/api/launch".equals(path)) {
             facade.launch(Facade.str(body.get("id"), facade.selectedId()),
                     Facade.bool(body.get("force"), false));
             json(exchange, 200, ok(facade.launchStatus()));
@@ -403,8 +420,9 @@ final class WebServer {
                     Facade.bool(body.get("deep"), false));
             json(exchange, 200, ok("已开始修复"));
         } else if ("/api/instance/delete".equals(path)) {
-            boolean deleted = facade.install.deleteVersion(Facade.str(body.get("id"), ""));
-            json(exchange, 200, deleted ? ok("已删除版本") : error("找不到这个版本"));
+            java.io.File archive = facade.install.archiveVersion(Facade.str(body.get("id"), ""));
+            json(exchange, 200, archive == null ? error("找不到这个版本")
+                    : ok("已归档：" + archive.getAbsolutePath()));
         } else if ("/api/instance/rename".equals(path)) {
             facade.install.renameInstance(Facade.str(body.get("id"), ""),
                     Facade.str(body.get("name"), ""));

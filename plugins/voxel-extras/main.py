@@ -37,7 +37,7 @@ ROUTES = [
     "mcmod", "names_zh", "mcmod_status", "mod_zh_status",
     "translate", "translate_batch", "skin/", "account/skin",
     "crash", "pack/sync", "pack/export", "pack/compare_file",
-    "net_check", "save/list", "save/backup", "save/delete", "delete_preview",
+    "net_check", "save/list", "save/backup",
 ]
 
 ipc = PluginIPC()
@@ -244,19 +244,6 @@ def api_save_backup(payload):
     return ok({"backup": archive, "size": os.path.getsize(archive)})
 
 
-def api_save_delete(payload):
-    target = _save_path(payload)
-    keep = str(payload.get("keepBackup", "1")).lower() not in ("0", "false")
-    return ok(diagnose.delete_save(target, backup_dir, keep))
-
-
-def api_delete_preview(payload):
-    saves = diagnose.list_saves(instance_dir(payload))
-    total = sum(item["size"] for item in saves)
-    return ok({"saves": saves, "count": len(saves), "bytes": total, "keepsSaves": False,
-               "note": "删除存档会先自动备份到插件目录"})
-
-
 # ------------------------------------------------------------------ HTTP
 
 #: 一个接口不区分 GET/POST：上游页面有的用 GET 有的用 POST，能答就答，
@@ -277,8 +264,6 @@ ROUTES_MAP = {
     "net_check": api_net_check,
     "save/list": api_save_list,
     "save/backup": api_save_backup,
-    "save/delete": api_save_delete,
-    "delete_preview": api_delete_preview,
 }
 
 

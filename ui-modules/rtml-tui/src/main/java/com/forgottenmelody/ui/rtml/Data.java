@@ -137,10 +137,15 @@ final class Data {
         status = "正在安装 " + mc;
     }
 
-    void deleteVersion(String id) {
-        facade.install.deleteVersion(id);
-        status = "已删除版本 " + id;
-        reload();
+    String archiveVersion(String id) {
+        try {
+            File archive = facade.install.archiveVersion(id);
+            if (archive == null) return "找不到这个版本";
+            reload();
+            return "已归档：" + archive.getAbsolutePath();
+        } catch (RuntimeException e) {
+            return e.getMessage();
+        }
     }
 
     void renameVersion(String id, String name) {

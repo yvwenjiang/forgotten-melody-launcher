@@ -14,7 +14,6 @@ import com.forgottenmelody.plugin.PluginSystem;
 import java.io.*;
 import java.net.HttpURLConnection;
 import java.net.URL;
-import java.nio.file.Files;
 import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -28,15 +27,11 @@ public class H5PluginTest {
     static int pass, fail;
 
     public static void main(String[] a) throws Exception {
-        System.setProperty("user.home", "/tmp/h5-plugin-home");
+        File home = java.nio.file.Files.createTempDirectory(java.nio.file.Paths.get("build"), "h5-plugin-").toFile();
+        System.setProperty("melody.home", home.getAbsolutePath());
         System.setProperty("mclauncher.selftest.noui", "true");
-        File plugins = new File("/tmp/h5-plugin-home/plugins");
-        plugins.mkdirs();
-        File repo = new File(System.getProperty("melody.plugins", "plugins"));
-        copy(new File(repo, "example-h5-plugin"), new File(plugins, "example-h5-plugin"));
-        copy(new File(repo, "plugin_ipc.py"), new File(plugins, "plugin_ipc.py"));
-
-        File game = new File("/tmp/h5-plugin-home/.minecraft");
+        File plugins = new File(home, "plugins");
+        File game = new File(home, ".minecraft");
         File version = new File(game, "versions/1.20.1-forge-47.4.10");
         new File(version, "mods").mkdirs();
         new File(version, "1.20.1-forge-47.4.10.json").createNewFile();
@@ -46,6 +41,7 @@ public class H5PluginTest {
         config.setVersion("1.20.1-forge-47.4.10");
         Engine engine = new Engine(config);
         PluginSystem system = new PluginSystem(engine, plugins.getAbsolutePath(), "");
+        ExamplePluginFixture.install(system, "example-h5");
         int started = system.startAll("");
         check(started == 1, "H5 插件启动 1 个（实际 " + started + "）");
 
@@ -125,21 +121,6 @@ public class H5PluginTest {
         }
         in.close();
         return buffer.toString("UTF-8");
-    }
-
-    static void copy(File from, File to) throws Exception {
-        if (from.isDirectory()) {
-            to.mkdirs();
-            File[] children = from.listFiles();
-            if (children != null) {
-                for (File child : children) {
-                    copy(child, new File(to, child.getName()));
-                }
-            }
-        } else {
-            to.getParentFile().mkdirs();
-            Files.copy(from.toPath(), to.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
-        }
     }
 
     static void check(boolean ok, String what) {

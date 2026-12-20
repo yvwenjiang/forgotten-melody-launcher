@@ -1,6 +1,6 @@
 # voxel-web · 第三方说明
 
-本模块是「忘却的旋律启动器」的**附加网页界面模块**。
+本模块是「未尽之弦」的**附加网页界面模块**。
 
 - 页面结构、交互方式与样式表来自 **Voxel Launcher**
   （<https://gitee.com/flashybow2077/voxel-launcher>，**MIT License**），

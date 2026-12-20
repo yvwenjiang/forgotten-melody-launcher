@@ -25,6 +25,11 @@ public final class Digest {
         return hash(file, "SHA-1");
     }
 
+    /** Modrinth 清单的 SHA-512，复用同一文件摘要实现。 */
+    public static String sha512(File file) {
+        return hash(file, "SHA-512");
+    }
+
     /** 计算字符串的 SHA-1（翻译缓存 key 用，避免 hashCode 冲突）。 */
     public static String sha1Text(String text) {
         if (text == null) {

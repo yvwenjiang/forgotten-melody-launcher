@@ -24,9 +24,7 @@
     "pack/compare_file",
     "net_check",
     "save/list",
-    "save/backup",
-    "save/delete",
-    "delete_preview"
+    "save/backup"
   ],
-  "description": "补上内核天生没有的网页接口：原生文件选择框、MC百科中文名、在线翻译、皮肤、崩溃报告归纳、整合包同步/导出/逐文件比对、网络自检、存档管理（删前自动备份）。插件不在时这些接口自动回落到内核实现"
+  "description": "提供原生文件选择框、MC百科中文名、在线翻译、皮肤、崩溃报告归纳、整合包同步与导出、网络自检，以及存档列表和备份。移除存档由启动器核心归档处理。"
 }

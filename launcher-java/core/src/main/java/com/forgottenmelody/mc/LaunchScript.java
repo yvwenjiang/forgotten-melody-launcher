@@ -208,7 +208,7 @@ public final class LaunchScript {
     private static List<String> header(MinecraftLauncher.Config cfg, File pathing) {
         List<String> lines = new ArrayList<String>();
         String time = new SimpleDateFormat("yyyy-MM-dd HH:mm").format(new Date());
-        lines.add("忘却的旋律启动器 · 自动生成的启动脚本（v" + version() + "，" + time + "）");
+        lines.add("未尽之弦 · 自动生成的启动脚本（v" + version() + "，" + time + "）");
         lines.add("版本：" + (cfg.versionId == null ? "" : cfg.versionId)
                 + "　内存：" + cfg.memoryMB + " MB");
         if (cfg.instanceDir != null) {

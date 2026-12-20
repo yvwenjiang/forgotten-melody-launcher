@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
-  忘却的旋律启动器 · Launch4j 配置
+  未尽之弦 · Launch4j 配置
   依据白皮书 3.6：
     - <dontWrapJar>true</dontWrapJar>：EXE 不内嵌 JAR，JAR 与 EXE、DLL 并列存放。
     - <chdir>.</chdir>：运行期工作目录设为 EXE 所在目录，保证 System.loadLibrary("mc_download")
@@ -12,8 +12,8 @@
     <dontWrapJar>true</dontWrapJar>
     <headerType>gui</headerType>
     <jar>launcher.jar</jar>
-    <outfile>忘却的旋律.exe</outfile>
-    <errTitle>忘却的旋律启动器</errTitle>
+    <outfile>unfinished-strings.exe</outfile>
+    <errTitle>未尽之弦</errTitle>
     <cmdLine></cmdLine>
     <chdir>.</chdir>
     <priority>normal</priority>
@@ -35,14 +35,14 @@
     <versionInfo>
         <fileVersion>10.0.0.0</fileVersion>
         <txtFileVersion>10.0.0</txtFileVersion>
-        <fileDescription>忘却的旋律启动器重制版</fileDescription>
+        <fileDescription>未尽之弦</fileDescription>
         <copyright></copyright>
         <productVersion>10.0.0.0</productVersion>
         <txtProductVersion>1.0.0</txtProductVersion>
-        <productName>忘却的旋律启动器</productName>
+        <productName>未尽之弦</productName>
         <companyName></companyName>
-        <internalName>forgotten-melody</internalName>
-        <originalFilename>忘却的旋律.exe</originalFilename>
+        <internalName>unfinished-strings</internalName>
+        <originalFilename>unfinished-strings.exe</originalFilename>
         <trademarks></trademarks>
         <language>SIMPLIFIED_CHINESE</language>
     </versionInfo>

@@ -63,6 +63,7 @@ public final class Facade {
     public final Task task = new Task();
     public final FacadeInstall install;
     public final FacadeContent content;
+    public final FacadePlugins plugins;
 
     private volatile File gameDir;
     private volatile String selectedId = "";
@@ -91,6 +92,7 @@ public final class Facade {
         accounts = new AccountStore();
         install = new FacadeInstall(this);
         content = new FacadeContent(this);
+        plugins = new FacadePlugins(config);
         String configured = config.getGameDir();
         gameDir = configured == null || configured.trim().isEmpty()
                 ? MinecraftLauncher.defaultGameDir() : new File(configured);

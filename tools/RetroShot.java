@@ -36,7 +36,14 @@ public final class RetroShot {
         Thread.sleep(2500);
         SwingUtilities.invokeAndWait(() -> retro[0] = new RetroFrame(modern[0]));
         Thread.sleep(1200);
-        render(retro[0], "/tmp/retro_home.png");
+        render(retro[0], args.length > 1 ? args[1] : "/tmp/retro_home.png");
+        if (args.length > 1) {
+            SwingUtilities.invokeAndWait(() -> {
+                retro[0].dispose();
+                modern[0].dispose();
+            });
+            System.exit(0);
+        }
 
         SwingUtilities.invokeAndWait(() -> {
             try {

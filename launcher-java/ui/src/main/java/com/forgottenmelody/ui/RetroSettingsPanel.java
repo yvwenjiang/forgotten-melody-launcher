@@ -157,6 +157,9 @@ final class RetroSettingsPanel extends JPanel {
         modules.setOpaque(false);
         modules.add(serviceBox);
         modules.add(pluginBox);
+        JButton plugins = Skin.button("插件管理与商店…", false);
+        plugins.addActionListener(e -> new PluginsDialog(javax.swing.SwingUtilities.getWindowAncestor(this), config).setVisible(true));
+        modules.add(plugins);
         row = addRow(form, row, "附加模块", modules, null);
 
         JPanel accounts = buildAccounts();

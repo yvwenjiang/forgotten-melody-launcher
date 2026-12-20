@@ -472,6 +472,8 @@ public final class AutoRepair {
             for (InstallRecord.Entry entry : damaged) {
                 java.io.InputStream in = null;
                 try {
+                    File target = repairTarget(instanceDir, entry.path);
+                    if (target == null) continue;
                     in = openEntry(zip, entry.path);
                     if (in == null) {
                         // 索引里下载来的 mods 不在整合包缓存里，记下来走网络补
@@ -482,7 +484,6 @@ public final class AutoRepair {
                         }
                         continue;
                     }
-                    File target = new File(instanceDir, entry.path.replace('/', File.separatorChar));
                     File parent = target.getParentFile();
                     if (parent != null) {
                         parent.mkdirs();
@@ -523,6 +524,24 @@ public final class AutoRepair {
                         + (failed > 0 ? "，失败 " + failed + " 个" : "")));
     }
 
+    /** 旧安装记录也不能指定存档、归档、目录或重定向作为修复目标。 */
+    static File repairTarget(File instanceDir, String relative) {
+        if (relative == null || relative.isEmpty() || relative.startsWith("/")
+                || relative.contains("\\") || relative.contains(":") || Modpack.protectedPackPath(relative)) return null;
+        for (String part : relative.split("/", -1)) {
+            if (part.isEmpty() || part.equals(".") || part.equals("..")) return null;
+        }
+        File target = new File(instanceDir, relative.replace('/', File.separatorChar));
+        try {
+            java.nio.file.Path path = target.toPath();
+            return Modpack.safeDestination(instanceDir, target)
+                    && (java.nio.file.Files.notExists(path, java.nio.file.LinkOption.NOFOLLOW_LINKS)
+                    || java.nio.file.Files.isRegularFile(path, java.nio.file.LinkOption.NOFOLLOW_LINKS)) ? target : null;
+        } catch (java.io.IOException | java.nio.file.InvalidPathException e) {
+            return null;
+        }
+    }
+
     /** 按安装记录里的地址重新下载缺失的索引文件（带 SHA-1 校验）。 */
     private static int downloadMissing(List<InstallRecord.Entry> entries, File instanceDir,
                                        Listener l) {
@@ -532,7 +551,8 @@ public final class AutoRepair {
         List<com.forgottenmelody.mc.BulkDownload.Item> items =
                 new ArrayList<com.forgottenmelody.mc.BulkDownload.Item>();
         for (InstallRecord.Entry entry : entries) {
-            File dest = new File(instanceDir, entry.path.replace('/', File.separatorChar));
+            File dest = repairTarget(instanceDir, entry.path);
+            if (dest == null) continue;
             com.forgottenmelody.mc.BulkDownload.Item item =
                     new com.forgottenmelody.mc.BulkDownload.Item(entry.url, dest, entry.size,
                             entry.sha1);

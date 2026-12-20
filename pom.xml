@@ -8,7 +8,7 @@
     <artifactId>forgotten-melody</artifactId>
     <version>10.0.0</version>
     <packaging>pom</packaging>
-    <name>忘却的旋律启动器重制版</name>
+    <name>未尽之弦 · Unfinished Strings</name>
 
     <modules>
         <module>launcher-java</module>

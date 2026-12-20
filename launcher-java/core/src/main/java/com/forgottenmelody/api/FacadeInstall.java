@@ -344,20 +344,22 @@ public final class FacadeInstall {
     // ------------------------------------------------------------------ 实例
 
     public boolean deleteVersion(String id) {
-        String vid = resolveId(id);
-        if (facade.running() && vid.equals(facade.runningId())) {
-            throw new IllegalStateException("游戏正在运行，无法删除这个版本");
+        return archiveVersion(id) != null;
+    }
+
+    public File archiveVersion(String id) {
+        if (id == null || id.trim().isEmpty()) throw new IllegalArgumentException("必须明确指定要移除的版本");
+        if (facade.running() || facade.launchBusy() || facade.task.isRunning()) {
+            throw new IllegalStateException("请先结束游戏和正在运行的任务");
         }
-        File dir = new File(new File(facade.gameDir(), "versions"), vid);
-        if (!dir.isDirectory()) {
+        try {
+            // 外置目录不移动，保留原映射以便手动恢复。
+            return com.forgottenmelody.mc.VersionArchive.remove(facade.gameDir(), id);
+        } catch (java.io.IOException e) {
+            throw new IllegalStateException("未能归档版本：" + e.getMessage(), e);
+        } finally {
             facade.refresh();
-            return false;
         }
-        FileOps.deleteTree(dir);
-        facade.config.clearInstanceDir(vid);
-        facade.config.save();
-        facade.refresh();
-        return true;
     }
 
     public Task renameInstance(final String id, final String name) {

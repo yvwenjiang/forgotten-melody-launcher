@@ -35,7 +35,9 @@ public class AiPluginTest {
     static final String LOG = System.getProperty("melody.test.log", "");
     public static void main(String[] a) throws Exception {
         
-        File game = new File(System.getProperty("user.home"), ".minecraft");
+        File home = Files.createTempDirectory(java.nio.file.Paths.get("build"), "ai-plugin-").toFile();
+        System.setProperty("melody.home", home.getAbsolutePath());
+        File game = new File(home, ".minecraft");
         new File(game, "logs").mkdirs();
         File crashLog = new File(game, "logs/latest.log");
         if (new File(LOG).isFile()) {
@@ -62,15 +64,13 @@ public class AiPluginTest {
         server.start();
         int port = server.getAddress().getPort();
 
-        File plugins = new File(System.getProperty("user.home"), "plugins");
-        plugins.mkdirs();
-        copy(new File("plugins/example-ai-diag"), new File(plugins, "example-ai-diag"));
-        copy(new File("plugins/plugin_ipc.py"), new File(plugins, "plugin_ipc.py"));
+        File plugins = new File(home, "plugins");
 
         ConfigStore config = new ConfigStore();
         config.setGameDir(game.getAbsolutePath());
         Engine engine = new Engine(config);
         PluginSystem system = new PluginSystem(engine, plugins.getAbsolutePath(), "");
+        ExamplePluginFixture.install(system, "example-ai-diag");
         system.startAll("");
         Thread.sleep(2000);
 
@@ -120,16 +120,6 @@ public class AiPluginTest {
         byte[] c = new byte[8192]; int n;
         while ((n = in.read(c)) > 0) b.write(c, 0, n);
         return b.toByteArray();
-    }
-    static void copy(File s, File d) throws Exception {
-        if (s.isDirectory()) {
-            d.mkdirs();
-            File[] fs = s.listFiles();
-            if (fs != null) for (File f : fs) copy(f, new File(d, f.getName()));
-        } else {
-            d.getParentFile().mkdirs();
-            Files.copy(s.toPath(), d.toPath(), StandardCopyOption.REPLACE_EXISTING);
-        }
     }
     static void check(boolean ok, String what) {
         if (ok) { pass++; System.out.println("  OK   " + what); }

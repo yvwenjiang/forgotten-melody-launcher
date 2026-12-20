@@ -98,6 +98,8 @@ public final class UiModuleTest {
                 "内容页有模组/资源包/光影分类");
         check(content.contains("整合包"), "内容页有整合包分类（在线下载整合包）");
 
+        String plugins = snapshot(core, module, home, width, height, "--view", "plugins");
+        check(plugins.contains("插件管理与商店") && plugins.contains("本地安装"), "终端插件页已打包");
         // 版本页与帮助页：版本向导入口
         String versions = snapshot(core, module, home, width, height, "--view", "versions");
         check(versions.contains("版本列表"), "版本页列出本地版本");
@@ -196,6 +198,10 @@ public final class UiModuleTest {
             check(state.contains("\"gameDir\"") && state.contains("\"settings\"")
                             && state.contains("\"instances\"") && state.contains("\"account\""),
                     "/api/state 带齐前端要的字段");
+
+            String catalog = httpGet(base + "/api/plugins/catalog", true);
+            check(catalog.contains("example-logic") && catalog.contains("example-ui"), "打包后的 Web 可读取内置商店");
+            check(httpGet(base + "/api/plugins", true).contains("\"items\""), "打包后的 Web 可读取已安装插件");
 
             // ---- 上游 Voxel Launcher 那套接口（/voxel/api/*，{ok:true,data:...} 约定）----
             String ping = httpGet(base + "/voxel/api/ping", false);
@@ -321,6 +327,27 @@ public final class UiModuleTest {
             check(httpCode(base + "/api/quit") == 403,
                     "缺 X-Voxel 头时连退出也被拒绝");
 
+            java.nio.file.Path game = home.toPath().resolve(".minecraft").toRealPath();
+            java.nio.file.Path world = game.resolve("versions/1.20.1-test/saves/Test/level.dat");
+            java.nio.file.Files.createDirectories(world.getParent());
+            byte[] saved = {0, 1, 42, (byte) 255};
+            java.nio.file.Files.write(world, saved);
+            String archive = httpPost(base + "/api/instance/delete", "{\"id\":\"1.20.1-test\"}");
+            check(archive.contains("已归档") && !java.nio.file.Files.exists(world), "Web 移除版本只归档活动目录");
+            java.nio.file.Path slots = game.resolve(".melody-removed-versions");
+            boolean preserved = false;
+            if (java.nio.file.Files.isDirectory(slots)) {
+                try (java.nio.file.DirectoryStream<java.nio.file.Path> entries = java.nio.file.Files.newDirectoryStream(slots)) {
+                    for (java.nio.file.Path slot : entries) {
+                        java.nio.file.Path copy = slot.resolve("1.20.1-test/saves/Test/level.dat");
+                        if (java.nio.file.Files.isRegularFile(copy) && java.util.Arrays.equals(saved, java.nio.file.Files.readAllBytes(copy))) {
+                            preserved = true;
+                        }
+                    }
+                }
+            }
+            check(preserved, "Web 移除版本后归档存档字节不变");
+
             int quit = httpCode(base + "/api/quit", true);
             check(quit == 200, "/api/quit 返回 200");
             boolean exited = process.waitFor(15, java.util.concurrent.TimeUnit.SECONDS);
@@ -406,6 +433,7 @@ public final class UiModuleTest {
             connection.setRequestMethod("POST");
             connection.setDoOutput(true);
             connection.setRequestProperty("Content-Type", "application/json");
+            connection.setRequestProperty("X-Voxel", "1");
             byte[] payload = json.getBytes(StandardCharsets.UTF_8);
             connection.setFixedLengthStreamingMode(payload.length);
             java.io.OutputStream out = connection.getOutputStream();

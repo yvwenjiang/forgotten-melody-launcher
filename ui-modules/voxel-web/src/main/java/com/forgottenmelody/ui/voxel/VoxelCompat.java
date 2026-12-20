@@ -71,7 +71,8 @@ final class VoxelCompat {
         try {
             // 插件优先：插件登记的接口通常是内核天生补不上的那部分（MC百科、翻译、
             // 皮肤、崩溃归纳、整合包同步/导出）；插件挂了就回落到下面的内核实现。
-            if (VoxelPluginBridge.forward(exchange, ep,
+            if (!"save/delete".equals(ep) && !"instance/delete".equals(ep)
+                    && VoxelPluginBridge.forward(exchange, ep,
                     VoxelPluginBridge.queryString(query), payload)) {
                 return true;
             }
@@ -263,12 +264,25 @@ final class VoxelCompat {
         if (!underInstance(save)) {
             throw new IllegalArgumentException("只能删当前数据目录里实例的存档");
         }
-        int files = countFiles(save);
-        com.forgottenmelody.mc.FileOps.deleteTree(save);
+        com.forgottenmelody.api.Facade facade = com.forgottenmelody.api.Facade.get();
+        if (facade.running() || facade.launchBusy() || facade.task.isRunning()) {
+            throw new IllegalStateException("请先结束游戏和正在运行的任务");
+        }
+        File archive = com.forgottenmelody.mc.VersionArchive.removeWorld(parent.getParentFile(), save.getName());
         Map<String, Object> out = new LinkedHashMap<String, Object>();
-        out.put("deleted", Boolean.valueOf(!save.exists()));
-        out.put("files", Integer.valueOf(files));
+        out.put("deleted", Boolean.TRUE);
+        out.put("files", Integer.valueOf(countFilesNoLinks(new File(archive, save.getName()))));
+        out.put("archive", archive.getAbsolutePath());
         return out;
+    }
+
+    private static int countFilesNoLinks(File dir) {
+        try (java.util.stream.Stream<java.nio.file.Path> paths = java.nio.file.Files.walk(dir.toPath())) {
+            return (int) Math.min(Integer.MAX_VALUE, paths.filter(p -> java.nio.file.Files.isRegularFile(
+                    p, java.nio.file.LinkOption.NOFOLLOW_LINKS)).count());
+        } catch (IOException | java.io.UncheckedIOException ignored) {
+            return 0;
+        }
     }
 
     private static Map<String, Object> deletePreview(String instanceId) {

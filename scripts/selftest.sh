@@ -19,9 +19,10 @@ echo "== [1/7] 编译 Java（--release 8 -g:none） =="
 echo "     OK"
 
 echo "== [2/7] 单元测试（JSON / 版本模型 / 启动参数） =="
-javac -encoding UTF-8 -cp "$CLASSES" -d "$CLASSES" "$ROOT/tools/LauncherTest.java" 2>/dev/null \
-    || javac --release 8 -encoding UTF-8 -cp "$CLASSES" -d "$CLASSES" "$ROOT/tools/LauncherTest.java"
+javac --release 8 -encoding UTF-8 -cp "$CLASSES" -d "$CLASSES" \
+    "$ROOT/tools/LauncherTest.java" "$ROOT/tools/ReuseSafetyTest.java"
 java -Dmclauncher.selftest.offline=true -cp "$CLASSES" LauncherTest
+(cd "$ROOT" && java -cp "$CLASSES" com.forgottenmelody.mc.ReuseSafetyTest)
 
 echo "== [3/7] Rust 核心测试 =="
 (cd "$ROOT/native-rust" && cargo test --offline --quiet)

@@ -1,4 +1,4 @@
-; 忘却的旋律启动器重制版 — Copyright (C) 2025 yvwenjiang 及贡献者
+; 未尽之弦 — Copyright (C) 2025 yvwenjiang 及贡献者
 ; 本文件以 GNU 宽通用公共许可证第 3 版或更新版本（LGPL-3.0-or-later）授权。
 ;
 ; Windows 安装包模板（NSIS 3.x）。由 scripts/package.sh 用 @占位符@ 替换后

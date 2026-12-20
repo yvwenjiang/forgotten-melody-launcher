@@ -782,7 +782,7 @@ public final class Engine {
 
     /** 插件数据 / 插件目录。 */
     public File pluginDir() {
-        File dir = new File(Paths.root(), "plugins");
+        File dir = com.forgottenmelody.plugin.PluginSystem.resolveDir(config.getPluginDir());
         dir.mkdirs();
         return dir;
     }

@@ -69,10 +69,8 @@ if (-not $NoExe) {
         $template = Get-Content (Join-Path $Root "scripts/launch4j-single.xml") -Raw
         $config = $template.
             Replace("<jar>launcher.exe.jar</jar>", "<jar>$(Join-Path $Build 'launcher.exe.jar')</jar>").
-            Replace("<outfile>忘却的旋律.exe</outfile>", "<outfile>$(Join-Path $Dist 'windows/忘却的旋律.exe')</outfile>").
-            Replace("<icon>build/mclauncher.ico</icon>", "<icon>$exeIcon</icon>")
-        # Windows 高 DPI：EXE 里必须有 dpiAware 清单，否则 125%/150% 下界面被位图拉伸（糊）
-        $exeXml = (Get-Content $l4jXml -Raw).
+            Replace("<outfile>unfinished-strings.exe</outfile>", "<outfile>$(Join-Path $Dist 'windows/unfinished-strings.exe')</outfile>").
+            Replace("<icon>build/mclauncher.ico</icon>", "<icon>$exeIcon</icon>").
             Replace("<manifest>build/launcher.manifest</manifest>",
                     "<manifest>" + (Join-Path $Root "scripts/launcher.manifest") + "</manifest>")
         $cfgPath = Join-Path $Build "launch4j-single.xml"
@@ -80,12 +78,12 @@ if (-not $NoExe) {
         $cp = "$l4j/launch4j.jar;$l4j/launch4j-core.jar;$l4j/lib/xstream.jar;$l4j/lib/xmlpull.jar;$l4j/lib/kxml2.jar"
         java -cp $cp net.sf.launch4j.Main $cfgPath
         if ($LASTEXITCODE -ne 0) { throw "Launch4j 失败" }
-        Write-Host "     -> dist\\windows\\忘却的旋律.exe"
+        Write-Host "     -> dist\\windows\\unfinished-strings.exe"
     }
 }
 
 Write-Host "== [4/5] 体积校验 =="
-$names = @("windows/忘却的旋律.exe")
+$names = @("windows/unfinished-strings.exe")
 $total = 0
 foreach ($n in $names) {
     $f = Join-Path $Dist $n
@@ -99,4 +97,4 @@ foreach ($n in $names) {
 if ($total -gt 1MB) { Write-Warning "超过 1 MB 预算" } else { Write-Host "体积在 1 MB 预算内 ✓" }
 
 Write-Host "== [5/5] 完成 =="
-Write-Host "分发：dist\\windows\\忘却的旋律.exe（单文件）"
+Write-Host "分发：dist\\windows\\unfinished-strings.exe（单文件）"

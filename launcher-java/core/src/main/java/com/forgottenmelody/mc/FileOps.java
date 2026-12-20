@@ -76,6 +76,29 @@ public final class FileOps {
         return copyFile(source, target);
     }
 
+    interface FileCheck {
+        boolean test(java.nio.file.Path path) throws IOException;
+    }
+
+    /** 同目录暂存并校验。没有原子移动时宁可不复用，不暴露半个文件。 */
+    static boolean copyVerified(java.nio.file.Path source, java.nio.file.Path target,
+                                FileCheck verify) throws IOException {
+        java.nio.file.Files.createDirectories(target.getParent());
+        java.nio.file.Path part = java.nio.file.Files.createTempFile(target.getParent(), ".melody-", ".part");
+        try {
+            java.nio.file.Files.copy(source, part, java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                    java.nio.file.LinkOption.NOFOLLOW_LINKS);
+            if (!verify.test(part)) return false;
+            synchronized (FileOps.class) {
+                if (!java.nio.file.Files.notExists(target, java.nio.file.LinkOption.NOFOLLOW_LINKS)) return false;
+                java.nio.file.Files.move(part, target, java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+            }
+            return true;
+        } finally {
+            java.nio.file.Files.deleteIfExists(part);
+        }
+    }
+
     /** 复制单个文件（目标已存在则跳过）。 */
     public static boolean copyFile(File source, File target) {
         if (source == null || target == null || !source.isFile()) {

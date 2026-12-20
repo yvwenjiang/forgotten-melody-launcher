@@ -64,7 +64,7 @@ build_module() {
     {
         echo "Manifest-Version: 1.0"
         echo "Main-Class: $main"
-        echo "Implementation-Title: Forgotten Melody Launcher UI Module - $name"
+        echo "Implementation-Title: Unfinished Strings UI Module - $name"
         echo "Implementation-Version: $VERSION"
         echo "Implementation-Vendor: yvwenjiang"
         echo ""
@@ -78,5 +78,32 @@ build_module() {
 build_module rtml-tui com.forgottenmelody.ui.rtml.RtmlMain
 build_module voxel-web com.forgottenmelody.ui.voxel.VoxelMain
 
+write_launcher() {
+    local name="$1"
+    {
+        printf '#!/usr/bin/env bash\n'
+        printf 'set -eu\n'
+        printf '%s\n' 'cd -- "$(dirname -- "$0")"'
+        printf '%s\n' 'core="${FM_CORE_JAR:-launcher-core.jar}"'
+        printf '%s\n' 'if [[ -z "${FM_CORE_JAR:-}" && ! -f "$core" ]]; then core=../linux/launcher-core.jar; fi'
+        printf '%s\n' 'if [[ ! -f "$core" ]]; then echo "Missing launcher-core.jar; set FM_CORE_JAR." >&2; exit 1; fi'
+        printf 'exec "${FM_JAVA:-java}" -Xms16m -Xmx256m -XX:+UseSerialGC -jar "$core" --ui-module "%s.jar" "$@"\n' "$name"
+    } > "$OUT_DIR/run-$name.sh"
+    chmod +x "$OUT_DIR/run-$name.sh"
+    {
+        printf '%s\r\n' '@echo off' 'setlocal' 'cd /d "%~dp0"' \
+            'if not defined FM_JAVA set "FM_JAVA=java"' \
+            'set "CORE=%FM_CORE_JAR%"' \
+            'if not defined CORE set "CORE=launcher-core.jar"' \
+            'if not defined FM_CORE_JAR if not exist "%CORE%" set "CORE=..\linux\launcher-core.jar"' \
+            'if not exist "%CORE%" (' '    echo Missing launcher-core.jar; set FM_CORE_JAR. 1>&2' '    exit /b 1' ')'
+        printf '"%%FM_JAVA%%" -Xms16m -Xmx256m -XX:+UseSerialGC -jar "%%CORE%%" --ui-module "%s.jar" %%*\r\n' "$name"
+        printf '%s\r\n' 'exit /b %errorlevel%'
+    } > "$OUT_DIR/run-$name.bat"
+}
+
+write_launcher rtml-tui
+write_launcher voxel-web
+
 echo "模块产物目录：$OUT_DIR"
-echo "运行示例：java -jar dist/linux/launcher-core.jar --ui-module $OUT_DIR/voxel-web.jar"
+echo "运行示例：$OUT_DIR/run-rtml-tui.sh 或 $OUT_DIR/run-voxel-web.sh"

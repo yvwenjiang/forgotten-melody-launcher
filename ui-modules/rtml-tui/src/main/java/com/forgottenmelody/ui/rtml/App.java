@@ -43,7 +43,7 @@ final class App {
 
     private enum View {
         HOME("启动"), VERSIONS("版本"), CONTENT("内容"), ACCOUNTS("账号"),
-        SETTINGS("设置"), LOGS("日志"), HELP("帮助");
+        SETTINGS("设置"), PLUGINS("插件管理与商店"), LOGS("日志"), HELP("帮助");
 
         final String label;
 
@@ -70,6 +70,14 @@ final class App {
     private int contentCursor;
     private int contentScroll;
     private int settingsCursor;
+    private int pluginCursor;
+    private boolean pluginStore;
+    private boolean pluginSystemEnabled;
+    private String pluginDirectory = "";
+    private List<Object> pluginRows = java.util.Collections.emptyList();
+    private volatile String pluginResult;
+    private boolean pluginBusy;
+    private Runnable pluginAction;
     private int logScroll;
     private String selectedId = "";
 
@@ -85,6 +93,7 @@ final class App {
     private String overlayLabel = "";
     private String overlayValue = "";
     private int overlayAction;
+    private String archiveTarget = "";
 
     // 主区域几何（drawBody 里算，各视图共用）
     private int contentX;
@@ -129,6 +138,13 @@ final class App {
     }
 
     private void tick() {
+        String result = pluginResult;
+        if (result != null) {
+            pluginResult = null;
+            pluginBusy = false;
+            if (view == View.PLUGINS) refreshPlugins();
+            toast(result);
+        }
         if (toastUntil > 0 && System.currentTimeMillis() > toastUntil) {
             toastUntil = 0;
             toast = "";
@@ -201,6 +217,7 @@ final class App {
         for (View candidate : View.values()) {
             if (candidate.name().toLowerCase(java.util.Locale.ROOT).equals(key)) {
                 view = candidate;
+                if (view == View.PLUGINS) refreshPlugins();
                 return;
             }
         }
@@ -286,6 +303,9 @@ final class App {
                 break;
             case ACCOUNTS:
                 drawAccounts();
+                break;
+            case PLUGINS:
+                drawPlugins();
                 break;
             case SETTINGS:
                 drawSettings();
@@ -679,6 +699,90 @@ final class App {
         textAt(x, y + contentH - 1, hint, w, theme.textDim(), false);
     }
 
+    private void refreshPlugins() {
+        if (pluginBusy) return;
+        try {
+            Map<String, Object> installed = data.facade.plugins.installed();
+            pluginSystemEnabled = Boolean.TRUE.equals(installed.get("enabled"));
+            pluginDirectory = com.forgottenmelody.util.Json.str(installed.get("directory"));
+            pluginRows = pluginStore ? data.facade.plugins.catalog()
+                    : com.forgottenmelody.util.Json.list(installed.get("items"));
+            pluginCursor = Math.max(0, Math.min(pluginCursor, pluginRows.size() - 1));
+        } catch (Exception e) {
+            pluginRows = java.util.Collections.emptyList();
+            toast(Data.shortMessage(e));
+        }
+    }
+
+    private void drawPlugins() {
+        int x = contentX + 2, y = contentY + 1, w = Math.max(1, contentW - 4);
+        textAt(x, y, pluginStore ? "插件商店" : "已安装 · 系统" + (pluginSystemEnabled ? "启用" : "停用"), w, theme.accent(), true);
+        textAt(x, y + 1, "Tab 切换 · Enter " + (pluginStore ? "安装" : "启用/禁用") + " · Delete 卸载", w, theme.text(), false);
+        textAt(x, y + 2, "s 切换系统 · i 本地安装 · r 刷新", w, theme.text(), false);
+        textAt(x, y + 3, pluginBusy ? "正在处理…" : "仅启用可信插件：它以当前用户权限运行。", w, theme.textDim(), false);
+        if (!pluginStore && !pluginDirectory.isEmpty()) {
+            textAt(x, y + 4, "扫描目录：" + pluginDirectory, w, theme.textDim(), false);
+        }
+        int capacity = Math.max(0, contentH - 7);
+        int first = Math.max(0, pluginCursor - Math.max(0, capacity - 1));
+        for (int i = first; i < Math.min(first + capacity, pluginRows.size()); i++) {
+            Map<String, Object> item = com.forgottenmelody.util.Json.obj(pluginRows.get(i));
+            String state = pluginStore ? "" : Boolean.TRUE.equals(item.get("disabled")) ? " · 禁用" : " · " + item.get("state");
+            textAt(x, y + 5 + i - first, (i == pluginCursor ? "> " : "  ") + item.get("name") + " · " + item.get("version") + state,
+                    w, i == pluginCursor ? theme.accent() : theme.text(), i == pluginCursor);
+        }
+    }
+
+    private interface PluginOperation { void run() throws Exception; }
+
+    private void runPluginAction(PluginOperation operation) {
+        if (pluginBusy) return;
+        pluginBusy = true;
+        Thread worker = new Thread(() -> {
+            try {
+                operation.run();
+                pluginResult = "插件操作完成";
+            } catch (Exception e) {
+                pluginResult = "插件操作失败：" + Data.shortMessage(e);
+            }
+        }, "tui-plugin-action");
+        worker.start();
+    }
+
+    private void confirmPlugin(String title, PluginOperation action) {
+        pluginAction = () -> runPluginAction(action);
+        openInput(16, title, "输入 yes 确认，Esc 取消", "");
+    }
+
+    private void pluginKey(String key) {
+        if ("esc".equals(key)) { view = View.HOME; return; }
+        if (pluginBusy) return;
+        if ("tab".equals(key) || "left".equals(key) || "right".equals(key)) {
+            pluginStore = !pluginStore;
+            pluginCursor = 0;
+            refreshPlugins();
+        } else if ("r".equals(key)) refreshPlugins();
+        else if ("up".equals(key)) pluginCursor = Math.max(0, pluginCursor - 1);
+        else if ("down".equals(key)) pluginCursor = Math.max(0, Math.min(pluginRows.size() - 1, pluginCursor + 1));
+        else if ("i".equals(key)) openInput(15, "安装本地插件（默认禁用）", "ZIP 或插件目录路径", "");
+        else if ("s".equals(key)) {
+            boolean enable = !pluginSystemEnabled;
+            confirmPlugin(enable ? "启动已启用的插件（以当前用户权限运行）" : "停用插件系统",
+                    () -> data.facade.plugins.setSystemEnabled(enable));
+        } else if (!pluginRows.isEmpty()) {
+            Map<String, Object> item = com.forgottenmelody.util.Json.obj(pluginRows.get(pluginCursor));
+            String id = String.valueOf(item.get("id"));
+            if ("enter".equals(key)) {
+                if (pluginStore) runPluginAction(() -> data.facade.plugins.installFromCatalog(id));
+                else if (Boolean.TRUE.equals(item.get("disabled")))
+                    confirmPlugin("启用 " + id + "（以当前用户权限运行）", () -> data.facade.plugins.setEnabled(id, true));
+                else runPluginAction(() -> data.facade.plugins.setEnabled(id, false));
+            } else if (!pluginStore && "delete".equals(key)) {
+                confirmPlugin("卸载 " + id, () -> data.facade.plugins.uninstall(id));
+            }
+        }
+    }
+
     private void drawSettings() {
         int x = contentX;
         int y = contentY;
@@ -845,7 +949,7 @@ final class App {
 
         int hintRow = height - 1;
         screen.fill(0, hintRow, width, 1, theme.background());
-        String hint = " 1 启动 · 2 版本 · 3 内容 · 4 账号 · 5 设置 · l 日志 · ? 帮助 · q 退出";
+        String hint = " 1 启动 · 2 版本 · 3 内容 · 4 账号 · 5 设置 · 6 插件 · l 日志 · ? 帮助 · q 退出";
         screen.text(0, hintRow, hint, Math.max(0, width - 18),
                 new Screen.Style(theme.textDim(), theme.background()));
         String right = "RTML · " + themeName + " ";
@@ -1143,6 +1247,7 @@ final class App {
     // ------------------------------------------------------------------ 输入
 
     private void handle(String key) {
+        tick();
         if (overlay != null) {
             handleOverlay(key);
             return;
@@ -1190,6 +1295,15 @@ final class App {
         }
         if ("4".equals(key)) {
             view = View.ACCOUNTS;
+            return;
+        }
+        if ("6".equals(key)) {
+            view = View.PLUGINS;
+            refreshPlugins();
+            return;
+        }
+        if (view == View.PLUGINS && !"q".equals(key)) {
+            pluginKey(key);
             return;
         }
         if ("5".equals(key)) {
@@ -1314,8 +1428,8 @@ final class App {
             } else if (view == View.CONTENT) {
                 deleteContent(entry);
             } else if (view == View.VERSIONS) {
-                data.deleteVersion(entry.id);
-                toast("已删除版本 " + entry.id);
+                openInput(14, "归档版本 " + entry.id, "输入版本 ID 确认（保留存档）", "");
+                archiveTarget = entry.id;
             } else {
                 toast("请到版本页或内容页再按 Delete");
             }
@@ -1675,6 +1789,14 @@ final class App {
         String value = overlayValue.trim();
         overlay = null;
         switch (overlayAction) {
+            case 15:
+                if (!value.isEmpty()) runPluginAction(() -> data.facade.plugins.installLocal(new java.io.File(value)));
+                break;
+            case 16:
+                Runnable action = pluginAction;
+                pluginAction = null;
+                if ("yes".equals(value) && action != null) action.run();
+                break;
             case 1:
                 if (value.isEmpty()) {
                     toast("玩家名不能为空");
@@ -1760,6 +1882,10 @@ final class App {
                     toast("请输入主版本号");
                 }
                 break;
+            case 14:
+                if (archiveTarget.equals(value)) toast(data.archiveVersion(archiveTarget));
+                else toast("未归档：版本 ID 不符");
+                break;
             case 13:
                 if (!value.isEmpty()) {
                     data.installModpack(value);
@@ -1785,6 +1911,8 @@ final class App {
                 return "内容管理";
             case ACCOUNTS:
                 return "账号";
+            case PLUGINS:
+                return "插件管理与商店";
             case SETTINGS:
                 return "设置";
             case LOGS:

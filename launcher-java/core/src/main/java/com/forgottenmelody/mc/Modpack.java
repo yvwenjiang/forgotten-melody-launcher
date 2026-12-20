@@ -195,9 +195,9 @@ public final class Modpack {
                 record.setFileUrl(e.getKey(), e.getValue());
             }
             record.save(gameDir);
-            l.onLog("已写入安装记录：" + record.summary());
+            log(l, "已写入安装记录：" + record.summary());
         } catch (Exception e) {
-            l.onLog("安装记录写入失败（不影响安装）：" + e.getMessage());
+            log(l, "安装记录写入失败（不影响安装）：" + e.getMessage());
         }
     }
 
@@ -296,7 +296,7 @@ public final class Modpack {
      * @return 可续装的实例 ID；没有返回 null
      */
     private static String resumableInstance(File gameDir, File versionsDir, File instancesRoot,
-                                            String baseId) {
+                                            String baseId, java.util.Set<String> archived) {
         java.util.List<String> candidates = new java.util.ArrayList<String>();
         if (new File(versionsDir, baseId).isDirectory()
                 || new File(instancesRoot, baseId).isDirectory()) {
@@ -316,6 +316,7 @@ public final class Modpack {
         String best = null;
         int bestFiles = -1;
         for (String id : candidates) {
+            if (archived.contains(id.toLowerCase(java.util.Locale.ROOT))) continue;
             File instanceDir = new File(instancesRoot, id);
             InstallRecord record = InstallRecord.read(gameDir, id);
             // 只有「没装完」才续装：没有安装记录（装到一半崩了），或记录里有文件缺失/损坏。
@@ -540,15 +541,16 @@ public final class Modpack {
         List<Object> files = Json.list(index.get("files"));
         if (files != null) {
             List<BulkDownload.Item> items = new ArrayList<BulkDownload.Item>();
+            Map<BulkDownload.Item, String> cacheCandidates = new LinkedHashMap<BulkDownload.Item, String>();
+            int cacheHits = 0;
             for (Object o : files) {
                 Map<String, Object> fm = Json.obj(o);
                 if (fm == null) {
                     continue;
                 }
                 String path = Json.str(fm.get("path"), "");
-                if (path.isEmpty() || path.contains("..")) {
-                    continue;
-                }
+                if (path.isEmpty() || path.startsWith("/") || path.contains("..") || path.contains("\\")
+                        || path.contains(":") || protectedPackPath(path)) continue;
                 Map<String, Object> env = Json.obj(fm.get("env"));
                 if (env != null && "unsupported".equals(Json.str(env.get("client")))) {
                     continue;
@@ -563,17 +565,18 @@ public final class Modpack {
                 File dest = new File(result.instanceDir, path.replace('/', File.separatorChar));
                 BulkDownload.Item item = new BulkDownload.Item(String.valueOf(downloads.get(0)),
                         dest, size, sha1);
+                if (!safeDestination(result.instanceDir, dest)) {
+                    throw new IOException("整合包目标含联接或重定向：" + path);
+                }
                 item.label = path;
+                String sha512 = hashes == null ? "" : Json.str(hashes.get("sha512"), "");
+                if (ContentStore.key(sha512, size) != null && ContentStore.target(result.instanceDir, dest) != null) {
+                    if (ContentStore.restore(result.instanceDir, item, sha512)) cacheHits++;
+                    else cacheCandidates.put(item, sha512);
+                }
                 items.add(item);
             }
-            reuseFromSiblingInstances(items, result.instanceDir, baseIdOf(result.packId), l);
-            // 再从本机其它启动器（Prism / CurseForge / Modrinth / 官方…）的实例里复用同名同大小的模组
-            InstanceScanner.reuseInto(items, new java.util.function.Consumer<String>() {
-                @Override
-                public void accept(String message) {
-                    log(l, message);
-                }
-            });
+            if (cacheHits > 0) log(l, "从内容缓存复制 " + cacheHits + " 个已校验文件（未下载）");
             status(l, "正在并行下载 " + items.size() + " 个文件…");
             fetchWithRetry(items, downloadThreads(segments), new HttpUtil.ProgressCallback() {
                 @Override
@@ -595,6 +598,9 @@ public final class Modpack {
                         result.fileUrls.put(rel, item.url);
                     }
                 }
+            }
+            for (Map.Entry<BulkDownload.Item, String> entry : cacheCandidates.entrySet()) {
+                ContentStore.remember(result.instanceDir, entry.getKey(), entry.getValue());
             }
         }
         result.files += extractPrefix(zip, "overrides/", result.instanceDir, l);
@@ -912,7 +918,7 @@ public final class Modpack {
         return value != null && value.booleanValue();
     }
 
-    private static void prepareInstance(File gameDir, Result result, String nameOverride, Listener l) {
+    private static void prepareInstance(File gameDir, Result result, String nameOverride, Listener l) throws IOException {
         String chosenName = nameOverride;
         if (chosenName == null && instanceNameOverride != null) {
             chosenName = instanceNameOverride;
@@ -923,7 +929,9 @@ public final class Modpack {
         File instancesRoot = Paths.instances();
         // 上次安装中断（没有安装记录 / 记录里的文件有缺失）时沿用同一个实例继续装，
         // 而不是每次重试都新建 100-days-2 / -3 / -4 … 一堆半成品。
-        String resume = resumableInstance(gameDir, versionsDir, instancesRoot, baseId);
+        java.util.Set<String> archived = VersionArchive.archivedIds(gameDir);
+        ConfigStore cfg = new ConfigStore();
+        String resume = resumableInstance(gameDir, versionsDir, instancesRoot, baseId, archived);
         RESUMED.set(Boolean.valueOf(resume != null));
         String unique;
         if (resume != null) {
@@ -931,6 +939,14 @@ public final class Modpack {
             log(l, "发现上次未完成的安装，继续使用：" + unique);
         } else {
             unique = Paths.uniqueId(versionsDir, instancesRoot, baseId);
+            for (int suffix = 2; archived.contains(unique.toLowerCase(java.util.Locale.ROOT))
+                    || !cfg.getInstanceDir(unique).isEmpty(); suffix++) {
+                if (suffix > 10000) throw new IOException("没有可用的整合包实例 ID");
+                String candidate = baseId + "-" + suffix;
+                if (!new File(versionsDir, candidate).exists() && !new File(instancesRoot, candidate).exists()) {
+                    unique = candidate;
+                }
+            }
             if (!unique.equals(baseId)) {
                 log(l, "已存在同名版本，自动改名为：" + unique);
             }
@@ -938,7 +954,6 @@ public final class Modpack {
         result.packId = unique;
         // 实例目录放在启动器自己的数据目录，避免污染 .minecraft 结构。
         // 用户可能重命名过实例文件夹，优先用配置里的映射。
-        ConfigStore cfg = new ConfigStore();
         String mapped = cfg.getInstanceDir(unique);
         if (mapped != null && !mapped.isEmpty()) {
             File dir = new File(mapped);
@@ -1302,10 +1317,8 @@ public final class Modpack {
             }
             File out = new File(destDir, rel.replace('/', File.separatorChar));
             String canonical = out.getCanonicalPath();
-            if (!canonical.startsWith(destRoot)) {
-                // canonical 复核：软链接/奇怪拼接都可能把落点挪出目录
-                continue;
-            }
+            if (!canonical.startsWith(destRoot) || !safeDestination(destDir, out)) continue;
+            if (protectedPackPath(e.getName()) || protectedPackPath(rel)) continue;
             long declared = e.getSize();
             if (declared > MAX_ENTRY_BYTES) {
                 throw new IOException("整合包内单个文件超过 2 GB：" + e.getName());
@@ -1338,6 +1351,27 @@ public final class Modpack {
             count++;
         }
         return count;
+    }
+
+    static boolean protectedPackPath(String path) {
+        for (String part : path.replace('\\', '/').split("/")) {
+            String name = part.replaceAll("[ .]+$", "");
+            if ("saves".equalsIgnoreCase(name) || VersionArchive.DIRECTORY.equalsIgnoreCase(name)
+                    || VersionArchive.WORLDS_DIRECTORY.equalsIgnoreCase(name)) return true;
+        }
+        return false;
+    }
+
+    static boolean safeDestination(File root, File dest) throws IOException {
+        java.nio.file.Path base = root.toPath().toAbsolutePath().normalize();
+        java.nio.file.Path path = dest.toPath().toAbsolutePath().normalize();
+        if (path.equals(base) || !path.startsWith(base)) return false;
+        for (java.nio.file.Path p = path; p != null; p = p.getParent()) {
+            if (java.nio.file.Files.notExists(p, java.nio.file.LinkOption.NOFOLLOW_LINKS)) continue;
+            if (java.nio.file.Files.isSymbolicLink(p) || !p.equals(p.toRealPath())) return false;
+            if (!p.equals(path)) return java.nio.file.Files.isDirectory(p);
+        }
+        return false;
     }
 
     private static String readText(ZipFile zip, String name) {

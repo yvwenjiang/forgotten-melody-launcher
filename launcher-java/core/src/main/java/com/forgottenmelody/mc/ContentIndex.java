@@ -17,7 +17,6 @@ import com.forgottenmelody.util.Text;
 import java.io.File;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -31,7 +30,7 @@ import java.util.Set;
  *
  * <ol>
  *   <li><b>确凿记录</b>：从启动器装过的，装完把「项目 id → 文件名」写进来。
- *       删掉文件时同步删记录，标记跟着消失；</li>
+ *       搜索时对照当前文件列表，手动删除的文件不再标为已安装；</li>
  *   <li><b>名字兜底</b>：玩家自己放进 {@code mods/} 的，没有记录，就按
  *       「项目 slug/id 出现在文件名里」判断（slug 至少 4 个字符，避免 {@code ae2} 这类
  *       短名到处误命中）。</li>
@@ -61,7 +60,6 @@ public final class ContentIndex {
         return new File(new File(Paths.root(), "index"), FILE_NAME);
     }
 
-    @SuppressWarnings("unchecked")
     private static Map<String, Object> data() {
         if (cache != null) {
             return cache;
@@ -179,20 +177,19 @@ public final class ContentIndex {
             if (table == null) {
                 return null;
             }
-            Object raw = table.get(safe(source) + ":" + safe(projectId));
-            Map<String, Object> entry = Json.obj(raw);
-            if (entry == null) {
-                // 同一项目换过源（Modrinth ↔ CurseForge）也算装过
-                for (Object value : table.values()) {
-                    Map<String, Object> other = Json.obj(value);
-                    if (other != null && safe(projectId).equals(safe(
-                            Json.str(other.get("projectId"), "")))) {
-                        return other;
-                    }
-                }
-                return null;
+            String project = safe(projectId);
+            Map<String, Object> entry = Json.obj(table.get(safe(source) + ":" + project));
+            if (entry != null) {
+                return new LinkedHashMap<String, Object>(entry);
             }
-            return entry;
+            // 保留旧索引的换源兜底规则。
+            for (Object value : table.values()) {
+                Map<String, Object> other = Json.obj(value);
+                if (other != null && project.equals(safe(Json.str(other.get("projectId"), "")))) {
+                    return new LinkedHashMap<String, Object>(other);
+                }
+            }
+            return null;
         }
     }
 
@@ -207,8 +204,9 @@ public final class ContentIndex {
             for (Map.Entry<String, Object> item : table.entrySet()) {
                 Map<String, Object> entry = Json.obj(item.getValue());
                 if (entry != null) {
-                    entry.put("key", item.getKey());
-                    out.add(entry);
+                    Map<String, Object> copy = new LinkedHashMap<String, Object>(entry);
+                    copy.put("key", item.getKey());
+                    out.add(copy);
                 }
             }
         }
@@ -220,7 +218,7 @@ public final class ContentIndex {
     /**
      * 给一批搜索结果打上「已安装」标记。
      *
-     * @param installed 这台实例里已经存在的文件名（模组/材质包/光影的当前列表）
+     * @param installed 这台实例里该分类的当前文件名；null 表示没有文件列表，不核对记录
      * @return 同一批 map（就地改，调用方不用换引用）
      */
     public static List<Object> annotate(String instance, String source, String kind,
@@ -228,62 +226,93 @@ public final class ContentIndex {
         if (projects == null) {
             return new ArrayList<Object>();
         }
-        Set<String> names = normalize(installed);
+        if (projects.isEmpty()) {
+            return projects;
+        }
+        Map<String, String> names = new LinkedHashMap<String, String>();
+        Map<String, String> disabledNames = new LinkedHashMap<String, String>();
+        if (installed != null) {
+            for (String name : installed) {
+                String token = normalizeToken(name);
+                if (!token.isEmpty()) {
+                    names.putIfAbsent(token, name);
+                }
+                if (name != null && name.toLowerCase(Locale.ROOT).endsWith(Mods.DISABLED_SUFFIX)) {
+                    disabledNames.putIfAbsent(
+                            name.substring(0, name.length() - Mods.DISABLED_SUFFIX.length()), name);
+                }
+            }
+        }
+        Map<String, String> exact = new LinkedHashMap<String, String>();
+        Map<String, String> byProject = new LinkedHashMap<String, String>();
+        String category = safe(kind);
+        synchronized (LOCK) {
+            Map<String, Object> table = ofInstance(instance, false);
+            if (table != null) {
+                for (Map.Entry<String, Object> item : table.entrySet()) {
+                    Map<String, Object> entry = Json.obj(item.getValue());
+                    if (entry == null || !category.equals(safe(Json.str(entry.get("kind"), "mod")))) {
+                        continue;
+                    }
+                    String filename = Json.str(entry.get("file"), "");
+                    if (filename.isEmpty()) {
+                        continue;
+                    }
+                    if (installed != null && !installed.contains(filename)) {
+                        filename = disabledNames.get(filename);
+                        if (filename == null) {
+                            continue;
+                        }
+                    }
+                    exact.put(item.getKey(), filename);
+                    byProject.putIfAbsent(safe(Json.str(entry.get("projectId"), "")), filename);
+                }
+            }
+        }
+        String sourcePrefix = safe(source) + ":";
         for (Object raw : projects) {
             Map<String, Object> project = Json.obj(raw);
             if (project == null) {
                 continue;
             }
             String id = Json.str(project.get("id"), "");
-            String slug = Json.str(project.get("slug"), "");
-            Map<String, Object> hit = find(instance, source, id);
-            if (hit != null) {
-                project.put("installed", Boolean.TRUE);
-                project.put("installedFile", Json.str(hit.get("file"), ""));
-                project.put("installedBy", "record");
-                continue;
+            String key = safe(id);
+            String match = key.isEmpty() ? null : exact.get(sourcePrefix + key);
+            if (match == null && !key.isEmpty()) {
+                match = byProject.get(key);
             }
-            String guess = matchByName(slug, names);
-            if (guess == null) {
-                guess = matchByName(id, names);
+            String matchedBy = "record";
+            if (match == null) {
+                match = matchByName(Json.str(project.get("slug"), ""), names);
+                if (match == null) {
+                    match = matchByName(id, names);
+                }
+                matchedBy = "name";
             }
-            if (guess != null) {
-                project.put("installed", Boolean.TRUE);
-                project.put("installedFile", guess);
-                project.put("installedBy", "name");
+            project.put("installed", Boolean.valueOf(match != null));
+            if (match == null) {
+                project.remove("installedFile");
+                project.remove("installedBy");
             } else {
-                project.put("installed", Boolean.FALSE);
+                project.put("installedFile", match);
+                project.put("installedBy", matchedBy);
             }
         }
         return projects;
     }
 
     /** 文件名里带 slug 就认（slug 至少 4 个字符，短名不猜）。 */
-    static String matchByName(String slug, Set<String> installedNames) {
+    private static String matchByName(String slug, Map<String, String> installedNames) {
         String needle = normalizeToken(slug);
         if (needle.length() < MIN_SLUG) {
             return null;
         }
-        for (String name : installedNames) {
-            if (name.contains(needle)) {
-                return name;
+        for (Map.Entry<String, String> name : installedNames.entrySet()) {
+            if (name.getKey().contains(needle)) {
+                return name.getValue();
             }
         }
         return null;
-    }
-
-    private static Set<String> normalize(Set<String> names) {
-        Set<String> out = new LinkedHashSet<String>();
-        if (names == null) {
-            return out;
-        }
-        for (String name : names) {
-            String token = normalizeToken(name);
-            if (!token.isEmpty()) {
-                out.add(token);
-            }
-        }
-        return out;
     }
 
     /** 只留字母数字（小写）：{@code Sodium-Fabric 0.5.8.jar} → {@code sodiumfabric058jar}。 */

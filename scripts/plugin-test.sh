@@ -15,9 +15,10 @@ CLASSES="${PLUGIN_TEST_CLASSES:-$ROOT/build/selftest-classes}"
 TOOLS="${PLUGIN_TEST_TOOLS:-$ROOT/build/plugin-test}"
 WHAT="${1:-all}"
 
-NEWEST=$(find launcher-java/core/src/main/java launcher-java/ui/src/main/java \
-    -name '*.java' -newer "$CLASSES" -print -quit 2>/dev/null || true)
-if [[ -z "$NEWEST" && -f "$CLASSES/com/forgottenmelody/core/Engine.class" ]]; then
+NEWEST=$(find launcher-java/core/src/main launcher-java/ui/src/main/java ui-modules/voxel-web/src/main/java \
+    plugins/plugin_ipc.py -type f -newer "$CLASSES" -print -quit 2>/dev/null || true)
+if [[ -z "$NEWEST" && -f "$CLASSES/com/forgottenmelody/core/Engine.class" \
+    && -f "$CLASSES/melody/plugin-catalog.json" && -f "$CLASSES/melody/plugin_ipc.py" ]]; then
     echo "复用已编译的类：$CLASSES"
 else
     echo "编译主程序…"
@@ -27,7 +28,7 @@ fi
 mkdir -p "$TOOLS"
 javac --release 8 -nowarn -encoding UTF-8 -cp "$CLASSES" -d "$TOOLS" \
     tools/CoreServiceTest.java tools/CoreServiceCliTest.java \
-    tools/PluginSystemTest.java tools/H5PluginTest.java \
+    tools/ExamplePluginFixture.java tools/PluginStoreSmokeTest.java tools/PluginSystemTest.java tools/H5PluginTest.java \
     tools/AiPluginTest.java tools/PythonRuntimeTest.java tools/SplitTest.java \
     tools/UiModuleTest.java tools/ContentServiceTest.java tools/NetworkSecurityTest.java \
     tools/CoreAuthTest.java tools/AppearanceTest.java tools/WebWindowTest.java tools/PathsTest.java tools/UiModeTest.java tools/NewPluginsTest.java tools/WebFontTest.java tools/VoxelPluginTest.java \
@@ -54,12 +55,13 @@ fi
 if [[ "$WHAT" == "all" || "$WHAT" == "plugin" ]]; then
     echo "== Python 插件系统 =="
     if command -v python3 >/dev/null 2>&1 || command -v python >/dev/null 2>&1; then
-        java -Duser.home=/tmp/plugin-test-home-plugin -Dmelody.plugins="$ROOT/plugins" \
-             -cp "$TOOLS:$CLASSES" PluginSystemTest
+        fixture_args=()
+        if [[ -n "${EXAMPLE_PLUGIN_ARCHIVES:-}" ]]; then
+            fixture_args+=("-Dmelody.example.archives=$EXAMPLE_PLUGIN_ARCHIVES")
+        fi
+        java "${fixture_args[@]}" -cp "$TOOLS:$CLASSES" PluginSystemTest
         echo "== H5 插件（本地 HTTP 面板） =="
-        rm -rf /tmp/h5-plugin-home
-        java -Duser.home=/tmp/h5-plugin-home -Dmelody.plugins="$ROOT/plugins" \
-             -cp "$TOOLS:$CLASSES" H5PluginTest
+        java "${fixture_args[@]}" -cp "$TOOLS:$CLASSES" H5PluginTest
         echo "== 界面外观（窗口标题 / 图标 / 2014 角标） =="
         if [[ -n "${DISPLAY:-}" ]]; then
             rm -rf /tmp/appearance-home
@@ -103,9 +105,7 @@ if [[ "$WHAT" == "all" || "$WHAT" == "plugin" ]]; then
         rm -rf /tmp/python-runtime-home
         java -Duser.home=/tmp/python-runtime-home -cp "$TOOLS:$CLASSES" PythonRuntimeTest
         echo "== 本地 AI 分析插件（diagnose.read 端到端） =="
-        rm -rf /tmp/ai-plugin-home
-        java -Duser.home=/tmp/ai-plugin-home -Dmelody.plugins="$ROOT/plugins" \
-             -cp "$TOOLS:$CLASSES" AiPluginTest
+        java "${fixture_args[@]}" -cp "$TOOLS:$CLASSES" AiPluginTest
     else
         echo "     没有 Python，跳过（插件本身不影响启动器运行）"
     fi

@@ -5,7 +5,7 @@
 # 本文件属于「启动器本体」部分，以GNU 宽通用公共许可证第 3 版或更新版本（LGPL-3.0-or-later）发布，全文见 LICENSES/LGPL-3.0.txt。
 # 各部分分别授权的原因与边界见 NOTICE 的「各部分许可」。
 
-set -u
+set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 for _d in "$ROOT/build/py/lib"/python*/site-packages; do
@@ -43,6 +43,17 @@ need "$ROOT/dist/linux/launcher-ui.jar"    "./scripts/build.sh --no-exe"
 need "$ROOT/dist/linux/launcher.jar"       "./scripts/build.sh --no-exe"
 need "$ROOT/dist/modules/rtml-tui.jar"     "./scripts/build.sh --no-exe（会顺带构建 ui-modules）"
 need "$ROOT/dist/modules/voxel-web.jar"    "./scripts/build.sh --no-exe（会顺带构建 ui-modules）"
+
+# 测试目录可能已经有人用来做便携数据目录，不覆盖旧目录。
+if [[ -L "$OUT" || ( -e "$OUT" && ! -d "$OUT" ) ]]; then
+    echo "输出路径不是普通目录：$OUT" >&2
+    exit 1
+fi
+if [[ -d "$OUT" && -n "$(find "$OUT" -mindepth 1 -maxdepth 1 -print -quit)" ]]; then
+    echo "输出目录非空：$OUT。请先归档旧目录，或使用 --out 指定新目录。" >&2
+    exit 1
+fi
+mkdir -p "$OUT"
 
 # 原生库：按目标架构取 dist/native 的原始 .so，压成 .deflate（启动器自己会解压）
 NATIVE_RAW="$ROOT/dist/native/mc_download-$VERSION-linux-$ARCH.so"
@@ -92,8 +103,7 @@ write_bat() {  # write_bat <文件> <命令行...>
 
 install_dir() {  # install_dir <名字>
     local dir="$OUT/$1"
-    rm -rf "$dir"
-    mkdir -p "$dir"
+    mkdir "$dir"
     if [[ -n "$NATIVE_TMP" && -f "$NATIVE_TMP" ]]; then
         cp -f "$NATIVE_TMP" "$dir/libmc_download.so.deflate"
     fi
@@ -157,33 +167,28 @@ sub "core-service/   launcher-core.jar（JSON-RPC，长度前缀 + JSON 帧）"
 # 6) 插件：内核没有的功能（服务器状态、更新检查…）按需装
 d="$(install_dir plugins)"
 mkdir -p "$d"
-cp -f "$ROOT/plugins/plugin_ipc.py" "$d/"
+cp -f "$ROOT/dist/linux/launcher-core.jar" "$d/"
 for name in server-status launcher-update voxel-extras; do
     [[ -d "$ROOT/plugins/$name" ]] && cp -R "$ROOT/plugins/$name" "$d/"
 done
 cat > "$d/install.sh" <<'INSTALL'
 #!/usr/bin/env bash
-# 由 scripts/make-test-dist.sh 生成：把插件装进启动器的插件目录。
-#   ./install.sh              装到 ~/.forgotten-melody/plugins
-#   FM_HOME=/tmp/x ./install.sh  装到别的数据目录
+# 安装到启动器实际扫描的目录；遵循 FM_HOME 与 plugin_system_dir。
 set -eu
 cd "$(dirname "$0")"
-DEST="${FM_HOME:-$HOME/.forgotten-melody}/plugins"
-mkdir -p "$DEST"
-cp -f plugin_ipc.py "$DEST/"
-for name in */; do
-    name="${name%/}"
-    [ -f "$name/plugin.json" ] || continue
-    rm -rf "$DEST/$name"
-    cp -R "$name" "$DEST/"
-    echo "  装上：$name"
+packages=()
+for name in server-status launcher-update voxel-extras; do
+    [[ ! -f "$name/plugin.json" ]] || packages+=("$name")
 done
-echo "装好了 → $DEST"
-echo "在启动器里：启动设置 → 附加模块 → 勾选「启用 Python 插件系统」→ 插件管理 → 启动全部"
+if (( ${#packages[@]} == 0 )); then
+    echo "没有可安装的插件" >&2
+    exit 1
+fi
+exec "${JAVA:-java}" -jar launcher-core.jar --install-plugin "${packages[@]}"
 INSTALL
 chmod 755 "$d/install.sh"
 if [[ -d "$d/server-status" || -d "$d/launcher-update" || -d "$d/voxel-extras" ]]; then
-    sub "plugins/        服务器状态 + 更新检查（install.sh 一键装到数据目录）"
+    sub "plugins/        三个可选功能插件（install.sh 安装到实际扫描目录）"
 else
     sub "plugins/        （没找到插件源码）"
 fi
@@ -281,7 +286,7 @@ cat > "$OUT/README.md" <<'FMEOF'
 | 目录 | 界面 | 怎么跑 | 验的是什么 |
 | --- | --- | --- | --- |
 | `swing/` | 现代桌面（core + ui 两个 JAR） | `./run.sh` | 两个 JAR 的拆分边界是否还成立 |
-| `retro/` | **2014 复刻界面** | `./run.sh` | 原版 5.31 的布局/角标/末影人头图标 |
+| `retro/` | **2014 复刻界面** | `./run.sh` | 2014 风格布局、原版图标与角标 |
 | `swing-merged/` | 现代桌面（单 JAR） | `./run.sh` | 与 Windows 单文件 EXE 同内容 |
 | `tui/` | 终端 | `./run.sh` | ANSI 真彩界面、SSH 可用 |
 | `web/` | 网页（Voxel Launcher） | 见下 | 内嵌窗口 / 浏览器 / 模块三种入口 |
@@ -325,10 +330,10 @@ Windows 上把 `run.sh` 换成同目录的 `run.bat`。
 装法：
 
 ```bash
-./plugins/install.sh          # 复制到 ~/.forgotten-melody/plugins
+./plugins/install.sh          # 使用当前 FM_HOME 和 plugin_system_dir，不覆盖已安装插件
 ```
 
-然后在启动器里：**启动设置 → 附加模块 → 勾选「启用 Python 插件系统」→ 插件管理 → 启动全部**。
+安装完成后，在插件管理页刷新即可看到插件，即使插件系统尚未启动。新插件默认禁用；确认可信后，启用插件系统和所需插件。
 第一次会问要不要装 Python（Windows 下便携版装到数据目录，不动系统）。
 
 完整功能对照（原版每一条现在在哪）见仓库 `docs/原版功能对照.md`。

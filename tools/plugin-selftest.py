@@ -346,9 +346,7 @@ def check_voxel_extras():
     check(len(diagnose.list_saves(instance)) == 1, "存档列表只认带 level.dat 的目录")
     backup = diagnose.backup_save(saves, os.path.join(work, "backups"))
     check(os.path.isfile(backup) and os.path.getsize(backup) > 0, "存档备份成 zip")
-    result = diagnose.delete_save(saves, os.path.join(work, "backups"))
-    check(result["deleted"] and os.path.isfile(result["backup"]),
-          "删除存档前先留了备份")
+    check(os.path.isfile(os.path.join(saves, "level.dat")), "备份保留原始存档")
 
     # 9) 原生选择框：没有图形环境时必须老实报错（不能弹一个看不见的窗）
     import picker

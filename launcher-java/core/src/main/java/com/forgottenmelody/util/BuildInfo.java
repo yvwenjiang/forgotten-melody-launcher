@@ -69,7 +69,7 @@ public final class BuildInfo {
     /** 项目标识（写进发行物内部，重命名文件名也丢不掉）。 */
     public static String project() {
         String value = get("build.project");
-        return value.isEmpty() ? "forgotten-melody" : value;
+        return value.isEmpty() ? "unfinished-strings" : value;
     }
 
     /** 作者/维护者标识，用于 EXE 版本信息与包元数据。 */

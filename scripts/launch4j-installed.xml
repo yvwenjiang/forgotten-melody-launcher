@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
-  忘却的旋律启动器 · 安装版 EXE 配置（Launch4j 3.50）
+  未尽之弦 · 安装版 EXE 配置（Launch4j 3.50）
 
   与 launch4j-single.xml 的唯一区别：<jre><path>jre</path>，强制使用安装目录里
   自带的那份 Temurin JRE，因此玩家机器上不需要预装 Java。由 scripts/package.sh
@@ -21,8 +21,8 @@
     <dontWrapJar>false</dontWrapJar>
     <headerType>gui</headerType>
     <jar>launcher.exe.jar</jar>
-    <outfile>forgotten-melody.exe</outfile>
-    <errTitle>Forgotten Melody Launcher</errTitle>
+    <outfile>unfinished-strings.exe</outfile>
+    <errTitle>Unfinished Strings</errTitle>
     <cmdLine></cmdLine>
     <chdir>.</chdir>
     <priority>normal</priority>
@@ -46,15 +46,15 @@
     <versionInfo>
         <fileVersion>10.0.0.0</fileVersion>
         <txtFileVersion>10.0.0</txtFileVersion>
-        <fileDescription>Forgotten Melody Launcher - Rust download core, strict verify, plugins</fileDescription>
+        <fileDescription>Unfinished Strings - Rust download core, strict verify, plugins</fileDescription>
         <copyright>Copyright (C) 2025 yvwenjiang and contributors. LGPL-3.0-or-later.</copyright>
         <productVersion>10.0.0.0</productVersion>
         <txtProductVersion>10.0.0</txtProductVersion>
-        <productName>Forgotten Melody Launcher</productName>
+        <productName>Unfinished Strings</productName>
         <companyName>yvwenjiang</companyName>
-        <internalName>forgotten-melody-installed</internalName>
-        <originalFilename>forgotten-melody.exe</originalFilename>
-        <trademarks>forgotten-melody</trademarks>
+        <internalName>unfinished-strings-installed</internalName>
+        <originalFilename>unfinished-strings.exe</originalFilename>
+        <trademarks>unfinished-strings</trademarks>
         <language>SIMPLIFIED_CHINESE</language>
     </versionInfo>
 </launch4jConfig>

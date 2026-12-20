@@ -205,15 +205,5 @@ def backup_save(save_dir, backup_dir):
     return target
 
 
-def delete_save(save_dir, backup_dir, keep_backup=True):
-    """删存档前先备份——删掉的世界是找不回来的，这一步不省。"""
-    backup = ""
-    if keep_backup:
-        backup = backup_save(save_dir, backup_dir)
-    import shutil
-    shutil.rmtree(save_dir)
-    return {"deleted": True, "backup": backup}
-
-
 def _unused_socket_guard():          # 保留导入：部分环境里 socket 用在扩展检查
     return socket.gethostname()

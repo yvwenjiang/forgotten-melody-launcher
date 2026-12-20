@@ -55,6 +55,21 @@ public final class PluginProcess {
     }
 
     private static final int LOG_LIMIT = 200;
+    private static File sharedSdk;
+
+    private static synchronized File sharedSdk() throws IOException {
+        if (sharedSdk != null) return sharedSdk;
+        try (InputStream in = PluginProcess.class.getResourceAsStream("/melody/plugin_ipc.py")) {
+            if (in == null) return null; // 兼容旧版发行包中的本地 SDK
+            java.nio.file.Path folder = java.nio.file.Files.createTempDirectory("melody-python-sdk-");
+            folder.toFile().deleteOnExit();
+            java.nio.file.Path sdk = folder.resolve("plugin_ipc.py");
+            sdk.toFile().deleteOnExit();
+            java.nio.file.Files.copy(in, sdk);
+            sharedSdk = folder.toFile();
+            return sharedSdk;
+        }
+    }
 
     private final PluginManifest manifest;
     private final File dir;
@@ -145,6 +160,13 @@ public final class PluginProcess {
             ProcessBuilder builder = new ProcessBuilder(python, manifest.entry);
             builder.directory(dir);
             Map<String, String> env = builder.environment();
+            File sdk = sharedSdk();
+            if (sdk != null) {
+                String previous = env.get("PYTHONPATH");
+                env.put("PYTHONPATH", sdk.getAbsolutePath()
+                        + (previous == null || previous.isEmpty() ? "" : File.pathSeparator + previous));
+                env.put("PYTHONDONTWRITEBYTECODE", "1");
+            }
             env.put("MELODY_PLUGIN_ID", manifest.id);
             env.put("MELODY_PLUGIN_DIR", dir.getAbsolutePath());
             env.put("MELODY_DATA_DIR", store.dir().getAbsolutePath());

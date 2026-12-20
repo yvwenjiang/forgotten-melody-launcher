@@ -38,9 +38,8 @@ public final class ContentIndexTest {
     private static int fail = 0;
 
     public static void main(String[] args) throws Exception {
-        File home = new File("/tmp/content-index-test");
-        deleteTree(home);
-        home.mkdirs();
+        File home = Files.createTempDirectory(Files.createDirectories(new File("build").toPath()),
+                "content-index-test-").toFile();
         System.setProperty("melody.home", home.getAbsolutePath());
         ContentIndex.reload();
 
@@ -81,13 +80,48 @@ public final class ContentIndexTest {
         check(Boolean.TRUE.equals(map(results.get(1)).get("installed")), "按文件名认出 iris");
         check("name".equals(map(results.get(1)).get("installedBy")), "认出 iris 是靠文件名");
         check(Boolean.TRUE.equals(map(results.get(2)).get("installed")), "按文件名认出 lithium");
+        check("Lithium-fabric-0.11.3.jar".equals(map(results.get(2)).get("installedFile")),
+                "兜底匹配返回真实文件名（包括大小写和标点）");
         check(Boolean.FALSE.equals(map(results.get(3)).get("installed")),
                 "没装的（fabric-api）不会被误标");
         // 短 slug 不猜：ae2 只有 3 个字符，不能因为文件名里碰巧有这几个字母就标已装
         check(Boolean.FALSE.equals(map(results.get(4)).get("installed")),
                 "短 slug（ae2）不靠名字猜，避免误标");
 
-        // 5) 删掉文件 → 记录一起消失（标记不能赖着）
+        // 用同一批结果重新打标：禁用不等于删除，手动删掉文件则不能保留旧标记。
+        installed.remove("sodium-fabric-0.5.8.jar");
+        installed.add("sodium-fabric-0.5.8.jar.disabled");
+        ContentIndex.annotate(instance, "modrinth", "mod", results, installed);
+        check("record".equals(map(results.get(0)).get("installedBy"))
+                        && "sodium-fabric-0.5.8.jar.disabled".equals(map(results.get(0)).get("installedFile")),
+                "已禁用的模组仍命中安装记录，并显示当前文件名");
+        installed.remove("sodium-fabric-0.5.8.jar.disabled");
+        ContentIndex.annotate(instance, "modrinth", "mod", results, installed);
+        check(Boolean.FALSE.equals(map(results.get(0)).get("installed"))
+                        && !map(results.get(0)).containsKey("installedBy")
+                        && !map(results.get(0)).containsKey("installedFile"),
+                "手动删掉文件后，重复打标会清理旧字段");
+        check(ContentIndex.find(instance, "modrinth", "AANobbMI") != null,
+                "搜索核对文件不会改写历史记录");
+
+        // 同源记录优先，文件不存在时才退回仍存在的换源记录；其他分类不能命中记录。
+        ContentIndex.record(instance, "curseforge", "AANobbMI", "mod", "Sodium",
+                "alternate.jar", "v2", "0.5.8");
+        installed.add("alternate.jar");
+        installed.add("sodium-fabric-0.5.8.jar");
+        ContentIndex.annotate(instance, "modrinth", "mod", results, installed);
+        check("sodium-fabric-0.5.8.jar".equals(map(results.get(0)).get("installedFile")),
+                "两个来源均有文件时优先同源记录");
+        installed.remove("sodium-fabric-0.5.8.jar");
+        ContentIndex.annotate(instance, "modrinth", "mod", results, installed);
+        check("record".equals(map(results.get(0)).get("installedBy"))
+                        && "alternate.jar".equals(map(results.get(0)).get("installedFile")),
+                "同源文件不存在时仍能命中换源记录");
+        ContentIndex.annotate(instance, "modrinth", "shader", results, installed);
+        check(Boolean.FALSE.equals(map(results.get(0)).get("installed")), "不跨内容分类匹配记录");
+
+        // 5) 启动器删除 → 记录一起消失（标记不能赖着）
+        ContentIndex.forgetFile(instance, "alternate.jar");
         ContentIndex.forgetFile(instance, "sodium-fabric-0.5.8.jar");
         check(ContentIndex.find(instance, "modrinth", "AANobbMI") == null,
                 "删掉文件后记录也清了");
@@ -114,8 +148,21 @@ public final class ContentIndexTest {
         check(json.contains("fabric-api-0.92.2.jar"), "索引内容可读（是明文 JSON）");
 
         // 8) 记录列表给界面/排错用
-        check(ContentIndex.list(instance).size() >= 1, "能列出这台实例的全部记录");
+        List<Object> records = ContentIndex.list(instance);
+        check(records.size() == 1, "能列出这台实例的全部记录");
         check(ContentIndex.list("空实例").isEmpty(), "空实例记录列表为空");
+        if (records.size() == 1) {
+            map(records.get(0)).put("file", "changed-by-list.jar");
+            Map<String, Object> entry = ContentIndex.find(instance, "modrinth", "P7dR8mSH");
+            check(entry != null && "fabric-api-0.92.2.jar".equals(entry.get("file"))
+                            && !entry.containsKey("key"),
+                    "列表返回独立记录，且不会将显示用 key 写入缓存");
+            if (entry != null) {
+                entry.put("file", "changed-by-find.jar");
+            }
+            check("fabric-api-0.92.2.jar".equals(map(ContentIndex.find(instance, "modrinth", "P7dR8mSH"))
+                    .get("file")), "查询返回独立记录");
+        }
 
         deleteTree(home);
         System.out.println();
@@ -159,8 +206,8 @@ public final class ContentIndexTest {
         if (file == null || !file.exists()) {
             return;
         }
-        try {
-            Files.walk(file.toPath()).sorted(java.util.Comparator.reverseOrder())
+        try (java.util.stream.Stream<java.nio.file.Path> paths = Files.walk(file.toPath())) {
+            paths.sorted(java.util.Comparator.reverseOrder())
                     .forEach((path) -> {
                         try {
                             Files.deleteIfExists(path);

@@ -109,10 +109,8 @@ public final class Bootstrap {
         if (engine == null) {
             engine = new Engine(config);
         }
-        if (plugins == null) {
-            plugins = new PluginSystem(engine, config.getPluginDir(), config.getPythonPath());
-        }
-        plugins.shutdown();
+        if (plugins != null) plugins.shutdown();
+        plugins = new PluginSystem(engine, config.getPluginDir(), config.getPythonPath());
         String target = endpoint != null ? endpoint : (service == null ? "" : service.endpoint());
         return plugins.startAll(target);
     }

@@ -346,7 +346,7 @@ public final class CoreService {
     }
 
     /**
-     * 无头模式入口：{@code 忘却的旋律.exe --core-service}。
+     * 无头模式入口：{@code unfinished-strings.exe --core-service}。
      *
      * <p>注意这里必须自己 new {@link ConfigStore}，不能让 Boot 用
      * {@code Class.forName("...ConfigStore")} 反射拿——混淆后类名会变。
@@ -394,7 +394,7 @@ public final class CoreService {
         Engine engine = new Engine(config);
         CoreService service = startConfigured(engine, config);
         File file = service.writeEndpointFile();
-        System.out.println("忘却的旋律核心服务已启动：" + service.endpoint());
+        System.out.println("未尽之弦核心服务已启动：" + service.endpoint());
         System.out.println("端点信息：" + file.getAbsolutePath());
         // 令牌不打印：stdout 会被重定向、截图、贴进 issue。客户端从端点文件读。
         System.out.println("访问令牌：见 " + file.getAbsolutePath() + "（仅本人可读）");

@@ -27,6 +27,7 @@ const S = {
   contentProject: null,
   contentVersions: [],
   contentBusy: false,
+  pluginTab: 'manage', plugins: null, pluginCatalog: [], pluginBusy: false, pluginError: '',
   remote: [],
   remoteType: 'release',
   remoteQuery: '',
@@ -179,6 +180,7 @@ function render() {
     tab.classList.toggle('active', tab.dataset.view === S.view);
   });
   if (S.view === 'content') loadContent();
+  if (S.view === 'plugins' && S.plugins === null && !S.pluginBusy && !S.pluginError) loadPlugins();
   if (S.view === 'settings') loadJava(false);
   if (S.view === 'home') loadLog();
   if (S.view === 'log') loadLog(400);
@@ -189,6 +191,7 @@ function renderView() {
   switch (S.view) {
     case 'versions': return renderVersions();
     case 'content': return renderContent();
+    case 'plugins': return renderPlugins();
     case 'settings': return renderSettings();
     case 'account': return renderAccounts();
     case 'log': return renderLog();
@@ -339,7 +342,7 @@ function renderVersions() {
           <button class="btn sm" data-act="rename" data-id="${esc(cur.id)}">重命名</button>
           <button class="btn sm" data-act="instanceSettings" data-id="${esc(cur.id)}">实例设置</button>
           <button class="btn sm" data-act="script" data-id="${esc(cur.id)}">生成启动脚本</button>
-          <button class="btn sm danger" data-act="deleteVersion" data-id="${esc(cur.id)}">删除版本</button>
+          <button class="btn sm danger" data-act="deleteVersion" data-id="${esc(cur.id)}">归档版本</button>
         </div>
       </div>
     </div>` : '';
@@ -569,6 +572,59 @@ function fmtNum(n) {
   if (n >= 1000000) return (n / 1000000).toFixed(1) + 'M';
   if (n >= 1000) return (n / 1000).toFixed(1) + 'k';
   return String(n);
+}
+
+function renderPlugins() {
+  const store = S.pluginTab === 'store';
+  const installed = (S.plugins && S.plugins.items) || [];
+  const rows = store ? S.pluginCatalog : installed;
+  const button = (label, action, id) => `<button class="btn sm" data-act="pluginManage"
+    data-operation="${action}" data-id="${esc(id || '')}" ${S.pluginBusy ? 'disabled' : ''}>${label}</button>`;
+  return `<div class="card"><h2>插件</h2><div class="flex">
+    <button class="btn" data-act="pluginTab" data-tab="manage">插件管理</button>
+    <button class="btn" data-act="pluginTab" data-tab="store">插件商店</button>
+    <button class="btn" data-act="pluginReload" ${S.pluginBusy ? 'disabled' : ''}>刷新</button>
+    </div><p class="muted">仅启用可信插件：Python 插件以当前用户权限运行，不是沙箱。</p>
+    ${!store && S.plugins && S.plugins.directory ? `<p class="muted">扫描目录：<code>${esc(S.plugins.directory)}</code></p>` : ''}
+    ${!store && S.plugins ? button(S.plugins.enabled ? '停用插件系统' : '启动插件系统',
+      S.plugins.enabled ? 'system-off' : 'system-on') : ''}
+    ${S.pluginBusy ? '<p>处理中…</p>' : ''}
+    ${S.pluginError ? `<p>${esc(S.pluginError)}</p>` : ''}
+    ${!rows.length && !S.pluginBusy ? `<p>${store ? '没有可用条目。请在启动器数据目录配置 plugin-catalog.json。' : '尚未安装插件。可在商店安装，或把插件放入本机插件目录后刷新。'}</p>` : ''}
+    ${rows.map((p) => `<div class="result"><b>${esc(p.name)} · ${esc(p.version)}</b>
+      <p>${esc(p.description || '')}</p>
+      ${store ? `<p class="muted">${esc(p.url)}</p>${installed.some((entry) => entry.id === p.id)
+        ? '已安装' : button('安装（默认禁用）', 'install', p.id)}`
+        : `<p>${esc(p.disabled ? '已禁用' : p.state)} ${esc(p.error || '')} · ${esc((p.capabilities || []).join(', '))}</p>
+          ${button(p.disabled ? '启用' : '禁用', p.disabled ? 'enable' : 'disable', p.id)} ${button('卸载', 'delete', p.id)}`}
+      </div>`).join('')}</div>`;
+}
+
+async function loadPlugins(action, id) {
+  if (S.pluginBusy) return;
+  S.pluginBusy = true;
+  S.pluginError = '';
+  if (S.view === 'plugins') $('#view').innerHTML = renderPlugins();
+  try {
+    if (action) {
+      const result = await api('/api/plugins/manage', { action, id });
+      if (result.ok === false) throw new Error(result.message || result.error || '操作失败');
+    }
+    const installed = await api('/api/plugins');
+    if (installed.ok === false) throw new Error(installed.message || '读取插件失败');
+    S.plugins = installed;
+    if (S.pluginTab === 'store') {
+      S.pluginCatalog = [];
+      const catalog = await api('/api/plugins/catalog');
+      if (catalog.ok === false) throw new Error(catalog.message || '读取目录失败');
+      S.pluginCatalog = catalog.items || [];
+    }
+  } catch (error) {
+    S.pluginError = error.message;
+  } finally {
+    S.pluginBusy = false;
+    if (S.view === 'plugins') $('#view').innerHTML = renderPlugins();
+  }
 }
 
 function renderSettings() {
@@ -1001,6 +1057,22 @@ function renderTask() {
 async function doAction(name, el) {
   const id = el.dataset.id || S.selected;
   switch (name) {
+    case 'pluginTab':
+      if (S.pluginBusy) return;
+      S.pluginTab = el.dataset.tab;
+      await loadPlugins();
+      return;
+    case 'pluginReload':
+      await loadPlugins();
+      return;
+    case 'pluginManage': {
+      const action = el.dataset.operation;
+      if (action === 'enable' && !window.confirm('仅启用可信插件。它将以当前用户权限运行。继续？')) return;
+      if (action === 'system-on' && !window.confirm('启动插件系统会运行所有已启用插件。继续？')) return;
+      if (action === 'delete' && !window.confirm('确定卸载插件 ' + id + '？')) return;
+      await loadPlugins(action, el.dataset.id || '');
+      return;
+    }
     case 'goto':
       S.view = el.dataset.view || 'home';
       S.diagnose = null;
@@ -1200,7 +1272,9 @@ async function doAction(name, el) {
     }
     case 'deleteContent': {
       const file = el.dataset.file;
-      if (!window.confirm('删除「' + file + '」？此操作不可撤销。')) return;
+      const world = el.dataset.kind === 'world';
+      if (!window.confirm((world ? '归档存档「' : '删除「') + file + '」？'
+        + (world ? '文件会保留在实例目录的 .melody-removed-worlds 中。' : '此操作不可撤销。'))) return;
       const result = await api('/api/content/delete', { id, kind: el.dataset.kind, file });
       toast(result.message || '已删除', result.ok !== false);
       await loadContent();
@@ -1327,9 +1401,9 @@ async function doAction(name, el) {
       return;
     }
     case 'deleteVersion': {
-      if (!window.confirm('删除版本「' + id + '」？实例目录和其中的模组会一起删除。')) return;
+      if (!window.confirm('归档版本「' + id + '」？版本会从列表移除，存档不会删除。')) return;
       const result = await api('/api/instance/delete', { id });
-      toast(result.message || '已删除', result.ok !== false);
+      toast(result.message || '已归档', result.ok !== false);
       await refresh(true);
       return;
     }

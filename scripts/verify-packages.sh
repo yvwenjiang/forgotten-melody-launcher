@@ -132,13 +132,13 @@ verify_deb() {
     ver="$(tar -xzOf "$d/control.tar.gz" ./control 2>/dev/null | sed -n 's/^Version: *//p')"
     [[ -n "$pkg" ]] && ok "$name：control 解析出 $pkg $ver" || bad "$name：control 缺 Package 字段"
     mkdir -p "$d/root" && tar -xzf "$d/data.tar.gz" -C "$d/root" 2>/dev/null
-    [[ -f "$d/root/usr/share/forgotten-melody/LICENSE" ]] \
+    [[ -f "$d/root/usr/share/unfinished-strings/LICENSE" ]] \
         && ok "$name：随包附 LICENSE" || bad "$name：缺 LICENSE"
     local darch
     darch="$(tar -xzOf "$d/control.tar.gz" ./control 2>/dev/null | sed -n 's/^Architecture: *//p')"
     [[ -n "$darch" ]] && ok "$name：control 架构 $darch"
     run_script_check "$d/root/usr/bin/$pkg" "$name"
-    probe_core "$d/root/usr/share/forgotten-melody/launcher-core.jar" "$name"
+    probe_core "$d/root/usr/share/unfinished-strings/launcher-core.jar" "$name"
 }
 
 # ---------------------------------------------------------------- .rpm
@@ -160,12 +160,12 @@ verify_rpm() {
 
     local count
     count="$(find "$d/root" -type f | wc -l)"
-    [[ -f "$d/root/usr/share/forgotten-melody/launcher-core.jar" ]] \
+    [[ -f "$d/root/usr/share/unfinished-strings/launcher-core.jar" ]] \
         && ok "$name：payload 解出 $count 个文件，含 launcher-core.jar" \
         || bad "$name：payload 里没有 launcher-core.jar"
     local id="${name%-10.0.0*}"
     run_script_check "$d/root/usr/bin/$id" "$name"
-    probe_core "$d/root/usr/share/forgotten-melody/launcher-core.jar" "$name"
+    probe_core "$d/root/usr/share/unfinished-strings/launcher-core.jar" "$name"
 }
 
 # ---------------------------------------------------------------- Arch 包
@@ -183,7 +183,7 @@ verify_pacman() {
     local id
     id="$(sed -n 's/^pkgname = //p' "$d/.PKGINFO")"
     run_script_check "$d/usr/bin/$id" "$name"
-    probe_core "$d/usr/share/forgotten-melody/launcher-core.jar" "$name"
+    probe_core "$d/usr/share/unfinished-strings/launcher-core.jar" "$name"
 }
 
 # ---------------------------------------------------------------- tar.gz
@@ -223,7 +223,7 @@ verify_appimage() {
         bad "$name：缺 .desktop"
     fi
     if find "$appdir" -maxdepth 1 -name '*.png' | grep -q .; then ok "$name：含图标"; else bad "$name：缺图标"; fi
-    probe_core "$appdir/usr/share/forgotten-melody/launcher-core.jar" "$name"
+    probe_core "$appdir/usr/share/unfinished-strings/launcher-core.jar" "$name"
 }
 
 # ---------------------------------------------------------------- Windows 安装包
@@ -243,7 +243,7 @@ verify_setup() {
     fi
 
     local entry jre lic ps1
-    entry="$(find "$d" -iname 'forgotten-melody*.exe' -o -iname 'forgotten-melody*.cmd' | head -1)"
+    entry="$(find "$d" -iname 'unfinished-strings*.exe' -o -iname 'unfinished-strings*.cmd' | head -1)"
     lic="$(find "$d" -name 'NOTICE' -o -name 'LICENSE' | head -1)"
     ps1="$(find "$d" -name 'install-java.ps1' | head -1)"
     jre="$(find "$d" -ipath '*jre*' -name 'java.exe' | head -1)"
@@ -400,7 +400,7 @@ for f in "$DIR"/*.tar.gz;       do verify_tarball "$f"; done
 for f in "$DIR"/*.AppImage;     do verify_appimage "$f"; done
 for f in "$DIR"/*-setup.exe;    do verify_setup "$f"; done
 for f in "$DIR"/*-portable.exe; do verify_setup "$f"; done
-for f in "$DIR"/forgotten-melody-*.jar; do verify_part_jar "$f"; done
+for f in "$DIR"/unfinished-strings-*.jar; do verify_part_jar "$f"; done
 for f in "$DIR"/mc_download-*; do verify_part_native "$f"; done
 
 printf '\n\033[1m结果：通过 %d 项，失败 %d 项\033[0m\n' "$PASS" "$FAIL"

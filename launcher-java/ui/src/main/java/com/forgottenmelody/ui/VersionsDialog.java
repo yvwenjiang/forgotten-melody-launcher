@@ -575,33 +575,22 @@ public final class VersionsDialog extends JDialog {
         if (id == null || busy) {
             return;
         }
-        File dir = new File(new File(gameDir, "versions"), id);
-        if (!dir.isDirectory()) {
-            scanInstalled(null);
+        if (getOwner() instanceof MainFrame && ((MainFrame) getOwner()).isGameRunning()) {
+            statusLabel.setText("请先结束游戏");
             return;
         }
-        if (deleteTree(dir)) {
-            changed = true;
-            selectedVersion = null;
-            statusLabel.setText("已删除：" + id);
-            scanInstalled(null);
-        } else {
-            new MessageDialog(this, "删除失败",
-                    "无法删除目录（可能仍被游戏占用）：" + dir.getAbsolutePath(), true)
-                    .setVisible(true);
-        }
-    }
-
-    private static boolean deleteTree(File file) {
-        File[] children = file.listFiles();
-        if (children != null) {
-            for (File child : children) {
-                if (!deleteTree(child)) {
-                    return false;
-                }
+        if (!ConfirmDialog.ask(this, "移除版本", "将版本「" + id + "」移到可恢复的归档目录，不删除存档。", "移除")) return;
+        try {
+            File archive = com.forgottenmelody.mc.VersionArchive.remove(gameDir, id);
+            if (archive != null) {
+                changed = true;
+                selectedVersion = null;
+                statusLabel.setText("已归档：" + archive.getAbsolutePath());
             }
+            scanInstalled(null);
+        } catch (java.io.IOException e) {
+            new MessageDialog(this, "归档失败", e.getMessage(), true).setVisible(true);
         }
-        return file.delete();
     }
 
     // ---------------------------------------------------------------- 在线版本 / 加载器

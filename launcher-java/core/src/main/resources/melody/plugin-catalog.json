@@ -1,0 +1,40 @@
+{
+  "plugins": [
+    {
+      "id": "example-ai-diag",
+      "name": "示例：本地 AI 报错分析",
+      "version": "1.0.0",
+      "description": "把启动器的规则诊断交给本地模型（Ollama / llama.cpp / LM Studio）继续分析；不联网、只走回环地址",
+      "url": "https://github.com/yvwenjiang/forgotten-melody-plugins/releases/download/examples-v1.0.0/example-ai-diag-1.0.0.zip",
+      "size": 4327,
+      "sha256": "a160df0e4f4d8ccfcc6604552ecbc59b1cd54e52f938fecb73ce6be3d5b616c9"
+    },
+    {
+      "id": "example-h5",
+      "name": "示例：H5 现代启动面板",
+      "version": "1.0.0",
+      "description": "用 HTML/CSS/JS 写界面的插件：Python 起本地 HTTP 服务，浏览器打开即用；页面通过插件调用启动器核心",
+      "url": "https://github.com/yvwenjiang/forgotten-melody-plugins/releases/download/examples-v1.0.0/example-h5-1.0.0.zip",
+      "size": 11028,
+      "sha256": "c32f5d006bb066bf5a02e83c150702c38799848440d6dc83a82f33472a258c11"
+    },
+    {
+      "id": "example-logic",
+      "name": "示例：启动提醒",
+      "version": "1.0.0",
+      "description": "纯逻辑插件示例：订阅启动事件，统计启动次数并写进插件数据目录",
+      "url": "https://github.com/yvwenjiang/forgotten-melody-plugins/releases/download/examples-v1.0.0/example-logic-1.0.0.zip",
+      "size": 1810,
+      "sha256": "2e7c1b6cc3463c5cd8d7c4cfb0880ac639d78def1481d964f6103190f3588d75"
+    },
+    {
+      "id": "example-ui",
+      "name": "示例：模组浏览窗口",
+      "version": "1.0.0",
+      "description": "PySide6 窗口插件示例；没装 PySide6 时自动退回纯文本模式",
+      "url": "https://github.com/yvwenjiang/forgotten-melody-plugins/releases/download/examples-v1.0.0/example-ui-1.0.0.zip",
+      "size": 1557,
+      "sha256": "87a91c0de4766eb59ee82d9bf946574ab730db8013ec6578353c8a85215cc576"
+    }
+  ]
+}

@@ -226,7 +226,7 @@ for d in "$RES" "$EMPTY_RES"; do
     mkdir -p "$d/META-INF"
     cat > "$d/META-INF/build-info.properties" <<INFO
 # 由 scripts/build.sh 生成（开发/单文件构建）。正式发行包由 scripts/package.sh 生成。
-build.project=forgotten-melody
+build.project=unfinished-strings
 build.version=$L4J_VERSION
 build.channel=dev
 build.flavor=multi
@@ -315,16 +315,16 @@ if [[ "$DO_EXE" -eq 1 ]]; then
             -e "s|<productVersion>[^<]*</productVersion>|<productVersion>$L4J_VERSION.0</productVersion>|" \
             -e "s|<txtFileVersion>[^<]*</txtFileVersion>|<txtFileVersion>$L4J_VERSION</txtFileVersion>|" \
             -e "s|<txtProductVersion>[^<]*</txtProductVersion>|<txtProductVersion>$L4J_VERSION</txtProductVersion>|" \
-            -e "s|<outfile>忘却的旋律.exe</outfile>|<outfile>$DIST/windows/忘却的旋律.exe</outfile>|" \
+            -e "s|<outfile>unfinished-strings.exe</outfile>|<outfile>$DIST/windows/unfinished-strings.exe</outfile>|" \
             -e "s|<icon>build/mclauncher.ico</icon>|<icon>$EXE_ICON</icon>|" \
             -e "s|<manifest>build/launcher.manifest</manifest>|<manifest>$ROOT/scripts/launcher.manifest</manifest>|" \
             "$ROOT/scripts/launch4j-single.xml" > "$BUILD/launch4j-single.xml"
         java -cp "$L4J/launch4j.jar:$L4J/launch4j-core.jar:$L4J/lib/xstream.jar:$L4J/lib/xmlpull.jar:$L4J/lib/kxml2.jar" \
             net.sf.launch4j.Main "$BUILD/launch4j-single.xml" 2>&1 \
             | grep -E "Successfully created|BuilderException|ExecException|Error" || true
-        if [[ -f "$DIST/windows/忘却的旋律.exe" ]]; then
+        if [[ -f "$DIST/windows/unfinished-strings.exe" ]]; then
             # 发行文件不再带作者后缀；署名改由 EXE 版本信息与包元数据承载
-            echo "     -> dist/windows/忘却的旋律.exe"
+            echo "     -> dist/windows/unfinished-strings.exe"
         else
             echo "     !!! EXE 生成失败（见上面的 Launch4j 输出）"
         fi
@@ -339,10 +339,10 @@ echo "== 体积校验 =="
 size_of() { stat -c%s "$1" 2>/dev/null || stat -f%z "$1"; }
 WIN_TOTAL=0
 LINUX_TOTAL=0
-if [[ -f "$DIST/windows/忘却的旋律.exe" ]]; then
-    SZ=$(size_of "$DIST/windows/忘却的旋律.exe")
+if [[ -f "$DIST/windows/unfinished-strings.exe" ]]; then
+    SZ=$(size_of "$DIST/windows/unfinished-strings.exe")
     WIN_TOTAL=$((WIN_TOTAL + SZ))
-    printf "%-34s %10s B\n" "dist/windows/忘却的旋律.exe" "$SZ"
+    printf "%-34s %10s B\n" "dist/windows/unfinished-strings.exe" "$SZ"
 fi
 # 两个 JAR 是正式产物；launcher.jar 只是「两 blob 合一」的便捷包（java -jar 直接跑），
 # 不重复计入预算，否则会看起来凭空多出一份体积。

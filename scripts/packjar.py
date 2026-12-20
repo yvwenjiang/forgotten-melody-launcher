@@ -193,17 +193,21 @@ def main():
     core_classes, ui_classes = partition(packed)
     core_blob = build_blob(core_classes)
     ui_blob = build_blob(ui_classes)
-    resources = collect_resources(resources_dir)
+    resources = dict(collect_resources(resources_dir))
+    if blob_mode != "ui":
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        resources.update(collect_resources(os.path.join(root, "launcher-java/core/src/main/resources")))
+        with open(os.path.join(root, "plugins/plugin_ipc.py"), "rb") as sdk:
+            resources["melody/plugin_ipc.py"] = sdk.read()
 
     # 发行文件内部的署名（jar 清单是 UTF-8，中英文都能被 `unzip -p ... MANIFEST.MF` 看到）
     manifest = (
         "Manifest-Version: 1.0\r\n"
         f"Main-Class: {MAIN_CLASS}\r\n"
-        "Implementation-Title: Forgotten Melody Launcher "
-        "\u5fd8\u5374\u7684\u65cb\u5f8b\u542f\u52a8\u5668\uff08\u91cd\u5236\u7248\uff09\r\n"
+        "Implementation-Title: Unfinished Strings / 未尽之弦\r\n"
         f"Implementation-Version: {VERSION}\r\n"
         "Implementation-Vendor: yvwenjiang\r\n"
-        "Implementation-Vendor-Id: forgotten-melody\r\n"
+        "Implementation-Vendor-Id: unfinished-strings\r\n"
         # JDK 24+（JEP 472）对 System.loadLibrary 会打印「restricted method」警告；
         # 在清单里声明本 jar 允许原生访问（Java 8–23 会忽略这个属性），
         # 让 java -jar launcher.jar 与单 EXE 都不再刷这行警告。
@@ -234,7 +238,7 @@ def main():
             # 原生库同样预先压缩，运行时由 NativeCore 解到缓存目录。
             jar.writestr(f"native/{name}.deflate", packed, compress_type=zipfile.ZIP_STORED)
             print(f"native: {name} ({len(data)} B -> {len(packed)} B {native_method})")
-        for path, data in resources:
+        for path, data in resources.items():
             # 一律原样存入：单文件 EXE 由 Launch4j 整体再压一次，jar 内部再 deflate
             # 反而更大（实测 +8 KB）。网页文本资源的压缩在拿到资源之前就做好了：
             # 见 build.sh 里的 .gz 预处理与 WebServer.loadAsset。

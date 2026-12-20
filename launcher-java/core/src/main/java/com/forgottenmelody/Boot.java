@@ -63,6 +63,12 @@ public final class Boot {
                     .invoke(null, (Object) new String[]{args[1]});
             return;
         }
+        if (args.length >= 1 && "--install-plugin".equals(args[0])) {
+            Class<?> installer = Class.forName("com.forgottenmelody.api.FacadePlugins", true, effective);
+            installer.getMethod("main", String[].class).invoke(null,
+                    (Object) java.util.Arrays.copyOfRange(args, 1, args.length));
+            return;
+        }
         // 无头模式：boot --core-service，只开本地 JSON-RPC 服务，不建窗口
         if (args.length >= 1 && "--core-service".equals(args[0])) {
             // 只按名字找 CoreService（proguard.pro 有 keep）；它自己 new ConfigStore

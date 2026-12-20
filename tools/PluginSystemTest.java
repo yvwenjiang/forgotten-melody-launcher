@@ -23,16 +23,14 @@ import java.util.*;
 public class PluginSystemTest {
     static int pass, fail;
     public static void main(String[] a) throws Exception {
-        System.setProperty("user.home", "/tmp/plug-e2e");
-        File plugins = new File("/tmp/plug-e2e/plugins");
-        plugins.mkdirs();
-        File repo = new File(System.getProperty("melody.plugins", "plugins"));
-        copy(new File(repo, "example-logic-plugin"), new File(plugins, "example-logic-plugin"));
-        copy(new File(repo, "plugin_ipc.py"), new File(plugins, "plugin_ipc.py"));
+        File home = java.nio.file.Files.createTempDirectory(java.nio.file.Paths.get("build"), "logic-plugin-").toFile();
+        System.setProperty("melody.home", home.getAbsolutePath());
+        File plugins = new File(home, "plugins");
 
         ConfigStore config = new ConfigStore();
         Engine engine = new Engine(config);
         PluginSystem system = new PluginSystem(engine, plugins.getAbsolutePath(), "");
+        ExamplePluginFixture.install(system, "example-logic");
         System.out.println("Python: " + (system.python().isEmpty() ? PluginSystem.detectPython() : system.python()));
         int started = system.startAll("");
         List<PluginProcess> list = system.plugins();
@@ -76,18 +74,6 @@ public class PluginSystemTest {
         check(!system.isRunning(), "shutdown 后插件系统停止");
         System.out.println("\n通过 " + pass + " 项，失败 " + fail + " 项");
         System.exit(fail == 0 ? 0 : 1);
-    }
-
-    static void copy(File from, File to) throws Exception {
-        if (from.isDirectory()) {
-            to.mkdirs();
-            File[] children = from.listFiles();
-            if (children != null) for (File c : children) copy(c, new File(to, c.getName()));
-        } else {
-            to.getParentFile().mkdirs();
-            java.nio.file.Files.copy(from.toPath(), to.toPath(),
-                    java.nio.file.StandardCopyOption.REPLACE_EXISTING);
-        }
     }
 
     static long asLong(Object value) {

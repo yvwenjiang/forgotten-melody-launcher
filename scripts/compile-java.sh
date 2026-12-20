@@ -26,6 +26,8 @@ mkdir -p "$CORE_OUT" "$UI_OUT"
 
 # ---- 1) 业务：绝对不能看到界面源码 ----
 ( cd "$CORE_SRC" && javac "${JAVAC_ARGS[@]}" -d "$CORE_OUT" $(find . -name '*.java') )
+cp -r "$ROOT/launcher-java/core/src/main/resources/." "$CORE_OUT/"
+cp "$ROOT/plugins/plugin_ipc.py" "$CORE_OUT/melody/"
 
 # ---- 2) 界面：只以 core 的 class 为 classpath ----
 ( cd "$UI_SRC" && javac "${JAVAC_ARGS[@]}" -cp "$CORE_OUT" -d "$UI_OUT" $(find . -name '*.java') )

@@ -184,11 +184,27 @@ public final class FacadeContent {
         if (folder.isEmpty()) {
             return false;
         }
-        if (name == null || name.isEmpty() || !new File(name).getName().equals(name)) {
+        if (name == null || name.isEmpty() || name.endsWith(".") || name.endsWith(" ")
+                || name.matches(".*[/\\\\:\\p{Cntrl}].*")) return false;
+        if ("world".equals(k)) {
+            if (facade.running() || facade.launchBusy() || facade.task.isRunning()) return false;
+            try {
+                com.forgottenmelody.mc.VersionArchive.removeWorld(base, name);
+                return true;
+            } catch (java.io.IOException e2) {
+                throw new IllegalStateException("未能归档存档：" + e2.getMessage(), e2);
+            }
+        }
+        java.nio.file.Path parent = new File(base, folder).toPath().toAbsolutePath().normalize();
+        java.nio.file.Path target = parent.resolve(name);
+        try {
+            // 内容入口只删除普通文件，不递归进入目录或联接。
+            if (!parent.equals(parent.toRealPath()) || !java.nio.file.Files.isRegularFile(
+                    target, java.nio.file.LinkOption.NOFOLLOW_LINKS)) return false;
+            java.nio.file.Files.delete(target);
+        } catch (java.io.IOException e2) {
             return false;
         }
-        File target = new File(new File(base, folder), name);
-        FileOps.deleteTree(target);
         ContentIndex.forgetFile(useId, name);
         return true;
     }
@@ -196,7 +212,7 @@ public final class FacadeContent {
     // ------------------------------------------------------------------ 搜索
 
     public List<Object> search(Map<String, Object> body) {
-        String type = Facade.str(body.get("type"), "mod");
+        String type = normalizeType(Facade.str(body.get("type"), "mod"));
         String query = Facade.str(body.get("query"), "").trim();
         String source = Facade.str(body.get("source"), "modrinth");
         String id = Facade.str(body.get("id"), "");
@@ -213,7 +229,7 @@ public final class FacadeContent {
             List<Modrinth.Project> projects;
             if ("curseforge".equals(source)) {
                 projects = CurseForge.search(facade.config.getCurseForgeKey(), query, loader, mc,
-                        sort, offset, limit, CurseForge.classIdOf(normalizeType(type)));
+                        sort, offset, limit, CurseForge.classIdOf(type));
             } else {
                 Modrinth.Sort s = Modrinth.Sort.RELEVANCE;
                 for (Modrinth.Sort candidate : Modrinth.Sort.values()) {
@@ -221,21 +237,21 @@ public final class FacadeContent {
                         s = candidate;
                     }
                 }
-                projects = Modrinth.searchType(normalizeType(type), query, loader, mc, s, limit, offset);
+                projects = Modrinth.searchType(type, query, loader, mc, s, limit, offset);
             }
             List<Object> out = new ArrayList<Object>();
             for (Modrinth.Project p : projects) {
                 out.add(projectJson(p));
             }
-            // 搜索结果带上「已安装」：界面据此打标记，玩家不用点进去才发现装过
-            return ContentIndex.annotate(id, source, normalizeType(type), out,
-                    installedNames(id, normalizeType(type)));
+            // 搜索结果带上「已安装」：没有结果时无需枚举本地文件。
+            return out.isEmpty() ? out : ContentIndex.annotate(id, source, type, out,
+                    installedNames(id, type));
         } catch (Exception e) {
             throw new IllegalStateException("搜索失败：" + e.getMessage());
         }
     }
 
-    /** 这台实例里某类内容已经有哪些文件（「已安装」标记的兜底匹配用）。 */
+    /** 这台实例里某类内容已经有哪些文件（用于核对安装记录和匹配文件名）。 */
     private java.util.Set<String> installedNames(String id, String kind) {
         java.util.Set<String> out = new java.util.LinkedHashSet<String>();
         if ("modpack".equals(kind)) {

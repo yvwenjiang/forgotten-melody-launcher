@@ -264,7 +264,9 @@ public final class VersionIntegrity {
                 File instanceDir = record.instanceDir(gameDir, versionId);
                 int damaged = 0;
                 for (InstallRecord.Entry entry : record.files) {
+                    if (Modpack.protectedPackPath(entry.path)) continue;
                     File file = new File(instanceDir, entry.path.replace('/', File.separatorChar));
+                    if (!file.toPath().toAbsolutePath().normalize().startsWith(instanceDir.toPath().toAbsolutePath().normalize())) continue;
                     report.checked++;
                     boolean bad = !file.isFile() || (entry.size > 0 && file.length() != entry.size);
                     if (!bad && entry.sha1 != null && !entry.sha1.isEmpty()) {
@@ -312,10 +314,15 @@ public final class VersionIntegrity {
             if (file == null || !file.exists()) {
                 continue;
             }
-            if (file.isDirectory()) {
-                deleteTree(file);
-                removed++;
-                log(listener, "已移除目录：" + file.getAbsolutePath());
+            java.nio.file.Path path = file.toPath().toAbsolutePath().normalize();
+            try {
+                if (!java.nio.file.Files.isRegularFile(path, java.nio.file.LinkOption.NOFOLLOW_LINKS)
+                        || !path.equals(path.toRealPath())) {
+                    log(listener, "跳过目录、链接或重定向：" + path);
+                    continue;
+                }
+            } catch (IOException e) {
+                log(listener, "无法确认路径，保留原文件：" + path);
                 continue;
             }
             if (file.delete()) {
@@ -588,15 +595,6 @@ public final class VersionIntegrity {
         }
     }
 
-    private static void deleteTree(File file) {
-        File[] children = file.listFiles();
-        if (children != null) {
-            for (File child : children) {
-                deleteTree(child);
-            }
-        }
-        file.delete();
-    }
 
     private static String shortSha(String sha) {
         return sha.length() > 10 ? sha.substring(0, 10) + "…" : sha;

@@ -1,4 +1,4 @@
-未尽之弦 · Unfinished Strings（内部标识仍为 Forgotten Melody Launcher）
+未尽之弦 · Unfinished Strings
 Copyright (C) 2025 yvwenjiang 及贡献者
 
 本项目的代码**按目录分片授权**，不是一个许可覆盖全部：
@@ -40,6 +40,7 @@ GPL 部分只约束它自己那份代码的分发条件，LGPL 部分不受影�
 这些素材由**原版「忘却的旋律」的作者**创作，版权归原作者所有，
 **All rights reserved**。本项目只是为了让重制版的观感与原版保持一致而
 复用它们，**无权替原作者再授权**，因此它们不在 LGPL-3.0 的覆盖范围内。
+`docs/screenshots/retro.png` 展示了其中的原版背景，背景的授权状态不因截图而改变。
 
 这些图片以**明文**随源码与发行包一起分发，没有做任何封装或加密。
 （早期版本曾用 AES 容器包一层，但口令就写在源码里，既不构成技术保护，
