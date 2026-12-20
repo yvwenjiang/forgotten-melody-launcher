@@ -91,7 +91,7 @@ S.contentResults = [];
 // 设置页：详情区块的署名与仓库地址（MIT 署名义务要在分发物里可见），
 // 以及 Java 列表的「删除」只对启动器下载过的显示。
 S.state = Object.assign({}, S.state, {
-  version: '10.0.0', channel: '正式版',
+  version: '1.0.0', channel: '正式版',
   settings: { sources: [{ id: 'official', name: '官方' }] },
 });
 S.javaList = [

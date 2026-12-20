@@ -14,7 +14,7 @@ SRC="$ROOT/native-rust"
 
 VERSION="$(sed -n 's/.*LAUNCHER_VERSION = "\([^"]*\)".*/\1/p' \
     "$ROOT/launcher-java/core/src/main/java/com/forgottenmelody/mc/MinecraftLauncher.java")"
-[[ -n "$VERSION" ]] || VERSION="10.0.0"
+[[ -n "$VERSION" ]] || VERSION="1.0.0"
 
 WANT="${1:-all}"
 

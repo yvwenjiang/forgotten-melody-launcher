@@ -35,6 +35,15 @@
       "url": "https://github.com/yvwenjiang/forgotten-melody-plugins/releases/download/examples-v1.0.0/example-ui-1.0.0.zip",
       "size": 1557,
       "sha256": "87a91c0de4766eb59ee82d9bf946574ab730db8013ec6578353c8a85215cc576"
+    },
+    {
+      "id": "terracotta-play",
+      "name": "陶瓦联机",
+      "version": "1.0.0",
+      "description": "以 melody.plugin_ui 向桌面、2014、Web、TUI 注册原生服务器簿页面和按钮，支持插件数据收藏与 TCP 可达性检查。",
+      "url": "https://github.com/yvwenjiang/forgotten-melody-plugins/releases/download/terracotta-play-v1.0.0/terracotta-play-1.0.0.zip",
+      "size": 3189,
+      "sha256": "38c104be68c3f3d5252b137d27a3b8696870980f6b0d14483133ff059370b81f"
     }
   ]
 }

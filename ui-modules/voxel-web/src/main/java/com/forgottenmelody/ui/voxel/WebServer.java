@@ -293,6 +293,13 @@ final class WebServer {
     private void get(HttpExchange exchange, String path) throws Exception {
         if ("/api/plugins".equals(path)) {
             json(exchange, 200, plugins.installed());
+        } else if ("/api/plugins/ui".equals(path)) {
+            Map<String, Object> response = new LinkedHashMap<String, Object>();
+            List<Object> items = new java.util.ArrayList<Object>();
+            items.addAll(com.forgottenmelody.api.FacadePlugins.uiItems("web"));
+            response.put("items", items);
+            response.put("count", Integer.valueOf(items.size()));
+            json(exchange, 200, response);
         } else if ("/api/plugins/catalog".equals(path)) {
             json(exchange, 200, list("items", plugins.catalog()));
         } else if ("/api/state".equals(path)) {
@@ -348,7 +355,11 @@ final class WebServer {
 
     private void post(HttpExchange exchange, String path, Map<String, Object> body)
             throws Exception {
-        if ("/api/plugins/manage".equals(path)) {
+        if ("/api/plugins/ui".equals(path)) {
+            boolean sent = com.forgottenmelody.api.FacadePlugins.activateUi("web",
+                    Json.str(body.get("plugin")), Json.str(body.get("id")));
+            json(exchange, sent ? 200 : 409, sent ? ok("已发送给插件") : error("插件操作已失效或正在忙"));
+        } else if ("/api/plugins/manage".equals(path)) {
             String id = Facade.str(body.get("id"), "");
             switch (Facade.str(body.get("action"), "")) {
                 case "install": plugins.installFromCatalog(id); break;

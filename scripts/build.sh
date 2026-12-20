@@ -190,7 +190,7 @@ echo "== [4/6] 打包两个 JAR（core + ui） =="
 # 版本号只有一个来源：MinecraftLauncher.LAUNCHER_VERSION
 L4J_VERSION="$(sed -n 's/.*LAUNCHER_VERSION = "\([^"]*\)".*/\1/p' \
     "$ROOT/launcher-java/core/src/main/java/com/forgottenmelody/mc/MinecraftLauncher.java")"
-[[ -n "$L4J_VERSION" ]] || L4J_VERSION="10.0.0"
+[[ -n "$L4J_VERSION" ]] || L4J_VERSION="1.0.0"
 
 RES="$BUILD/resources"
 rm -rf "$RES" && mkdir -p "$RES"

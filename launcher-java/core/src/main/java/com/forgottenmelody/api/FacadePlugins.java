@@ -64,6 +64,23 @@ public final class FacadePlugins {
         return system;
     }
 
+    public static List<Map<String, Object>> uiItems(String target) {
+        List<Map<String, Object>> items = new ArrayList<>();
+        PluginSystem active = Bootstrap.plugins();
+        if (active != null)
+            for (PluginProcess plugin : active.plugins()) items.addAll(plugin.uiItems(target));
+        return items;
+    }
+
+    /** Only a host adapter can dispatch to another process; never registered on JSON-RPC. */
+    public static boolean activateUi(String target, String owner, String id) {
+        PluginSystem active = Bootstrap.plugins();
+        if (active != null)
+            for (PluginProcess plugin : active.plugins())
+                if (owner.equals(plugin.manifest().id) && plugin.activateUi(target, id)) return true;
+        return false;
+    }
+
     public File catalogFile() {
         return new File(Paths.root(), "plugin-catalog.json");
     }

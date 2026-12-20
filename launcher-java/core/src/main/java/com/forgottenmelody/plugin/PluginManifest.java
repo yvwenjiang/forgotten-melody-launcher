@@ -38,6 +38,7 @@ public final class PluginManifest {
     public String entry = "main.py";
     public String uiType = "none";
     public String windowTitle = "";
+    public boolean uiSdk;
     public final Set<String> capabilities = new LinkedHashSet<String>();
     public String description = "";
     /** 解析失败原因；null 表示清单合法。 */
@@ -57,6 +58,8 @@ public final class PluginManifest {
             manifest.coreApiVersion = Json.str(root.get("core_api_version"), ">=1.0.0 <2.0.0");
             manifest.entry = Json.str(root.get("entry"), "main.py");
             manifest.description = Json.str(root.get("description"), "");
+            manifest.uiSdk = Json.list(root.get("sdk_modules")) != null
+                    && Json.list(root.get("sdk_modules")).contains("plugin_ui");
             Map<String, Object> ui = Json.obj(root.get("ui"));
             if (ui != null) {
                 manifest.uiType = Json.str(ui.get("type"), "none");

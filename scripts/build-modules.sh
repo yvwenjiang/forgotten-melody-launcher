@@ -12,7 +12,7 @@ CORE_CLASSES="$(cd "$(dirname "${1:-$ROOT/build/classes-core}")" && pwd)/$(basen
 OUT_DIR="${2:-$ROOT/dist/modules}"
 VERSION="$(sed -n 's/.*LAUNCHER_VERSION = "\([^"]*\)".*/\1/p' \
     "$ROOT/launcher-java/core/src/main/java/com/forgottenmelody/mc/MinecraftLauncher.java")"
-[[ -n "$VERSION" ]] || VERSION="10.0.0"
+[[ -n "$VERSION" ]] || VERSION="1.0.0"
 
 # voxel-web 的品牌标记由 tools/GenBrand.java 生成（自有美术，属 LGPL）。
 # 兜一层：这两个文件被清掉过，缺了会让网页显示破图。

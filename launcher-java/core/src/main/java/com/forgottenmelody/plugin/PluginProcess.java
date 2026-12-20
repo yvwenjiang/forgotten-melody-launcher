@@ -56,6 +56,25 @@ public final class PluginProcess {
 
     private static final int LOG_LIMIT = 200;
     private static File sharedSdk;
+    private static File sharedUiSdk;
+
+    private static synchronized File sharedUiSdk() throws IOException {
+        if (sharedUiSdk != null) return sharedUiSdk;
+        java.nio.file.Path folder = java.nio.file.Files.createTempDirectory("melody-plugin-ui-sdk-");
+        folder.toFile().deleteOnExit();
+        java.nio.file.Path pkg = java.nio.file.Files.createDirectory(folder.resolve("melody"));
+        pkg.toFile().deleteOnExit();
+        for (String name : new String[]{"__init__.py", "plugin_ui.py"}) {
+            try (InputStream in = PluginProcess.class.getResourceAsStream("/melody/" + name)) {
+                if (in == null) throw new IOException("缺少 Python UI SDK：" + name);
+                java.nio.file.Path file = pkg.resolve(name);
+                file.toFile().deleteOnExit();
+                java.nio.file.Files.copy(in, file);
+            }
+        }
+        sharedUiSdk = folder.toFile();
+        return sharedUiSdk;
+    }
 
     private static synchronized File sharedSdk() throws IOException {
         if (sharedSdk != null) return sharedSdk;
@@ -75,6 +94,14 @@ public final class PluginProcess {
     private final File dir;
     private final PluginStore store;
     private final Dispatcher dispatcher;
+    private final PluginUiRegistry ui = new PluginUiRegistry();
+    private final java.util.concurrent.ThreadPoolExecutor uiActions =
+            new java.util.concurrent.ThreadPoolExecutor(1, 1, 0, TimeUnit.SECONDS,
+                    new java.util.concurrent.ArrayBlockingQueue<Runnable>(8), task -> {
+                        Thread thread = new Thread(task, "plugin-ui-action");
+                        thread.setDaemon(true);
+                        return thread;
+                    });
     private final List<String> log = java.util.Collections.synchronizedList(new ArrayList<String>());
     private final AtomicLong requestId = new AtomicLong(1);
     private final CountDownLatch initialized = new CountDownLatch(1);
@@ -124,6 +151,26 @@ public final class PluginProcess {
         return state == State.RUNNING;
     }
 
+    public List<Map<String, Object>> uiItems(String target) {
+        return running() && !stopping ? ui.list(target) : java.util.Collections.emptyList();
+    }
+
+    public boolean activateUi(String target, String id) {
+        if (!running() || stopping || !ui.permitsButton(target, id)) return false;
+        Map<String, Object> event = new LinkedHashMap<String, Object>();
+        event.put("id", id);
+        event.put("target", target);
+        try {
+            uiActions.execute(() -> {
+                if (running() && !stopping && ui.permitsButton(target, id))
+                    send(Dispatcher.notification("plugin.ui.action", event));
+            });
+            return true;
+        } catch (java.util.concurrent.RejectedExecutionException e) {
+            return false;
+        }
+    }
+
     /** 最近若干条日志（UI 展示）。 */
     public List<String> logLines() {
         synchronized (log) {
@@ -167,6 +214,12 @@ public final class PluginProcess {
                         + (previous == null || previous.isEmpty() ? "" : File.pathSeparator + previous));
                 env.put("PYTHONDONTWRITEBYTECODE", "1");
             }
+            if (manifest.uiSdk) {
+                String previous = env.get("PYTHONPATH");
+                env.put("PYTHONPATH", sharedUiSdk().getAbsolutePath()
+                        + (previous == null || previous.isEmpty() ? "" : File.pathSeparator + previous));
+                env.put("PYTHONDONTWRITEBYTECODE", "1");
+            }
             env.put("MELODY_PLUGIN_ID", manifest.id);
             env.put("MELODY_PLUGIN_DIR", dir.getAbsolutePath());
             env.put("MELODY_DATA_DIR", store.dir().getAbsolutePath());
@@ -185,6 +238,13 @@ public final class PluginProcess {
             out = new BufferedOutputStream(process.getOutputStream());
 
             engine.registerOn(dispatcher, store);
+            if (manifest.uiSdk) {
+                dispatcher.register("plugin.ui.register", params -> ui.register(manifest.id, params));
+                dispatcher.register("plugin.ui.unregister", params -> {
+                    ui.remove(Json.str(params.get("id")));
+                    return java.util.Collections.singletonMap("ok", true);
+                });
+            }
             engine.addListener(dispatcher);
             engine.addPusher(pusher);
 
@@ -232,6 +292,7 @@ public final class PluginProcess {
     /** 优雅关闭：发 shutdown，等 10 秒，再强杀。 */
     public void stop(long timeoutMs) {
         stopping = true;
+        uiActions.shutdownNow();
         try {
             if (process != null && process.isAlive()) {
                 try {
@@ -385,6 +446,8 @@ public final class PluginProcess {
                     error = "插件进程已退出";
                     log("进程退出（" + error + "）");
                 }
+                ui.clear();
+                uiActions.shutdownNow();
                 initialized.countDown();
             }
         }

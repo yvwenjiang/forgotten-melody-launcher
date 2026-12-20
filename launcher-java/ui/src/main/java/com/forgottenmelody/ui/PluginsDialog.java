@@ -152,6 +152,10 @@ public final class PluginsDialog extends JDialog {
         pythonButton.addActionListener(e -> installPython());
         pythonRow.add(pythonLabel);
         pythonRow.add(pythonButton);
+        JButton contributions = Skin.button("插件界面…", false);
+        contributions.addActionListener(e -> PluginUiDialog.open(this,
+                owner instanceof RetroFrame ? "retro" : "desktop"));
+        pythonRow.add(contributions);
         sub.add(pythonRow);
         head.add(sub, BorderLayout.SOUTH);
         root.add(head, BorderLayout.NORTH);

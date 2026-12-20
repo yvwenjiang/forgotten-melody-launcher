@@ -163,7 +163,7 @@ verify_rpm() {
     [[ -f "$d/root/usr/share/unfinished-strings/launcher-core.jar" ]] \
         && ok "$name：payload 解出 $count 个文件，含 launcher-core.jar" \
         || bad "$name：payload 里没有 launcher-core.jar"
-    local id="${name%-10.0.0*}"
+    local id="${name%-1.0.0*}"
     run_script_check "$d/root/usr/bin/$id" "$name"
     probe_core "$d/root/usr/share/unfinished-strings/launcher-core.jar" "$name"
 }

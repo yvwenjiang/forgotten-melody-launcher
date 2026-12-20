@@ -43,7 +43,7 @@ final class App {
 
     private enum View {
         HOME("启动"), VERSIONS("版本"), CONTENT("内容"), ACCOUNTS("账号"),
-        SETTINGS("设置"), PLUGINS("插件管理与商店"), LOGS("日志"), HELP("帮助");
+        SETTINGS("设置"), PLUGINS("插件管理与商店"), PLUGIN_UI("插件界面"), LOGS("日志"), HELP("帮助");
 
         final String label;
 
@@ -75,6 +75,9 @@ final class App {
     private boolean pluginSystemEnabled;
     private String pluginDirectory = "";
     private List<Object> pluginRows = java.util.Collections.emptyList();
+    private List<Map<String, Object>> pluginUiRows = java.util.Collections.emptyList();
+    private int pluginUiCursor;
+    private String pluginUiText = "";
     private volatile String pluginResult;
     private boolean pluginBusy;
     private Runnable pluginAction;
@@ -306,6 +309,9 @@ final class App {
                 break;
             case PLUGINS:
                 drawPlugins();
+                break;
+            case PLUGIN_UI:
+                drawPluginUi();
                 break;
             case SETTINGS:
                 drawSettings();
@@ -714,11 +720,53 @@ final class App {
         }
     }
 
+    private void refreshPluginUi() {
+        pluginUiRows = com.forgottenmelody.api.FacadePlugins.uiItems("tui");
+        pluginUiCursor = Math.max(0, Math.min(pluginUiCursor, pluginUiRows.size() - 1));
+    }
+
+    private void drawPluginUi() {
+        int x = contentX + 2, y = contentY + 1, w = Math.max(1, contentW - 4);
+        textAt(x, y, "插件界面", w, theme.accent(), true);
+        textAt(x, y + 1, "Enter 打开页面或执行按钮 · r 刷新 · Esc 返回", w, theme.text(), false);
+        if (!pluginUiText.isEmpty()) {
+            String[] lines = pluginUiText.split("\\n", -1);
+            for (int i = 0; i < lines.length && y + 3 + i < contentY + contentH; i++)
+                textAt(x, y + 3 + i, lines[i], w, theme.textBright(), false);
+        } else {
+            int capacity = Math.max(0, contentH - 5);
+            int first = Math.max(0, pluginUiCursor - Math.max(0, capacity - 1));
+            for (int i = first; i < Math.min(first + capacity, pluginUiRows.size()); i++) {
+                Map<String, Object> item = pluginUiRows.get(i);
+                String label = item.get("plugin") + " · " + item.get("title");
+                textAt(x, y + 3 + i - first, (i == pluginUiCursor ? "> " : "  ") + label,
+                        w, i == pluginUiCursor ? theme.accent() : theme.text(), i == pluginUiCursor);
+            }
+            if (pluginUiRows.isEmpty()) textAt(x, y + 3, "没有已注册的插件界面", w, theme.textDim(), false);
+        }
+    }
+
+    private void pluginUiKey(String key) {
+        if ("esc".equals(key)) { view = View.PLUGINS; pluginUiText = ""; return; }
+        if ("r".equals(key)) { refreshPluginUi(); return; }
+        if ("up".equals(key)) pluginUiCursor = Math.max(0, pluginUiCursor - 1);
+        else if ("down".equals(key)) pluginUiCursor = Math.max(0, Math.min(pluginUiRows.size() - 1, pluginUiCursor + 1));
+        else if ("enter".equals(key) && !pluginUiRows.isEmpty()) {
+            Map<String, Object> item = pluginUiRows.get(pluginUiCursor);
+            if ("page".equals(item.get("type"))) pluginUiText = String.valueOf(item.get("text"));
+            else {
+                boolean sent = com.forgottenmelody.api.FacadePlugins.activateUi("tui",
+                        String.valueOf(item.get("plugin")), String.valueOf(item.get("id")));
+                toast(sent ? "已发送给插件" : "插件操作已失效或正在忙");
+            }
+        }
+    }
+
     private void drawPlugins() {
         int x = contentX + 2, y = contentY + 1, w = Math.max(1, contentW - 4);
         textAt(x, y, pluginStore ? "插件商店" : "已安装 · 系统" + (pluginSystemEnabled ? "启用" : "停用"), w, theme.accent(), true);
         textAt(x, y + 1, "Tab 切换 · Enter " + (pluginStore ? "安装" : "启用/禁用") + " · Delete 卸载", w, theme.text(), false);
-        textAt(x, y + 2, "s 切换系统 · i 本地安装 · r 刷新", w, theme.text(), false);
+        textAt(x, y + 2, "s 切换系统 · i 本地安装 · u 插件界面 · r 刷新", w, theme.text(), false);
         textAt(x, y + 3, pluginBusy ? "正在处理…" : "仅启用可信插件：它以当前用户权限运行。", w, theme.textDim(), false);
         if (!pluginStore && !pluginDirectory.isEmpty()) {
             textAt(x, y + 4, "扫描目录：" + pluginDirectory, w, theme.textDim(), false);
@@ -761,6 +809,10 @@ final class App {
             pluginStore = !pluginStore;
             pluginCursor = 0;
             refreshPlugins();
+        } else if ("u".equals(key)) {
+            view = View.PLUGIN_UI;
+            pluginUiText = "";
+            refreshPluginUi();
         } else if ("r".equals(key)) refreshPlugins();
         else if ("up".equals(key)) pluginCursor = Math.max(0, pluginCursor - 1);
         else if ("down".equals(key)) pluginCursor = Math.max(0, Math.min(pluginRows.size() - 1, pluginCursor + 1));
@@ -1300,6 +1352,10 @@ final class App {
         if ("6".equals(key)) {
             view = View.PLUGINS;
             refreshPlugins();
+            return;
+        }
+        if (view == View.PLUGIN_UI) {
+            pluginUiKey(key);
             return;
         }
         if (view == View.PLUGINS && !"q".equals(key)) {

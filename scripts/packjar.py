@@ -156,7 +156,7 @@ def read_version():
                     return line.split('"')[1]
     except OSError:
         pass
-    return "10.0.0"
+    return "1.0.0"
 
 
 VERSION = read_version()

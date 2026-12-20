@@ -577,12 +577,25 @@ function fmtNum(n) {
 function renderPlugins() {
   const store = S.pluginTab === 'store';
   const installed = (S.plugins && S.plugins.items) || [];
+  if (S.pluginTab === 'ui') {
+    return `<div class="card"><h2>插件界面</h2>
+      <button class="btn" data-act="pluginTab" data-tab="manage">返回插件管理</button>
+      <button class="btn" data-act="pluginReload">刷新</button>
+      ${S.pluginError ? `<p>${esc(S.pluginError)}</p>` : ''}
+      ${(S.pluginUi || []).map((item) => item.type === 'page'
+        ? `<details class="result"><summary>${esc(item.plugin)} · ${esc(item.title)}</summary>
+            <div style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(item.text)}</div></details>`
+        : `<div class="result"><b>${esc(item.plugin)}</b> <button class="btn" data-act="pluginUi"
+            data-plugin="${esc(item.plugin)}" data-id="${esc(item.id)}">${esc(item.title)}</button></div>`).join('')
+        || '<p>没有已注册的插件界面</p>'}</div>`;
+  }
   const rows = store ? S.pluginCatalog : installed;
   const button = (label, action, id) => `<button class="btn sm" data-act="pluginManage"
     data-operation="${action}" data-id="${esc(id || '')}" ${S.pluginBusy ? 'disabled' : ''}>${label}</button>`;
   return `<div class="card"><h2>插件</h2><div class="flex">
     <button class="btn" data-act="pluginTab" data-tab="manage">插件管理</button>
     <button class="btn" data-act="pluginTab" data-tab="store">插件商店</button>
+    <button class="btn" data-act="pluginTab" data-tab="ui">插件界面</button>
     <button class="btn" data-act="pluginReload" ${S.pluginBusy ? 'disabled' : ''}>刷新</button>
     </div><p class="muted">仅启用可信插件：Python 插件以当前用户权限运行，不是沙箱。</p>
     ${!store && S.plugins && S.plugins.directory ? `<p class="muted">扫描目录：<code>${esc(S.plugins.directory)}</code></p>` : ''}
@@ -613,6 +626,11 @@ async function loadPlugins(action, id) {
     const installed = await api('/api/plugins');
     if (installed.ok === false) throw new Error(installed.message || '读取插件失败');
     S.plugins = installed;
+    if (S.pluginTab === 'ui') {
+      const ui = await api('/api/plugins/ui');
+      if (ui.ok === false) throw new Error(ui.error || '读取插件界面失败');
+      S.pluginUi = ui.items || [];
+    }
     if (S.pluginTab === 'store') {
       S.pluginCatalog = [];
       const catalog = await api('/api/plugins/catalog');
@@ -1065,6 +1083,19 @@ async function doAction(name, el) {
     case 'pluginReload':
       await loadPlugins();
       return;
+    case 'pluginUi': {
+      if (el.disabled) return;
+      el.disabled = true;
+      try {
+        const response = await api('/api/plugins/ui', { plugin: el.dataset.plugin, id: el.dataset.id });
+        toast(response.message || response.error || '已发送给插件', response.ok !== false);
+      } catch (error) {
+        toast(error.message, false);
+      } finally {
+        el.disabled = false;
+      }
+      return;
+    }
     case 'pluginManage': {
       const action = el.dataset.operation;
       if (action === 'enable' && !window.confirm('仅启用可信插件。它将以当前用户权限运行。继续？')) return;
