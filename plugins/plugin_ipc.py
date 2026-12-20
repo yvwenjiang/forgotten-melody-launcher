@@ -66,6 +66,7 @@ class PluginIPC:
         self._ready = threading.Event()
         #: 收到 initialize 后的回调，签名 ``on_initialize(params: dict)``
         self.on_initialize = None
+        self.on_ui_action = None
 
     # ------------------------------------------------------------ 帧
 
@@ -102,11 +103,15 @@ class PluginIPC:
         with self._lock:
             request_id = self._next_id
             self._next_id += 1
-        self._write_frame(json.dumps({
-            "jsonrpc": "2.0", "id": request_id, "method": method, "params": params or {},
-        }, ensure_ascii=False))
         event = threading.Event()
         self._responses[request_id] = [event, None]
+        try:
+            self._write_frame(json.dumps({
+                "jsonrpc": "2.0", "id": request_id, "method": method, "params": params or {},
+            }, ensure_ascii=False))
+        except Exception:
+            self._responses.pop(request_id, None)
+            raise
         if not event.wait(timeout):
             self._responses.pop(request_id, None)
             raise PluginError(-32000, "调用超时：%s" % method)
@@ -133,10 +138,18 @@ class PluginIPC:
 
     def _dispatch(self, payload):
         method = payload.get("method") or ""
+        if method == "plugin.ui.action":
+            if self.on_ui_action is not None:
+                self.on_ui_action(payload.get("params") or {})
+            return
         if method == "event.emit":
             params = payload.get("params") or {}
             event_type = params.get("type", "")
             data = params.get("data") or {}
+            if event_type == "plugin.ui.action":
+                if self.on_ui_action is not None:
+                    self.on_ui_action(data)
+                return
             # 事件回调必须放到独立线程：handler 里常常还要 call() 宿主
             # （diagnose.digest / instance.get …），而 call() 的响应正是由
             # 当前读线程分发的——原地调用会自己等自己，直接死锁。
