@@ -237,7 +237,7 @@ pub extern "system" fn Java_com_forgottenmelody_download_NativeCore_nativeInstal
     }
 }
 
-/// 批量下载：`{"concurrency":16,"verify":true,"files":[{"url","fallback","dest","size","sha1","name"}]}`
+/// 批量下载：`{"concurrency":16,"verify":true,"files":[{"url","fallback","dest","size","sha1","sha256","name"}]}`
 ///
 /// 供 Java 侧 `BulkDownload`（模组 / 加载器运行库 / 整合包）使用：走的是与版本安装
 /// 同一套下载器（多连接分段 + 镜像回退 + 断点续传 + 严格校验），比纯 Java 快很多。
@@ -312,6 +312,7 @@ fn parse_batch(cfg: &Value) -> Result<Vec<crate::install::BatchItem>, String> {
             dest: std::path::PathBuf::from(dest),
             size: file.i64_or("size", 0),
             sha1: file.str_or("sha1", ""),
+            sha256: file.str_or("sha256", ""),
             name: file.str_or("name", ""),
         });
     }

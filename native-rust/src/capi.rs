@@ -131,7 +131,7 @@ pub unsafe extern "C" fn mcx_manifest(
 
 /// 批量下载（与 Java 的 `BulkDownload` 等价，供独立调用者使用）。
 ///
-/// `config_json`：`{"concurrency":16,"verify":true,"files":[{"url","fallback","dest","size","sha1","name"}]}`
+/// `config_json`：`{"concurrency":16,"verify":true,"files":[{"url","fallback","dest","size","sha1","sha256","name"}]}`
 #[no_mangle]
 pub unsafe extern "C" fn mcx_download_batch(
     config_json: *const c_char,
@@ -159,6 +159,7 @@ pub unsafe extern "C" fn mcx_download_batch(
             dest: PathBuf::from(dest),
             size: file.i64_or("size", 0),
             sha1: file.str_or("sha1", ""),
+            sha256: file.str_or("sha256", ""),
             name: file.str_or("name", ""),
         });
     }

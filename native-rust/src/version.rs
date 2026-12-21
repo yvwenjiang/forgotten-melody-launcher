@@ -154,6 +154,7 @@ pub struct Download {
     pub path: String,
     pub url: String,
     pub sha1: String,
+    pub sha256: String,
     pub size: i64,
 }
 
@@ -500,6 +501,7 @@ fn parse_download(v: &Value) -> Option<Download> {
         path: v.str_or("path", ""),
         url: url.to_string(),
         sha1: v.str_or("sha1", ""),
+        sha256: v.str_or("sha256", ""),
         size: v.i64_or("size", 0),
     })
 }

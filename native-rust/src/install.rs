@@ -19,6 +19,7 @@
 use crate::http::Http;
 use crate::json::Value;
 use crate::sha1;
+use crate::sha256;
 use crate::version::{Download, Platform, SourceConfig, Version};
 use std::collections::BTreeMap;
 use std::fs;
@@ -86,6 +87,7 @@ struct Task {
     dest: PathBuf,
     size: i64,
     sha1: Option<String>,
+    sha256: Option<String>,
     mirror: String,
     official: String,
 }
@@ -98,6 +100,7 @@ pub struct BatchItem {
     pub dest: PathBuf,
     pub size: i64,
     pub sha1: String,
+    pub sha256: String,
     pub name: String,
 }
 
@@ -134,6 +137,11 @@ pub fn download_batch(
                 None
             } else {
                 Some(item.sha1)
+            },
+            sha256: if item.sha256.is_empty() {
+                None
+            } else {
+                Some(item.sha256)
             },
             mirror: if item.url.is_empty() {
                 item.fallback.clone()
@@ -342,8 +350,9 @@ pub fn install(opts: &InstallOptions, rep: &dyn Reporter) -> Result<InstallResul
             let dest = lib_dir.join(path);
             let entry_size = entry.as_ref().map(|d| d.size).unwrap_or(0);
             let entry_sha1 = entry.as_ref().map(|d| d.sha1.clone()).unwrap_or_default();
-            push_task_raw(&mut tasks, dest.clone(), entry_size, entry_sha1, mirror, official,
-                lib.name.clone());
+            let entry_sha256 = entry.as_ref().map(|d| d.sha256.clone()).unwrap_or_default();
+            push_task_raw(&mut tasks, dest.clone(), entry_size, entry_sha1, entry_sha256,
+                mirror, official, lib.name.clone());
             native_jars.push(dest);
             // 旧版库有时还声明一个占位主构件（如 lwjgl-platform 的 22 字节 jar），
             // 官方启动器会下载它；补上以免完整性校验把正常安装判成损坏。
@@ -366,7 +375,8 @@ pub fn install(opts: &InstallOptions, rep: &dyn Reporter) -> Result<InstallResul
                     };
                     if !main_official.is_empty() {
                         push_task_raw(&mut tasks, lib_dir.join(main_path), artifact.size,
-                            artifact.sha1.clone(), main_mirror, main_official, lib.name.clone());
+                            artifact.sha1.clone(), artifact.sha256.clone(), main_mirror,
+                            main_official, lib.name.clone());
                     }
                 }
             }
@@ -382,6 +392,7 @@ pub fn install(opts: &InstallOptions, rep: &dyn Reporter) -> Result<InstallResul
             let dest = lib_dir.join(path);
             push_task_raw(&mut tasks, dest.clone(), artifact.as_ref().map(|d| d.size).unwrap_or(0),
                 artifact.as_ref().map(|d| d.sha1.clone()).unwrap_or_default(),
+                artifact.as_ref().map(|d| d.sha256.clone()).unwrap_or_default(),
                 lib.maven_url(Some(&classifier), &opts.source).unwrap_or_default(),
                 lib.maven_url(Some(&classifier), &SourceConfig::official()).unwrap_or_default(),
                 lib.name.clone());
@@ -405,6 +416,7 @@ pub fn install(opts: &InstallOptions, rep: &dyn Reporter) -> Result<InstallResul
             };
             push_task_raw(&mut tasks, dest.clone(), artifact.as_ref().map(|d| d.size).unwrap_or(0),
                 artifact.as_ref().map(|d| d.sha1.clone()).unwrap_or_default(),
+                artifact.as_ref().map(|d| d.sha256.clone()).unwrap_or_default(),
                 mirror, official, lib.name.clone());
             classpath.push(dest);
         }
@@ -441,7 +453,8 @@ pub fn install(opts: &InstallOptions, rep: &dyn Reporter) -> Result<InstallResul
                     rel
                 );
                 let mirror = opts.source.rewrite(&official);
-                push_task_raw(&mut object_tasks, dest, *size, hash.clone(), mirror, official, key.clone());
+                push_task_raw(&mut object_tasks, dest, *size, hash.clone(), String::new(),
+                    mirror, official, key.clone());
             }
             rep.log(&format!("资源对象 {} 个", object_tasks.len()));
             let assets_stats = download_all(object_tasks, opts, rep)?;
@@ -652,6 +665,7 @@ fn push_task(
         dest,
         download.size,
         download.sha1.clone(),
+        download.sha256.clone(),
         opts.source.rewrite(&download.url),
         download.url.clone(),
         name.to_string(),
@@ -663,6 +677,7 @@ fn push_task_raw(
     dest: PathBuf,
     size: i64,
     sha1: String,
+    sha256: String,
     mirror: String,
     official: String,
     name: String,
@@ -675,6 +690,7 @@ fn push_task_raw(
         dest,
         size,
         sha1: if sha1.is_empty() { None } else { Some(sha1) },
+        sha256: if sha256.is_empty() { None } else { Some(sha256) },
         mirror: if mirror.is_empty() { official.clone() } else { mirror },
         official,
     });
@@ -694,12 +710,11 @@ fn up_to_date(task: &Task) -> bool {
     if task.size > 0 {
         return true;
     }
-    // 大小未知时按 SHA-1 判断完整性（避免每次启动重算全部资源对象的散列）。
-    match &task.sha1 {
-        Some(expected) => sha1::file_sha1(&task.dest)
-            .map(|actual| actual.eq_ignore_ascii_case(expected))
-            .unwrap_or(false),
-        None => meta.len() > 0,
+    // 大小未知时按声明的散列判断完整性（避免每次启动重算全部资源对象的散列）。
+    if task.sha1.is_some() || task.sha256.is_some() {
+        verify_hashes(&task.dest, task.sha1.as_ref(), task.sha256.as_ref()).is_ok()
+    } else {
+        meta.len() > 0
     }
 }
 
@@ -773,9 +788,9 @@ pub struct Stats {
     pub failed: Vec<String>,
 }
 
-/// 已校验文件的进程内缓存（路径, 大小, mtime）→ 通过，避免同一轮重复算 SHA-1。
-fn hash_cache() -> &'static Mutex<std::collections::HashSet<(PathBuf, u64, u64)>> {
-    static CACHE: std::sync::OnceLock<Mutex<std::collections::HashSet<(PathBuf, u64, u64)>>> =
+/// 已校验文件的进程内缓存（路径, 大小, mtime, 期望散列）→ 通过，避免同一轮重复算散列。
+fn hash_cache() -> &'static Mutex<std::collections::HashSet<(PathBuf, u64, u64, String)>> {
+    static CACHE: std::sync::OnceLock<Mutex<std::collections::HashSet<(PathBuf, u64, u64, String)>>> =
         std::sync::OnceLock::new();
     CACHE.get_or_init(|| Mutex::new(std::collections::HashSet::new()))
 }
@@ -791,8 +806,27 @@ fn file_stamp(path: &Path) -> Option<(u64, u64)> {
     Some((meta.len(), mtime))
 }
 
-/// 文件是否已经正确（大小 + 可选 SHA-1，带进程内缓存）。
-fn file_ok(path: &Path, size: i64, sha1: Option<&String>, strict: bool) -> bool {
+/// 按声明校验文件（可同时包含 SHA-1 与 SHA-256）。
+fn verify_hashes(path: &Path, sha1: Option<&String>, sha256: Option<&String>) -> Result<(), String> {
+    if let Some(expected) = sha1 {
+        match sha1::file_sha1(path) {
+            Some(actual) if actual.eq_ignore_ascii_case(expected) => {}
+            Some(actual) => return Err(format!("SHA-1 校验失败：期望 {expected} 实际 {actual}")),
+            None => return Err("SHA-1 计算失败".to_string()),
+        }
+    }
+    if let Some(expected) = sha256 {
+        match sha256::file_sha256(path) {
+            Some(actual) if actual.eq_ignore_ascii_case(expected) => {}
+            Some(actual) => return Err(format!("SHA-256 校验失败：期望 {expected} 实际 {actual}")),
+            None => return Err("SHA-256 计算失败".to_string()),
+        }
+    }
+    Ok(())
+}
+
+/// 文件是否已经正确（大小 + 可选 SHA-1/SHA-256，带进程内缓存）。
+fn file_ok(path: &Path, size: i64, sha1: Option<&String>, sha256: Option<&String>, strict: bool) -> bool {
     let Some((len, mtime)) = file_stamp(path) else {
         return false;
     };
@@ -802,21 +836,28 @@ fn file_ok(path: &Path, size: i64, sha1: Option<&String>, strict: bool) -> bool 
     if size > 0 && len != size as u64 {
         return false;
     }
-    let Some(expected) = sha1 else {
+    if sha1.is_none() && sha256.is_none() {
         return true;
-    };
+    }
     if !strict {
         return true;
     }
-    let key = (path.to_path_buf(), len, mtime);
+    let key = (
+        path.to_path_buf(),
+        len,
+        mtime,
+        format!(
+            "{}|{}",
+            sha1.map(|s| s.as_str()).unwrap_or(""),
+            sha256.map(|s| s.as_str()).unwrap_or("")
+        ),
+    );
     if let Ok(guard) = hash_cache().lock() {
         if guard.contains(&key) {
             return true;
         }
     }
-    let ok = sha1::file_sha1(path)
-        .map(|actual| actual.eq_ignore_ascii_case(expected))
-        .unwrap_or(false);
+    let ok = verify_hashes(path, sha1, sha256).is_ok();
     if ok {
         if let Ok(mut guard) = hash_cache().lock() {
             if guard.len() > 200_000 {
@@ -845,11 +886,8 @@ fn copy_from_reuse(task: &Task, game_dir: &Path, reuse_dirs: &[PathBuf]) -> bool
             continue;
         }
         // 命中也要严格校验，避免把别人装坏的文件复制过来
-        if let Some(expected) = &task.sha1 {
-            match sha1::file_sha1(&candidate) {
-                Some(actual) if actual.eq_ignore_ascii_case(expected) => {}
-                _ => continue,
-            }
+        if verify_hashes(&candidate, task.sha1.as_ref(), task.sha256.as_ref()).is_err() {
+            continue;
         }
         if let Some(parent) = task.dest.parent() {
             let _ = fs::create_dir_all(parent);
@@ -875,7 +913,7 @@ fn download_all(
     let mut pending: Vec<Task> = Vec::new();
     for task in tasks {
         // 已存在：严格模式下重新算 SHA-1（防止「大小对但内容坏」）
-        if file_ok(&task.dest, task.size, task.sha1.as_ref(), strict) {
+        if file_ok(&task.dest, task.size, task.sha1.as_ref(), task.sha256.as_ref(), strict) {
             stats.verified += 1;
             continue;
         }
@@ -1023,7 +1061,7 @@ fn download_all(
     }
     // 严格校验：每个计划内的文件都再确认一次（复用/已存在的也包含在内）。
     for task in queue.iter() {
-        if !file_ok(&task.dest, task.size, task.sha1.as_ref(), true) {
+        if !file_ok(&task.dest, task.size, task.sha1.as_ref(), task.sha256.as_ref(), true) {
             stats.failed.push(task.name.clone());
         } else {
             stats.verified += 1;
@@ -1262,18 +1300,9 @@ fn fetch_segmented(
         return Err("分段下载不完整".to_string());
     }
     if verify_sha1 {
-        if let Some(expected) = &task.sha1 {
-            match sha1::file_sha1(&part) {
-                Some(actual) if actual.eq_ignore_ascii_case(expected) => {}
-                Some(actual) => {
-                    let _ = fs::remove_file(&part);
-                    return Err(format!("SHA-1 校验失败：期望 {expected} 实际 {actual}"));
-                }
-                None => {
-                    let _ = fs::remove_file(&part);
-                    return Err("SHA-1 计算失败".to_string());
-                }
-            }
+        if let Err(message) = verify_hashes(&part, task.sha1.as_ref(), task.sha256.as_ref()) {
+            let _ = fs::remove_file(&part);
+            return Err(message);
         }
     }
     if task.dest.exists() {
@@ -1506,25 +1535,10 @@ fn stream_to_file(
         return Err(format!("大小不符：期望 {} 实际 {}（{url}）", task.size, written));
     }
     if verify_sha1 {
-        let Some(expected) = &task.sha1 else {
-            if task.dest.exists() {
-                let _ = fs::remove_file(&task.dest);
-            }
-            return fs::rename(&part, &task.dest)
-                .map_err(|e| format!("重命名失败：{e}"));
-        };
-        match sha1::file_sha1(&part) {
-            Some(actual) if actual.eq_ignore_ascii_case(expected) => {}
-            Some(actual) => {
-                let _ = fs::remove_file(&part);
-                done.fetch_sub(written, Ordering::SeqCst);
-                return Err(format!("SHA-1 校验失败：期望 {expected} 实际 {actual}"));
-            }
-            None => {
-                let _ = fs::remove_file(&part);
-                done.fetch_sub(written, Ordering::SeqCst);
-                return Err("SHA-1 计算失败".to_string());
-            }
+        if let Err(message) = verify_hashes(&part, task.sha1.as_ref(), task.sha256.as_ref()) {
+            let _ = fs::remove_file(&part);
+            done.fetch_sub(written, Ordering::SeqCst);
+            return Err(message);
         }
     }
     if task.dest.exists() {
@@ -1558,5 +1572,22 @@ mod range_tests {
         assert_eq!(parse_content_range("bytes 0-0/12345"), Some(12345));
         assert_eq!(parse_content_range("bytes */12345"), Some(12345));
         assert_eq!(parse_content_range("bytes 0-0/*"), None);
+    }
+
+    #[test]
+    fn sha256_hash_is_verified_together_with_sha1() {
+        let mut path = std::env::temp_dir();
+        path.push(format!("mcx-sha256-test-{}", std::process::id()));
+        fs::write(&path, b"abc").unwrap();
+        let sha1 = "a9993e364706816aba3e25717850c26c9cd0d89d".to_string();
+        let sha256 = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+            .to_string();
+        assert!(verify_hashes(&path, Some(&sha1), Some(&sha256)).is_ok());
+        let bad = "0000000000000000000000000000000000000000000000000000000000000000"
+            .to_string();
+        assert!(verify_hashes(&path, Some(&sha1), Some(&bad)).is_err());
+        assert!(file_ok(&path, 3, Some(&sha1), Some(&sha256), true));
+        assert!(!file_ok(&path, 3, Some(&sha1), Some(&bad), true));
+        let _ = fs::remove_file(&path);
     }
 }

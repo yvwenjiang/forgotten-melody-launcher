@@ -332,7 +332,7 @@ public final class BulkDownload {
                             if (gate != null) gate.finish(totalForProgress);
                             return items.size();
                         }
-                        // Rust 当前校验 SHA-1；若条目还要求 SHA-256，Java 再严格检查，
+                        // Rust 已同时校验 SHA-1/SHA-256；Java 再复核一次，
                         // 未通过者交给 HTTP 回退链路重取。
                     }
                     if (result != null && result.contains("已取消")) {

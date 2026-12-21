@@ -32,6 +32,7 @@ pub mod json;
 pub mod loaders;
 mod jni_core;
 mod sha1;
+mod sha256;
 pub mod version;
 pub mod versions;
 
