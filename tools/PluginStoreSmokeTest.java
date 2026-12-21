@@ -21,7 +21,7 @@ public final class PluginStoreSmokeTest {
         FacadePlugins store = new FacadePlugins(config);
         String id = "example-logic";
         try {
-            check(store.catalog().size() == 4, "four built-in entries");
+            check(store.catalog().size() >= 4, "at least four entries");
             store.installFromCatalog(id);
             check(Boolean.TRUE.equals(row(store).get("disabled")), "new plugin disabled");
             check(!Files.exists(home.resolve("installed/plugin_ipc.py")), "no per-directory SDK copy");

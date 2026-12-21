@@ -301,7 +301,8 @@ final class WebServer {
             response.put("count", Integer.valueOf(items.size()));
             json(exchange, 200, response);
         } else if ("/api/plugins/catalog".equals(path)) {
-            json(exchange, 200, list("items", plugins.catalog()));
+            boolean refresh = "1".equals(query(exchange, "refresh"));
+            json(exchange, 200, list("items", plugins.catalog(refresh)));
         } else if ("/api/state".equals(path)) {
             json(exchange, 200, facade.state());
         } else if ("/api/versions/remote".equals(path)) {

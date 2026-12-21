@@ -10,6 +10,7 @@ import com.forgottenmelody.core.Bootstrap;
 import com.forgottenmelody.mc.Paths;
 import com.forgottenmelody.plugin.PluginManifest;
 import com.forgottenmelody.plugin.PluginProcess;
+import com.forgottenmelody.plugin.PluginRepository;
 import com.forgottenmelody.plugin.PluginSystem;
 import com.forgottenmelody.util.Json;
 
@@ -97,6 +98,8 @@ public final class FacadePlugins {
             PluginManifest manifest = plugin.manifest();
             PluginProcess live = running.get(plugin.dir());
             Map<String, Object> item = summary(manifest.id, manifest.name, manifest.version, manifest.description);
+            item.put("language", manifest.language);
+            item.put("mainClass", manifest.mainClass);
             item.put("disabled", system.isDisabled(manifest.id));
             item.put("state", live == null ? "STOPPED" : live.state().name());
             item.put("error", live != null && !live.error().isEmpty() ? live.error() : manifest.problem);
@@ -150,19 +153,80 @@ public final class FacadePlugins {
     }
 
     public List<Object> catalog() throws IOException {
+        return catalog(false);
+    }
+
+    /**
+     * 插件商店列表：优先自动扫描插件库（支持镜像），扫描失败时回退到本地/内置目录。
+     */
+    public List<Object> catalog(boolean refresh) throws IOException {
+        try {
+            Map<String, PluginRepository.ScannedPlugin> scanned =
+                    PluginRepository.scan(config, refresh);
+            List<Object> out = new ArrayList<Object>();
+            for (PluginRepository.ScannedPlugin plugin : scanned.values()) {
+                out.add(new LinkedHashMap<String, Object>(plugin.meta));
+            }
+            java.util.Collections.sort(out, new java.util.Comparator<Object>() {
+                @Override
+                public int compare(Object a, Object b) {
+                    Map<String, Object> ma = Json.obj(a);
+                    Map<String, Object> mb = Json.obj(b);
+                    String ia = ma == null ? "" : Json.str(ma.get("id"));
+                    String ib = mb == null ? "" : Json.str(mb.get("id"));
+                    return ia.compareTo(ib);
+                }
+            });
+            return out;
+        } catch (IOException scanError) {
+            try {
+                return legacyCatalog();
+            } catch (IOException localError) {
+                localError.addSuppressed(scanError);
+                throw localError;
+            }
+        }
+    }
+
+    private List<Object> legacyCatalog() throws IOException {
         List<Object> out = new ArrayList<Object>();
         for (Map<String, Object> row : entries().values()) {
             Map<String, Object> item = summary(Json.str(row.get("id")), Json.str(row.get("name")),
                     Json.str(row.get("version")), Json.str(row.get("description")));
             item.put("url", Json.str(row.get("url")));
+            item.put("language", Json.str(row.get("language"), "python"));
+            item.put("source", "catalog");
             out.add(item);
         }
         return out;
     }
 
     public void installFromCatalog(String id) throws Exception {
+        IOException scanError = null;
+        Map<String, PluginRepository.ScannedPlugin> scanned = null;
+        try {
+            scanned = PluginRepository.scan(config, false);
+        } catch (IOException e) {
+            scanError = e;
+        }
+        if (scanned != null && scanned.containsKey(id)) {
+            PluginRepository.ScannedPlugin plugin = scanned.get(id);
+            File zip = File.createTempFile("melody-plugin-repo-", ".zip");
+            try {
+                PluginRepository.writeZip(plugin, zip);
+                synchronized (this) {
+                    manager().installDisabled(zip, id, plugin.version);
+                }
+            } finally {
+                Files.deleteIfExists(zip.toPath());
+            }
+            return;
+        }
         Map<String, Object> row = entries().get(id);
-        if (row == null) throw new IOException("目录中没有插件：" + id);
+        if (row == null) {
+            if (scanError != null) throw scanError;
+            throw new IOException("目录中没有插件：" + id);
+        }
         String url = Json.str(row.get("url"));
         String version = Json.str(row.get("version"));
         String sha = Json.str(row.get("sha256"));
@@ -214,45 +278,79 @@ public final class FacadePlugins {
         return out;
     }
 
-    private static void download(String url, File target, long size, String sha) throws Exception {
-        URI uri = URI.create(url);
-        HttpURLConnection conn = connect(uri);
-        long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(45);
-        try {
-            int status = conn.getResponseCode();
-            if (status == 302 && "github.com".equals(uri.getHost()) && uri.getPort() == -1
-                    && uri.getPath().startsWith("/yvwenjiang/forgotten-melody-plugins/releases/download/")) {
-                String location = conn.getHeaderField("Location");
-                URI asset = location == null ? null : URI.create(location);
-                if (asset == null || !"https".equals(asset.getScheme()) || asset.getUserInfo() != null
-                        || asset.getPort() != -1 || !"release-assets.githubusercontent.com".equals(asset.getHost())) {
-                    throw new IOException("无效的插件发布资产地址");
-                }
-                conn.disconnect();
-                conn = connect(asset);
-                status = conn.getResponseCode();
+    private void download(String url, File target, long size, String sha) throws Exception {
+        List<String> candidates = PluginRepository.expandMirrors(config, url);
+        Exception last = null;
+        for (String candidate : candidates) {
+            Files.deleteIfExists(target.toPath());
+            try {
+                downloadSingle(candidate, target, size, sha);
+                return;
+            } catch (Exception e) {
+                last = e;
+                Files.deleteIfExists(target.toPath());
             }
-            if (status != 200) throw new IOException("插件下载失败：HTTP " + status);
+        }
+        throw last == null ? new IOException("没有可用的插件下载源") : last;
+    }
+
+    private static void downloadSingle(String url, File target, long size, String sha)
+            throws Exception {
+        InputStream in = null;
+        OutputStream out = null;
+        HttpURLConnection conn = null;
+        try {
+            URI current = URI.create(url);
+            int status = -1;
+            for (int hop = 0; hop < 4; hop++) {
+                if (!PluginRepository.isAllowedUrl(current.toString())) {
+                    throw new IOException("插件下载地址不允许：" + current);
+                }
+                conn = connect(current);
+                status = conn.getResponseCode();
+                if (status == 301 || status == 302 || status == 303 || status == 307
+                        || status == 308) {
+                    String location = conn.getHeaderField("Location");
+                    conn.disconnect();
+                    conn = null;
+                    if (location == null || location.trim().isEmpty()) {
+                        throw new IOException("插件下载重定向缺少 Location");
+                    }
+                    current = current.resolve(location.trim());
+                    continue;
+                }
+                break;
+            }
+            if (conn == null || status != 200) {
+                throw new IOException("插件下载失败：HTTP " + status);
+            }
             MessageDigest digest = MessageDigest.getInstance("SHA-256");
             long total = 0;
-            try (InputStream in = conn.getInputStream(); OutputStream out = Files.newOutputStream(target.toPath())) {
-                byte[] buffer = new byte[8192];
-                int n;
-                while ((n = in.read(buffer)) != -1) {
-                    total += n;
-                    if (total > size || System.nanoTime() > deadline) throw new IOException("插件下载超出大小或时间限制");
-                    digest.update(buffer, 0, n);
-                    out.write(buffer, 0, n);
+            long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(45);
+            in = conn.getInputStream();
+            out = Files.newOutputStream(target.toPath());
+            byte[] buffer = new byte[8192];
+            int n;
+            while ((n = in.read(buffer)) != -1) {
+                total += n;
+                if (total > size || System.nanoTime() > deadline) {
+                    throw new IOException("插件下载超出大小或时间限制");
                 }
+                digest.update(buffer, 0, n);
+                out.write(buffer, 0, n);
             }
             StringBuilder hex = new StringBuilder();
             for (byte b : digest.digest()) {
                 hex.append(Character.forDigit((b >>> 4) & 15, 16));
                 hex.append(Character.forDigit(b & 15, 16));
             }
-            if (total != size || !sha.equalsIgnoreCase(hex.toString())) throw new IOException("插件压缩包校验失败");
+            if (total != size || !sha.equalsIgnoreCase(hex.toString())) {
+                throw new IOException("插件压缩包校验失败");
+            }
         } finally {
-            conn.disconnect();
+            if (in != null) try { in.close(); } catch (IOException ignored) { }
+            if (out != null) try { out.close(); } catch (IOException ignored) { }
+            if (conn != null) conn.disconnect();
         }
     }
 

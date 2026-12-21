@@ -599,23 +599,23 @@ function renderPlugins() {
     <button class="btn" data-act="pluginTab" data-tab="store">插件商店</button>
     <button class="btn" data-act="pluginTab" data-tab="ui">插件界面</button>
     <button class="btn" data-act="pluginReload" ${S.pluginBusy ? 'disabled' : ''}>刷新</button>
-    </div><p class="muted">仅启用可信插件：Python 插件以当前用户权限运行，不是沙箱。</p>
+    </div><p class="muted">仅启用可信插件：Python 插件运行独立进程；Java 插件与启动器同 JVM，均不是安全沙箱。</p>
     ${!store && S.plugins && S.plugins.directory ? `<p class="muted">扫描目录：<code>${esc(S.plugins.directory)}</code></p>` : ''}
     ${!store && S.plugins ? button(S.plugins.enabled ? '停用插件系统' : '启动插件系统',
       S.plugins.enabled ? 'system-off' : 'system-on') : ''}
     ${S.pluginBusy ? '<p>处理中…</p>' : ''}
     ${S.pluginError ? `<p>${esc(S.pluginError)}</p>` : ''}
-    ${!rows.length && !S.pluginBusy ? `<p>${store ? '没有可用条目。请在启动器数据目录配置 plugin-catalog.json。' : '尚未安装插件。可在商店安装，或把插件放入本机插件目录后刷新。'}</p>` : ''}
-    ${rows.map((p) => `<div class="result"><b>${esc(p.name)} · ${esc(p.version)}</b>
+    ${!rows.length && !S.pluginBusy ? `<p>${store ? '插件库扫描失败或暂无条目；可在设置中配置插件库/镜像源后重试。' : '尚未安装插件。可在商店安装，或把插件放入本机插件目录后刷新。'}</p>` : ''}
+    ${rows.map((p) => `<div class="result"><b>${esc(p.name)} · ${esc(p.version)} ${p.language === 'java' ? '<span class="muted">[Java]</span>' : '<span class="muted">[Python]</span>'}</b>
       <p>${esc(p.description || '')}</p>
-      ${store ? `<p class="muted">${esc(p.url)}</p>${installed.some((entry) => entry.id === p.id)
+      ${store ? `<p class="muted">${esc(p.repoSource || p.url || '')}</p>${installed.some((entry) => entry.id === p.id)
         ? '已安装' : button('安装（默认禁用）', 'install', p.id)}`
         : `<p>${esc(p.disabled ? '已禁用' : p.state)} ${esc(p.error || '')} · ${esc((p.capabilities || []).join(', '))}</p>
           ${button(p.disabled ? '启用' : '禁用', p.disabled ? 'enable' : 'disable', p.id)} ${button('卸载', 'delete', p.id)}`}
       </div>`).join('')}</div>`;
 }
 
-async function loadPlugins(action, id) {
+async function loadPlugins(action, id, refreshCatalog) {
   if (S.pluginBusy) return;
   S.pluginBusy = true;
   S.pluginError = '';
@@ -635,7 +635,7 @@ async function loadPlugins(action, id) {
     }
     if (S.pluginTab === 'store') {
       S.pluginCatalog = [];
-      const catalog = await api('/api/plugins/catalog');
+      const catalog = await api('/api/plugins/catalog' + (refreshCatalog ? '?refresh=1' : ''));
       if (catalog.ok === false) throw new Error(catalog.message || '读取目录失败');
       S.pluginCatalog = catalog.items || [];
     }
@@ -1083,7 +1083,7 @@ async function doAction(name, el) {
       await loadPlugins();
       return;
     case 'pluginReload':
-      await loadPlugins();
+      await loadPlugins(null, null, true);
       return;
     case 'pluginUi': {
       if (el.disabled) return;

@@ -87,6 +87,7 @@ public final class PluginsDialog extends JDialog {
             StringBuilder sb = new StringBuilder();
             sb.append(m.valid() ? m.name : m.name + "（清单有问题）");
             sb.append("　v").append(m.version);
+            sb.append(m.javaPlugin() ? "　[Java]" : "　[Python]");
             sb.append("　").append(stateLabel(plugin));
             if (!m.valid()) {
                 sb.append("　").append(m.problem);
@@ -319,7 +320,11 @@ public final class PluginsDialog extends JDialog {
         PluginManifest manifest = row.plugin.manifest();
         StringBuilder sb = new StringBuilder();
         sb.append("id: ").append(manifest.id).append("　版本: ").append(manifest.version)
+                .append("　语言: ").append(manifest.language)
                 .append("　入口: ").append(manifest.entry).append('\n');
+        if (manifest.javaPlugin()) {
+            sb.append("主类: ").append(manifest.mainClass).append('\n');
+        }
         sb.append("界面: ").append(manifest.uiType);
         if (!manifest.windowTitle.isEmpty()) {
             sb.append("（").append(manifest.windowTitle).append("）");
@@ -393,41 +398,53 @@ public final class PluginsDialog extends JDialog {
 
     private void openStore() {
         final com.forgottenmelody.api.FacadePlugins plugins = pluginManager;
-        try {
-            List<Object> entries = plugins.catalog();
-            if (entries.isEmpty()) {
-                status.setText("商店暂无插件");
-                return;
+        status.setText("正在扫描插件库（支持镜像站）…");
+        new javax.swing.SwingWorker<List<Object>, Void>() {
+            @Override protected List<Object> doInBackground() throws Exception {
+                return plugins.catalog(true);
             }
-            String[] labels = new String[entries.size()];
-            for (int i = 0; i < labels.length; i++) {
-                java.util.Map<String, Object> item = com.forgottenmelody.util.Json.obj(entries.get(i));
-                labels[i] = item.get("name") + " · " + item.get("version") + " (" + item.get("id") + ")";
-            }
-            javax.swing.JComboBox<String> choices = new javax.swing.JComboBox<String>(labels);
-            if (javax.swing.JOptionPane.showConfirmDialog(this, new Object[]{choices,
-                    "下载后默认禁用。启用插件会以当前用户权限运行 Python 代码。"},
-                    "插件商店", javax.swing.JOptionPane.OK_CANCEL_OPTION) != javax.swing.JOptionPane.OK_OPTION) return;
-            String id = String.valueOf(com.forgottenmelody.util.Json.obj(entries.get(choices.getSelectedIndex())).get("id"));
-            status.setText("正在下载 " + id);
-            new javax.swing.SwingWorker<Void, Void>() {
-                @Override protected Void doInBackground() throws Exception {
-                    plugins.installFromCatalog(id);
-                    return null;
-                }
-                @Override protected void done() {
-                    try {
-                        get();
-                        refresh();
-                        status.setText("已安装（默认禁用）：" + id);
-                    } catch (Exception e) {
-                        status.setText("安装失败：" + (e.getCause() == null ? e.getMessage() : e.getCause().getMessage()));
+            @Override protected void done() {
+                try {
+                    List<Object> entries = get();
+                    if (entries.isEmpty()) {
+                        status.setText("商店暂无插件");
+                        return;
                     }
+                    status.setText("插件库扫描完成，共 " + entries.size() + " 个插件");
+                    String[] labels = new String[entries.size()];
+                    for (int i = 0; i < labels.length; i++) {
+                        java.util.Map<String, Object> item = com.forgottenmelody.util.Json.obj(entries.get(i));
+                        String lang = "java".equals(item.get("language")) ? "[Java] " : "[Python] ";
+                        labels[i] = lang + item.get("name") + " · " + item.get("version")
+                                + " (" + item.get("id") + ")";
+                    }
+                    javax.swing.JComboBox<String> choices = new javax.swing.JComboBox<String>(labels);
+                    if (javax.swing.JOptionPane.showConfirmDialog(PluginsDialog.this, new Object[]{choices,
+                            "下载后默认禁用。Python 插件运行独立子进程；Java 插件与启动器同 JVM，不是安全沙箱。"},
+                            "插件商店", javax.swing.JOptionPane.OK_CANCEL_OPTION) != javax.swing.JOptionPane.OK_OPTION) return;
+                    String id = String.valueOf(com.forgottenmelody.util.Json.obj(
+                            entries.get(choices.getSelectedIndex())).get("id"));
+                    status.setText("正在下载 " + id);
+                    new javax.swing.SwingWorker<Void, Void>() {
+                        @Override protected Void doInBackground() throws Exception {
+                            plugins.installFromCatalog(id);
+                            return null;
+                        }
+                        @Override protected void done() {
+                            try {
+                                get();
+                                refresh();
+                                status.setText("已安装（默认禁用）：" + id);
+                            } catch (Exception e) {
+                                status.setText("安装失败：" + (e.getCause() == null ? e.getMessage() : e.getCause().getMessage()));
+                            }
+                        }
+                    }.execute();
+                } catch (Exception e) {
+                    status.setText("读取商店失败：" + (e.getCause() == null ? e.getMessage() : e.getCause().getMessage()));
                 }
-            }.execute();
-        } catch (Exception e) {
-            status.setText("读取商店失败：" + e.getMessage());
-        }
+            }
+        }.execute();
     }
 
     private void installPlugin() {

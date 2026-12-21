@@ -33,7 +33,7 @@ javac --release 8 -nowarn -encoding UTF-8 -cp "$CLASSES" -d "$TOOLS" \
     tools/UiModuleTest.java tools/ContentServiceTest.java tools/NetworkSecurityTest.java \
     tools/CoreAuthTest.java tools/AppearanceTest.java tools/WebWindowTest.java tools/PathsTest.java tools/UiModeTest.java tools/NewPluginsTest.java tools/WebFontTest.java tools/VoxelPluginTest.java \
     tools/ContentFilesTest.java tools/ContentDownloadTest.java tools/ContentIndexTest.java \
-    tools/InstancePacksPluginSmokeTest.java
+    tools/InstancePacksPluginSmokeTest.java tools/PluginStoreScanTest.java
 
 if [[ "$WHAT" == "all" || "$WHAT" == "core" ]]; then
     rm -rf /tmp/plugin-test-home-core /tmp/plugin-test-home-plugin
@@ -109,6 +109,8 @@ if [[ "$WHAT" == "all" || "$WHAT" == "plugin" ]]; then
         java "${fixture_args[@]}" -cp "$TOOLS:$CLASSES" AiPluginTest
         echo "== 整合包与实例快照插件（snapshot / modpack transfer 端到端） =="
         java -cp "$TOOLS:$CLASSES" InstancePacksPluginSmokeTest
+        echo "== 插件商店自动扫描插件库 / 镜像站 / Java 插件 =="
+        java -cp "$TOOLS:$CLASSES" PluginStoreScanTest
     else
         echo "     没有 Python，跳过（插件本身不影响启动器运行）"
     fi

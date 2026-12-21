@@ -767,7 +767,7 @@ final class App {
         textAt(x, y, pluginStore ? "插件商店" : "已安装 · 系统" + (pluginSystemEnabled ? "启用" : "停用"), w, theme.accent(), true);
         textAt(x, y + 1, "Tab 切换 · Enter " + (pluginStore ? "安装" : "启用/禁用") + " · Delete 卸载", w, theme.text(), false);
         textAt(x, y + 2, "s 切换系统 · i 本地安装 · u 插件界面 · r 刷新", w, theme.text(), false);
-        textAt(x, y + 3, pluginBusy ? "正在处理…" : "仅启用可信插件：它以当前用户权限运行。", w, theme.textDim(), false);
+        textAt(x, y + 3, pluginBusy ? "正在处理…" : "仅启用可信插件：Java 插件与启动器同 JVM，不是沙箱。", w, theme.textDim(), false);
         if (!pluginStore && !pluginDirectory.isEmpty()) {
             textAt(x, y + 4, "扫描目录：" + pluginDirectory, w, theme.textDim(), false);
         }
@@ -776,7 +776,8 @@ final class App {
         for (int i = first; i < Math.min(first + capacity, pluginRows.size()); i++) {
             Map<String, Object> item = com.forgottenmelody.util.Json.obj(pluginRows.get(i));
             String state = pluginStore ? "" : Boolean.TRUE.equals(item.get("disabled")) ? " · 禁用" : " · " + item.get("state");
-            textAt(x, y + 5 + i - first, (i == pluginCursor ? "> " : "  ") + item.get("name") + " · " + item.get("version") + state,
+            String lang = "java".equals(item.get("language")) ? " [Java]" : "";
+            textAt(x, y + 5 + i - first, (i == pluginCursor ? "> " : "  ") + item.get("name") + " · " + item.get("version") + lang + state,
                     w, i == pluginCursor ? theme.accent() : theme.text(), i == pluginCursor);
         }
     }

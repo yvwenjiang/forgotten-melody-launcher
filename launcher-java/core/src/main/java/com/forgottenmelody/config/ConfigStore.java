@@ -428,6 +428,35 @@ public final class ConfigStore {
         put(SEC_LAUNCHER, "plugin_system_python", path == null ? "" : path.trim());
     }
 
+    /** 插件商店自动扫描的插件库仓库（GitHub 仓库地址、owner/repo 或 ZIP 地址）。 */
+    public String getPluginStoreRepo() {
+        return get(SEC_LAUNCHER, "plugin_store_repo",
+                "https://github.com/yvwenjiang/forgotten-melody-plugins");
+    }
+
+    public void setPluginStoreRepo(String repo) {
+        put(SEC_LAUNCHER, "plugin_store_repo", repo == null ? "" : repo.trim());
+    }
+
+    /** 插件库分支，默认 main。 */
+    public String getPluginStoreBranch() {
+        return get(SEC_LAUNCHER, "plugin_store_branch", "main");
+    }
+
+    public void setPluginStoreBranch(String branch) {
+        put(SEC_LAUNCHER, "plugin_store_branch",
+                branch == null || branch.trim().isEmpty() ? "main" : branch.trim());
+    }
+
+    /** 插件库/下载镜像前缀，多个用逗号分隔；留空使用内置镜像列表，填 none 只用官方源。 */
+    public String getPluginStoreMirrors() {
+        return get(SEC_LAUNCHER, "plugin_store_mirrors", "");
+    }
+
+    public void setPluginStoreMirrors(String mirrors) {
+        put(SEC_LAUNCHER, "plugin_store_mirrors", mirrors == null ? "" : mirrors.trim());
+    }
+
     public String getCurseForgeBase() {
         return get(SEC_LAUNCHER, "curseforge_base", "");
     }
