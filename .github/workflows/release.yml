@@ -46,12 +46,12 @@ jobs:
           targets: x86_64-unknown-linux-gnu
           components: rust-src
 
-      - name: Install build tools
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y zopfli zip
+      - name: Install compression tools
+        run: bash scripts/get-zopfli.sh
 
       - name: Build Linux jars and modules
+        env:
+          FM_SKIP_SIZE_CHECK: '1'
         run: |
           ./scripts/build.sh --no-exe
           test -f dist/linux/launcher-core.jar

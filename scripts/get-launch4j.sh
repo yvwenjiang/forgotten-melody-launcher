@@ -53,7 +53,20 @@ WORK_JAR="$DEST/$WORKDIR"
 if [[ ! -d "$DEST/head" ]]; then
     fetch "net/sf/launch4j/launch4j/$VER/$WORKDIR" "$WORK_JAR"
     TMP="$(mktemp -d)"
-    (cd "$TMP" && unzip -q "$WORK_JAR")
+    if command -v unzip >/dev/null 2>&1; then
+        (cd "$TMP" && unzip -q "$WORK_JAR")
+    elif command -v python3 >/dev/null 2>&1; then
+        python3 - "$WORK_JAR" "$TMP" <<'PY'
+import sys
+import zipfile
+with zipfile.ZipFile(sys.argv[1]) as archive:
+    archive.extractall(sys.argv[2])
+PY
+    else
+        echo "需要 unzip 或 python3 解压 Launch4j" >&2
+        rm -rf "$TMP"
+        exit 1
+    fi
     SRC="$(find "$TMP" -maxdepth 1 -type d -name "launch4j-$VER-workdir-*" | head -1)"
     cp -r "$SRC"/* "$DEST"/
     rm -rf "$TMP"
