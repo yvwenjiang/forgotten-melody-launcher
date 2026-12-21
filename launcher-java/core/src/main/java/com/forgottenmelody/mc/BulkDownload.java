@@ -43,6 +43,8 @@ public final class BulkDownload {
         public File dest;
         public long size;
         public String sha1;
+        /** 可选 SHA-256；存在时与 SHA-1 一起校验。 */
+        public String sha256;
         public String label;
         /** 是否额外校验 zip/jar 文件头（模组文件用）。 */
         public boolean checkJar;
@@ -55,10 +57,15 @@ public final class BulkDownload {
         public final java.util.List<String> candidates = new java.util.ArrayList<String>();
 
         public Item(String url, File dest, long size, String sha1) {
+            this(url, dest, size, sha1, "");
+        }
+
+        public Item(String url, File dest, long size, String sha1, String sha256) {
             this.url = url;
             this.dest = dest;
             this.size = size;
             this.sha1 = sha1;
+            this.sha256 = sha256;
         }
     }
 
@@ -314,14 +321,19 @@ public final class BulkDownload {
                                 }
                             });
                     if (result != null && result.contains("\"ok\":true")) {
-                        if (gate != null) {
-                            gate.finish(totalForProgress);
-                        }
                         if (cancel != null && cancel.isCancelled()) {
                             throw new IOException("已取消下载");
                         }
-                        // 返回实际写入/复用的文件数
-                        return items.size();
+                        int remaining = 0;
+                        for (Item item : pending) {
+                            if (!isComplete(item)) remaining++;
+                        }
+                        if (remaining == 0) {
+                            if (gate != null) gate.finish(totalForProgress);
+                            return items.size();
+                        }
+                        // Rust 当前校验 SHA-1；若条目还要求 SHA-256，Java 再严格检查，
+                        // 未通过者交给 HTTP 回退链路重取。
                     }
                     if (result != null && result.contains("已取消")) {
                         throw new IOException("已取消下载");
@@ -421,7 +433,15 @@ public final class BulkDownload {
                         }
                         IOException first = null;
                         boolean done = false;
+                        boolean firstCandidate = true;
                         for (String url : urls) {
+                            if (!firstCandidate) {
+                                File part = new File(item.dest.getAbsolutePath() + ".part");
+                                if (part.isFile() && !part.delete()) {
+                                    throw new IOException("无法重置备用地址的临时文件：" + part.getName());
+                                }
+                            }
+                            firstCandidate = false;
                             try {
                                 HttpUtil.downloadToFile(url, item.dest, perFile, combined);
                                 done = true;
@@ -449,6 +469,11 @@ public final class BulkDownload {
                                 && !Digest.sha1Matches(item.dest, item.sha1)) {
                             item.dest.delete();
                             throw new IOException("SHA-1 校验失败：" + item.dest.getName());
+                        }
+                        if (item.sha256 != null && !item.sha256.isEmpty()
+                                && !Digest.sha256Matches(item.dest, item.sha256)) {
+                            item.dest.delete();
+                            throw new IOException("SHA-256 校验失败：" + item.dest.getName());
                         }
                         if (item.checkJar && !Mods.looksLikeJar(item.dest)) {
                             item.dest.delete();
@@ -506,6 +531,7 @@ public final class BulkDownload {
                 file.put("dest", item.dest.getAbsolutePath());
                 file.put("size", item.size);
                 file.put("sha1", item.sha1 == null ? "" : item.sha1);
+                file.put("sha256", item.sha256 == null ? "" : item.sha256);
                 file.put("name", item.label == null ? item.dest.getName() : item.label);
                 files.add(file);
             }
@@ -530,6 +556,8 @@ public final class BulkDownload {
         if (item.sha1 != null && !item.sha1.isEmpty() && !Digest.sha1Matches(item.dest, item.sha1)) {
             return false;
         }
+        if (item.sha256 != null && !item.sha256.isEmpty()
+                && !Digest.sha256Matches(item.dest, item.sha256)) return false;
         return !(item.checkJar && !Mods.looksLikeJar(item.dest));
     }
 }

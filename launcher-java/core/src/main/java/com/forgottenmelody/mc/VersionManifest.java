@@ -181,12 +181,7 @@ public final class VersionManifest {
             return;
         }
         try {
-            FileOutputStream out = new FileOutputStream(file);
-            try {
-                out.write(text.getBytes("UTF-8"));
-            } finally {
-                out.close();
-            }
+            com.forgottenmelody.util.Text.write(file, text);
         } catch (IOException ignored) {
             // 缓存失败不影响本次解析。
         }

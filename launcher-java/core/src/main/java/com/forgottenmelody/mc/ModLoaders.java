@@ -1487,12 +1487,7 @@ public final class ModLoaders {
             throw new IOException("无法创建版本目录：" + versionDir);
         }
         File jsonFile = new File(versionDir, profile.id + ".json");
-        Writer w = new OutputStreamWriter(new FileOutputStream(jsonFile), StandardCharsets.UTF_8);
-        try {
-            w.write(Json.stringify(profile.versionInfo));
-        } finally {
-            w.close();
-        }
+        com.forgottenmelody.util.Text.write(jsonFile, Json.stringify(profile.versionInfo));
         l.onLog("已写入版本 JSON：" + jsonFile.getName());
 
         // 2. 把内嵌的 universal jar 放到版本 JSON 引用的 maven 路径

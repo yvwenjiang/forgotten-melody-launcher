@@ -87,10 +87,61 @@ public final class Secrets {
         return MessageDigest.isEqual(a, b);
     }
 
-    /** 原子写 + 立刻收紧权限（0600），目录 0700。 */
+    /** 原子写入私密文件：先限制临时文件权限，再写入秘密内容，最后原子替换目标。 */
     public static void writePrivate(File file, String text) throws IOException {
-        Text.write(file, text);
-        restrict(file);
+        if (file == null) throw new IOException("私密文件路径为空");
+        File parent = file.getAbsoluteFile().getParentFile();
+        if (parent != null && !parent.isDirectory() && !parent.mkdirs()) {
+            throw new IOException("无法创建私密文件目录：" + parent);
+        }
+        restrictDirectory(parent);
+        File tmp = new File(file.getAbsolutePath() + ".private-tmp-" + newToken());
+        Path tmpPath = tmp.toPath();
+        try {
+            if (tmpPath.getFileSystem().supportedFileAttributeViews().contains("posix")) {
+                Files.createFile(tmpPath, java.nio.file.attribute.PosixFilePermissions
+                        .asFileAttribute(EnumSet.of(PosixFilePermission.OWNER_READ,
+                                PosixFilePermission.OWNER_WRITE)));
+            } else {
+                Files.createFile(tmpPath);
+            }
+        } catch (IOException e) {
+            throw new IOException("无法创建私密临时文件", e);
+        }
+        try {
+            Files.write(tmpPath, (text == null ? "" : text)
+                    .getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            try {
+                Files.move(tmpPath, file.toPath(),
+                        java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                        java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+            } catch (IOException atomicFailure) {
+                Files.move(tmpPath, file.toPath(),
+                        java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            }
+            restrictFile(file);
+        } finally {
+            Files.deleteIfExists(tmpPath);
+        }
+    }
+
+    private static void restrictFile(File file) {
+        if (file == null || !file.exists()) return;
+        try {
+            if (!file.toPath().getFileSystem().supportedFileAttributeViews().contains("posix")) return;
+            Files.setPosixFilePermissions(file.toPath(), EnumSet.of(
+                    PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE));
+        } catch (Exception ignored) { }
+    }
+
+    private static void restrictDirectory(File dir) {
+        if (dir == null || !dir.isDirectory()) return;
+        try {
+            if (!dir.toPath().getFileSystem().supportedFileAttributeViews().contains("posix")) return;
+            Files.setPosixFilePermissions(dir.toPath(), EnumSet.of(
+                    PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE,
+                    PosixFilePermission.OWNER_EXECUTE));
+        } catch (Exception ignored) { }
     }
 
     /** 把文件收紧成 0600、目录 0700（Windows 无 POSIX 权限时静默跳过）。 */

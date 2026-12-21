@@ -36,9 +36,11 @@ public final class VersionInfo {
     public String assetIndexId;
     public String assetIndexUrl;
     public String assetIndexSha1;
+    public String assetIndexSha256;
     public long assetIndexSize;
     public String clientUrl;
     public String clientSha1;
+    public String clientSha256;
     public long clientSize;
     public String jarName;                   // 客户端 jar 文件名
     public String inheritsFrom;
@@ -52,6 +54,7 @@ public final class VersionInfo {
         public String artifactUrl;
         public String artifactPath;
         public String artifactSha1;
+        public String artifactSha256;
         public long artifactSize;
         public final Map<String, String> natives = new LinkedHashMap<String, String>();   // os -> classifier key
         public final Map<String, Download> classifiers = new LinkedHashMap<String, Download>();
@@ -84,6 +87,7 @@ public final class VersionInfo {
         public String path;
         public String url;
         public String sha1;
+        public String sha256;
         public long size;
     }
 
@@ -126,6 +130,7 @@ public final class VersionInfo {
             assetIndexId = Json.str(assetIndex.get("id"), "legacy");
             assetIndexUrl = Json.str(assetIndex.get("url"));
             assetIndexSha1 = Json.str(assetIndex.get("sha1"));
+            assetIndexSha256 = Json.str(assetIndex.get("sha256"));
             assetIndexSize = Json.lng(assetIndex.get("size"), 0);
         }
 
@@ -134,6 +139,7 @@ public final class VersionInfo {
         if (client != null) {
             clientUrl = Json.str(client.get("url"));
             clientSha1 = Json.str(client.get("sha1"));
+            clientSha256 = Json.str(client.get("sha256"));
             clientSize = Json.lng(client.get("size"), 0);
         }
         // Forge 用 jar 字段命名客户端 jar；否则以版本 ID 命名。
@@ -273,6 +279,7 @@ public final class VersionInfo {
                 lib.artifactUrl = Json.str(artifact.get("url"));
                 lib.artifactPath = Json.str(artifact.get("path"));
                 lib.artifactSha1 = Json.str(artifact.get("sha1"));
+                lib.artifactSha256 = Json.str(artifact.get("sha256"));
                 lib.artifactSize = Json.lng(artifact.get("size"), 0);
             }
             Map<String, Object> classifiers = Json.obj(downloads.get("classifiers"));
@@ -284,6 +291,7 @@ public final class VersionInfo {
                         dl.path = Json.str(d.get("path"));
                         dl.url = Json.str(d.get("url"));
                         dl.sha1 = Json.str(d.get("sha1"));
+                        dl.sha256 = Json.str(d.get("sha256"));
                         dl.size = Json.lng(d.get("size"), 0);
                         lib.classifiers.put(e.getKey(), dl);
                     }
@@ -367,11 +375,13 @@ public final class VersionInfo {
             assetIndexId = parent.assetIndexId;
             assetIndexUrl = parent.assetIndexUrl;
             assetIndexSha1 = parent.assetIndexSha1;
+            assetIndexSha256 = parent.assetIndexSha256;
             assetIndexSize = parent.assetIndexSize;
         }
         if (clientUrl == null) {
             clientUrl = parent.clientUrl;
             clientSha1 = parent.clientSha1;
+            clientSha256 = parent.clientSha256;
             clientSize = parent.clientSize;
             // 继承父版本的客户端时，jar 名字也要跟着父版本走：
             // Forge/整合包通常没有自己的 jar，实际用的是基础版本（如 1.20.1.jar）。

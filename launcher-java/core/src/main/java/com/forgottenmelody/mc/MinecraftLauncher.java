@@ -13,6 +13,7 @@ import com.forgottenmelody.download.FileDownloader;
 import com.forgottenmelody.download.HttpUtil;
 import com.forgottenmelody.download.NativeCore;
 import com.forgottenmelody.util.Json;
+import com.forgottenmelody.util.Digest;
 
 import java.io.BufferedReader;
 import java.io.BufferedWriter;
@@ -854,12 +855,7 @@ public final class MinecraftLauncher {
         try {
             File dir = new File(versionsDir, id);
             dir.mkdirs();
-            java.io.FileOutputStream out = new java.io.FileOutputStream(new File(dir, id + ".json"));
-            try {
-                out.write(json.getBytes("UTF-8"));
-            } finally {
-                out.close();
-            }
+            com.forgottenmelody.util.Text.write(new File(dir, id + ".json"), json);
         } catch (Exception ignored) {
             // 保存失败不影响本次启动；下次会重新下载。
         }
@@ -884,7 +880,11 @@ public final class MinecraftLauncher {
             throws Exception {
         File versionsDir = new File(gameDir, "versions");
         File ownJar = new File(new File(versionsDir, vi.id), vi.jarName);
-        if (ownJar.isFile() && (vi.clientSize <= 0 || ownJar.length() == vi.clientSize)) {
+        if (ownJar.isFile() && (vi.clientSize <= 0 || ownJar.length() == vi.clientSize)
+                && (vi.clientSha1 == null || vi.clientSha1.isEmpty()
+                    || Digest.sha1Matches(ownJar, vi.clientSha1))
+                && (vi.clientSha256 == null || vi.clientSha256.isEmpty()
+                    || Digest.sha256Matches(ownJar, vi.clientSha256))) {
             l.onLog("客户端已存在：" + vi.jarName);
             return;
         }
@@ -922,7 +922,7 @@ public final class MinecraftLauncher {
             }
         }
         downloadIfNeeded(source.rewrite(vi.clientUrl), vi.clientUrl, dest, vi.clientSize,
-                segments, l, cancel);
+                segments, l, cancel, vi.clientSha1, vi.clientSha256);
     }
 
     /** 沿继承链找到「真正声明 downloads.client」的那个版本 ID；找不到返回 null。 */
@@ -1056,7 +1056,8 @@ public final class MinecraftLauncher {
                     continue;
                 }
                 BulkDownload.Item item = new BulkDownload.Item(url, new File(libDir, path),
-                        d != null ? d.size : 0, d != null ? d.sha1 : null);
+                        d != null ? d.size : 0, d != null ? d.sha1 : null,
+                        d != null ? d.sha256 : null);
                 item.fallbackUrl = official;
                 item.label = path;
                 items.add(item);
@@ -1069,7 +1070,8 @@ public final class MinecraftLauncher {
                         String mainUrl = lib.artifactUrl != null ? source.rewrite(lib.artifactUrl)
                                 : mavenUrl(lib, null, source);
                         BulkDownload.Item main = new BulkDownload.Item(mainUrl,
-                                new File(libDir, mainPath), lib.artifactSize, lib.artifactSha1);
+                                new File(libDir, mainPath), lib.artifactSize, lib.artifactSha1,
+                                lib.artifactSha256);
                         main.fallbackUrl = mainOfficial;
                         main.label = mainPath;
                         items.add(main);
@@ -1085,7 +1087,7 @@ public final class MinecraftLauncher {
                     continue;
                 }
                 BulkDownload.Item item = new BulkDownload.Item(url, new File(libDir, path),
-                        lib.artifactSize, lib.artifactSha1);
+                        lib.artifactSize, lib.artifactSha1, lib.artifactSha256);
                 item.fallbackUrl = official;
                 item.label = path;
                 items.add(item);
@@ -1210,11 +1212,19 @@ public final class MinecraftLauncher {
      */
     private static void downloadIfNeeded(String url, String fallbackUrl, File dest, long size, int segments,
                                          Listener l, HttpUtil.CancelCheck cancel) throws Exception {
-        if (dest.isFile() && (size <= 0 || dest.length() == size)) {
+        downloadIfNeeded(url, fallbackUrl, dest, size, segments, l, cancel, null, null);
+    }
+
+    private static void downloadIfNeeded(String url, String fallbackUrl, File dest, long size, int segments,
+                                         Listener l, HttpUtil.CancelCheck cancel, String sha1,
+                                         String sha256) throws Exception {
+        if (dest.isFile() && (size <= 0 || dest.length() == size)
+                && (sha1 == null || sha1.isEmpty() || Digest.sha1Matches(dest, sha1))
+                && (sha256 == null || sha256.isEmpty() || Digest.sha256Matches(dest, sha256))) {
             return;
         }
-        if (dest.isFile()) {
-            dest.delete();
+        if (dest.isFile() && !dest.delete()) {
+            throw new IOException("无法移除校验失败的文件：" + dest.getName());
         }
         l.onStatus("下载 " + dest.getName());
         final Listener fl = l;
@@ -1241,6 +1251,12 @@ public final class MinecraftLauncher {
                 FileDownloader.download(candidates[i], dest, effectiveSegments, pc, cancel);
                 if (size > 0 && dest.length() != size) {
                     throw new IOException("文件大小不符（" + dest.length() + " ≠ " + size + "）");
+                }
+                if (sha1 != null && !sha1.isEmpty() && !Digest.sha1Matches(dest, sha1)) {
+                    throw new IOException("SHA-1 校验失败：" + dest.getName());
+                }
+                if (sha256 != null && !sha256.isEmpty() && !Digest.sha256Matches(dest, sha256)) {
+                    throw new IOException("SHA-256 校验失败：" + dest.getName());
                 }
                 return;
             } catch (IOException e) {
@@ -1400,7 +1416,7 @@ public final class MinecraftLauncher {
                 throw new Exception("缺少资源索引下载地址");
             }
             downloadIfNeeded(source.rewrite(vi.assetIndexUrl), vi.assetIndexUrl, indexFile,
-                    vi.assetIndexSize, segments, l, cancel);
+                    vi.assetIndexSize, segments, l, cancel, vi.assetIndexSha1, vi.assetIndexSha256);
         }
 
         Object root = Json.parse(new String(readFile(indexFile), "UTF-8"));

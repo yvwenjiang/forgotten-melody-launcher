@@ -42,6 +42,13 @@ public final class FileDownloader {
             parent.mkdirs();
         }
 
+        // 已有连续 .part 时直接走 HTTP Range，保留上次中断的进度；Rust 分段文件是
+        // 预分配的稀疏/洞文件，不能拿来当 HTTP 续传前缀。
+        File existingPart = new File(dest.getAbsolutePath() + ".part");
+        if (existingPart.isFile() && existingPart.length() > 0) {
+            HttpUtil.downloadToFile(url, dest, progress, cancel);
+            return;
+        }
         // 分段数 > 1 且原生库可用时才走 Rust 分段核心；否则回退顺序 HTTP。
         boolean useNative = NativeBridge.isAvailable() && segments > 1;
         if (!useNative) {
@@ -49,17 +56,30 @@ public final class FileDownloader {
             return;
         }
 
-        NativeOutcome outcome = nativeDownload(url, dest, segments, progress, cancel);
+        // 原生核心也只写 .part；正式文件由 Java 在成功后原子替换。
+        // Rust 分段下载会预分配完整文件，失败时的洞文件不能直接拿来续传，
+        // 因此只保留 HTTP 回退产生的连续 .part。
+        File part = new File(dest.getAbsolutePath() + ".part");
+        if (part.isFile()) part.delete();
+        NativeOutcome outcome = nativeDownload(url, part, segments, progress, cancel);
         if (outcome == NativeOutcome.OK) {
+            replaceAtomically(part, dest);
             return;
         }
-        if (outcome == NativeOutcome.FAILED) {
-            String reason = LAST_ERROR.get();
-            throw new IOException("下载失败：" + dest.getName()
-                    + (reason == null || reason.isEmpty() ? "" : "（" + reason + "）"));
-        }
-        // NOT_STARTED：原生启动失败，回退 HTTP。
+        // 原生启动失败或下载失败都交给支持 Range 的 HTTP 回退；丢弃 Rust 的预分配洞文件。
+        part.delete();
         HttpUtil.downloadToFile(url, dest, progress, cancel);
+    }
+
+    private static void replaceAtomically(File part, File dest) throws IOException {
+        try {
+            java.nio.file.Files.move(part.toPath(), dest.toPath(),
+                    java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                    java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+        } catch (IOException atomicFailure) {
+            java.nio.file.Files.move(part.toPath(), dest.toPath(),
+                    java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        }
     }
 
     /** 最近一次原生下载的错误原因（供异常信息使用）。 */

@@ -58,6 +58,7 @@ public final class AccountsDialog extends JDialog {
     private final JButton offlineButton = Skin.button("离线登录", false);
     private final JButton authlibButton = Skin.button("第三方登录", false);
     private final JButton removeButton = Skin.button("删除账号", false);
+    private final JButton refreshButton = Skin.button("刷新微软登录", false);
 
     private final JLabel codeLabel = new JLabel(" ");
     private final JLabel uriLabel = new JLabel(" ");
@@ -119,11 +120,14 @@ public final class AccountsDialog extends JDialog {
             Account a = list.getSelectedValue();
             hint.setText(a == null ? " " : a.label());
             removeButton.setEnabled(a != null);
+            refreshButton.setEnabled(a != null && a.type == Account.Type.MICROSOFT
+                    && a.microsoftRefreshToken != null && !a.microsoftRefreshToken.isEmpty());
         });
         msButton.addActionListener(e -> startMicrosoftLogin());
         offlineButton.addActionListener(e -> showCard(OFFLINE_VIEW));
         authlibButton.addActionListener(e -> showCard(AUTHLIB_VIEW));
         removeButton.addActionListener(e -> removeSelected());
+        refreshButton.addActionListener(e -> refreshSelectedMicrosoft());
     }
 
     // ---------------------------------------------------------------- 列表
@@ -146,6 +150,7 @@ public final class AccountsDialog extends JDialog {
         JPanel row1 = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
         row1.setOpaque(false);
         row1.add(removeButton);
+        row1.add(refreshButton);
         p.add(row1, c);
 
         c.gridy = 2;
@@ -165,7 +170,7 @@ public final class AccountsDialog extends JDialog {
         p.add(actions, c);
 
         c.gridy = 4;
-        JLabel note = Skin.muted("<html>微软登录只保存 Minecraft 服务令牌，<br>不会保存你的微软密码。</html>", 10.5f);
+        JLabel note = Skin.muted("<html>微软密码不会保存在启动器中；OAuth 令牌仅供当前用户使用，<br>可在账号列表中刷新登录会话。</html>", 10.5f);
         p.add(note, c);
         return p;
     }
@@ -474,6 +479,46 @@ public final class AccountsDialog extends JDialog {
             list.setSelectedIndex(0);
         }
         removeButton.setEnabled(!model.isEmpty());
+        Account current = list.getSelectedValue();
+        refreshButton.setEnabled(current != null && current.type == Account.Type.MICROSOFT
+                && current.microsoftRefreshToken != null && !current.microsoftRefreshToken.isEmpty());
+    }
+
+    private void refreshSelectedMicrosoft() {
+        final Account selected = list.getSelectedValue();
+        if (selected == null || selected.type != Account.Type.MICROSOFT) return;
+        refreshButton.setEnabled(false);
+        hint.setText("正在安全刷新微软会话…");
+        new Thread(new Runnable() {
+            @Override public void run() {
+                try {
+                    final Account refreshed = Account.microsoft(MicrosoftAuth.refresh(
+                            selected.microsoftRefreshToken, selected.clientId, null,
+                            new MicrosoftAuth.RefreshTokenListener() {
+                                @Override public void onRefreshToken(String rotated)
+                                        throws java.io.IOException {
+                                    selected.microsoftRefreshToken = rotated;
+                                    store.updateOrThrow(selected); // persist before XBL/XSTS
+                                }
+                            }));
+                    SwingUtilities.invokeLater(new Runnable() {
+                        @Override public void run() {
+                            store.update(refreshed);
+                            store.select(refreshed);
+                            reload();
+                            hint.setText("微软会话已刷新：" + refreshed.name);
+                        }
+                    });
+                } catch (final Exception ex) {
+                    SwingUtilities.invokeLater(new Runnable() {
+                        @Override public void run() {
+                            refreshButton.setEnabled(true);
+                            hint.setText("刷新失败：" + ex.getMessage());
+                        }
+                    });
+                }
+            }
+        }, "microsoft-token-refresh").start();
     }
 
     private void removeSelected() {

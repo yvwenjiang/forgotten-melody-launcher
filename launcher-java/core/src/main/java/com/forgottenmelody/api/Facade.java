@@ -507,6 +507,33 @@ public final class Facade {
         return false;
     }
 
+    /** 刷新微软账号会话，并原子更新账号仓库中的 access/refresh token。 */
+    public synchronized Account refreshMicrosoftAccount(String name) throws Exception {
+        Account current = null;
+        for (Account account : accounts.all()) {
+            if (account.type == Account.Type.MICROSOFT && account.name.equals(name)) {
+                current = account;
+                break;
+            }
+        }
+        if (current == null) throw new IllegalArgumentException("找不到微软账号：" + name);
+        final Account target = current;
+        Account selectedBefore = accounts.selected();
+        boolean wasSelected = selectedBefore != null && selectedBefore.sameIdentity(target);
+        AuthResult refreshed = MicrosoftAuth.refresh(target.microsoftRefreshToken,
+                target.clientId, null, new MicrosoftAuth.RefreshTokenListener() {
+                    @Override public void onRefreshToken(String rotated) throws java.io.IOException {
+                        target.microsoftRefreshToken = rotated;
+                        accounts.updateOrThrow(target); // persist before Minecraft session exchange
+                    }
+                });
+        Account replacement = Account.microsoft(refreshed);
+        accounts.update(replacement);
+        if (wasSelected) accounts.select(replacement);
+        accounts.save();
+        return replacement;
+    }
+
     public synchronized Account loginAuthlib(String server, String username, String password)
             throws Exception {
         AuthResult result = AuthlibLogin.login(server, username, password);

@@ -20,8 +20,8 @@ import java.util.UUID;
  *   <li>{@link Type#OFFLINE}：离线账号（仅玩家名，UUID 由名字按官方离线规则派生）。</li>
  * </ul>
  *
- * <p>账号不存储密码；正版账号仅保存 Minecraft 服务访问令牌（有效期约 24 小时，
- * 过期后需在账号管理中重新登录刷新令牌）。
+ * <p>账号不存储密码；微软账号保存 Minecraft 服务访问令牌与 OAuth refresh token，
+ * refresh token 仅用于续期，并与离线账号严格隔离。
  */
 public final class Account {
 
@@ -57,6 +57,7 @@ public final class Account {
     public String xuid = "";          // 正版：XUID（1.20.5+ 启动参数使用）
     public String clientId = "";      // 正版：登录用的微软客户端 ID
     public String server = "";        // 外置登录：authlib-injector 服务器地址
+    public String microsoftRefreshToken = ""; // 微软 OAuth 刷新令牌
 
     public Account(Type type, String name, String uuid, String accessToken) {
         this.type = type == null ? Type.OFFLINE : type;
@@ -80,6 +81,8 @@ public final class Account {
                 result.accessToken);
         account.xuid = result.xuid == null ? "" : result.xuid;
         account.clientId = result.clientId == null ? "" : result.clientId;
+        account.microsoftRefreshToken = result.microsoftRefreshToken == null
+                ? "" : result.microsoftRefreshToken;
         return account;
     }
 
@@ -99,6 +102,7 @@ public final class Account {
         result.xuid = xuid == null ? "" : xuid;
         result.clientId = clientId == null ? "" : clientId;
         result.authlibServer = server == null ? "" : server;
+        result.microsoftRefreshToken = microsoftRefreshToken == null ? "" : microsoftRefreshToken;
         return result;
     }
 

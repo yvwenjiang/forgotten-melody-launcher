@@ -202,10 +202,23 @@ public final class HttpUtil {
         }
     }
 
-    /** 带进度与取消的落盘下载（用于资源对象等小文件）。 */
+    /**
+     * 带进度与取消的落盘下载（用于资源对象等文件）。
+     *
+     * <p>临时文件会保留为 {@code <目标>.part}。下次调用时若服务器接受 Range，
+     * 从已有长度继续；服务器不支持续传则安全地从头覆盖临时文件。正式目标只在
+     * 完整读取后通过同目录替换更新，因此中断不会暴露半个文件。
+     */
     public static void downloadToFile(String url, File dest, ProgressCallback progress, CancelCheck cancel)
             throws IOException {
+        File parent = dest.getParentFile();
+        if (parent != null && !parent.isDirectory() && !parent.mkdirs() && !parent.isDirectory()) {
+            throw new IOException("无法创建目录：" + parent);
+        }
+        File part = new File(dest.getAbsolutePath() + ".part");
+        long resume = part.isFile() ? part.length() : 0;
         HttpURLConnection conn = open(url, "GET");
+        if (resume > 0) conn.setRequestProperty("Range", "bytes=" + resume + "-");
         int code = conn.getResponseCode();
         if (code >= 300 && code < 400) {
             String loc = conn.getHeaderField("Location");
@@ -216,35 +229,47 @@ public final class HttpUtil {
             }
             throw new IOException("重定向缺少 Location：" + url);
         }
-        if (code != 200) {
+        if (code == 416 && resume > 0) {
+            conn.disconnect();
+            if (!part.delete() && part.exists()) throw new IOException("无法重置过期的断点文件");
+            downloadToFile(url, dest, progress, cancel);
+            return;
+        }
+        if (code != 200 && code != 206) {
             conn.disconnect();
             throw new IOException("HTTP " + code + "：" + url);
         }
-        long total = conn.getContentLengthLong();
-        File parent = dest.getParentFile();
-        if (parent != null && !parent.isDirectory()) {
-            parent.mkdirs();
+        boolean validRange = code == 206 && validContentRange(conn, resume);
+        if (code == 206 && !validRange) {
+            conn.disconnect();
+            if (resume > 0) {
+                // 服务端返回了错误区间：重置并从头请求。
+                if (!part.delete() && part.exists()) throw new IOException("无法重置错误的断点文件");
+                downloadToFile(url, dest, progress, cancel);
+                return;
+            }
+            throw new IOException("服务器返回了无效的 Content-Range：" + url);
         }
-        File tmp = new File(dest.getAbsolutePath() + ".part");
+        boolean append = resume > 0 && code == 206;
+        if (!append) resume = 0;
+        long contentLength = conn.getContentLengthLong();
+        long rangeTotal = code == 206 ? contentRangeTotal(conn) : -1;
+        long total = rangeTotal > 0 ? rangeTotal
+                : (contentLength > 0 ? (append ? resume + contentLength : contentLength) : -1);
         try {
             InputStream in = conn.getInputStream();
-            OutputStream out = new FileOutputStream(tmp);
+            OutputStream out = new FileOutputStream(part, append);
             try {
                 byte[] buf = new byte[65536];
-                long done = 0;
+                long done = resume;
                 int n;
+                if (progress != null && done > 0) progress.onProgress(done, total);
                 while ((n = in.read(buf)) > 0) {
-                    if (cancel != null && cancel.isCancelled()) {
-                        throw new IOException("已取消");
-                    }
+                    if (cancel != null && cancel.isCancelled()) throw new IOException("已取消");
                     out.write(buf, 0, n);
                     done += n;
-                    if (progress != null) {
-                        progress.onProgress(done, total);
-                    }
+                    if (progress != null) progress.onProgress(done, total);
                 }
-                // 服务端给了长度就必须对得上：截断的 jar 看起来"下载成功"，
-                // 直到启动时才炸（`Invalid or corrupt jarfile`），很难查。
                 if (total > 0 && done != total) {
                     throw new IOException("下载不完整：" + done + " / " + total + " 字节");
                 }
@@ -252,16 +277,48 @@ public final class HttpUtil {
                 out.close();
                 in.close();
             }
-            if (!tmp.renameTo(dest)) {
-                copyFile(tmp, dest);
-                tmp.delete();
-            }
-        } catch (IOException e) {
-            // 下载失败 / 取消时清理临时文件，避免残留 .part。
-            tmp.delete();
-            throw e;
+            replaceAtomically(part, dest);
         } finally {
             conn.disconnect();
+        }
+    }
+
+    private static boolean validContentRange(HttpURLConnection conn, long expectedStart) {
+        String header = conn.getHeaderField("Content-Range");
+        if (header == null) return false;
+        int space = header.indexOf(' ');
+        int dash = header.indexOf('-', space + 1);
+        int slash = header.indexOf('/', dash + 1);
+        if (space < 0 || dash < 0 || slash < 0) return false;
+        try {
+            long start = Long.parseLong(header.substring(space + 1, dash).trim());
+            long end = Long.parseLong(header.substring(dash + 1, slash).trim());
+            long total = Long.parseLong(header.substring(slash + 1).trim());
+            long contentLength = conn.getContentLengthLong();
+            return start == expectedStart && end >= start && total > end
+                    && (contentLength <= 0 || end - start + 1 == contentLength);
+        } catch (NumberFormatException e) {
+            return false;
+        }
+    }
+
+    private static long contentRangeTotal(HttpURLConnection conn) {
+        String header = conn.getHeaderField("Content-Range");
+        if (header == null) return -1;
+        int slash = header.indexOf('/');
+        if (slash < 0) return -1;
+        try { return Long.parseLong(header.substring(slash + 1).trim()); }
+        catch (NumberFormatException e) { return -1; }
+    }
+
+    private static void replaceAtomically(File part, File dest) throws IOException {
+        try {
+            java.nio.file.Files.move(part.toPath(), dest.toPath(),
+                    java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                    java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+        } catch (IOException atomicFailure) {
+            java.nio.file.Files.move(part.toPath(), dest.toPath(),
+                    java.nio.file.StandardCopyOption.REPLACE_EXISTING);
         }
     }
 

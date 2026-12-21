@@ -11,6 +11,10 @@ import com.forgottenmelody.download.HttpUtil;
 
 import java.io.File;
 import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.ServerSocket;
+import java.net.Socket;
 import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -32,6 +36,10 @@ public final class NetworkSecurityTest {
         schemePolicy();
         redirectPolicy();
         accountFilePermissions();
+        microsoftRefreshTokenPersistence();
+        diagnosticSecretsAreRedacted();
+        digestAlgorithms();
+        httpRangeResume();
         zipSlipIsBlocked();
 
         System.out.println("通过 " + pass + " 项，失败 " + fail + " 项");
@@ -109,7 +117,155 @@ public final class NetworkSecurityTest {
         }
     }
 
-    // ------------------------------------------------------------ 4. zip-slip
+    // ------------------------------------------------------------ 4. OAuth refresh token
+
+    private static void microsoftRefreshTokenPersistence() throws Exception {
+        Path dir = Files.createTempDirectory("fm-oauth");
+        String home = System.getProperty("user.home");
+        try {
+            System.setProperty("user.home", dir.toString());
+            AccountStore store = new AccountStore();
+            com.forgottenmelody.auth.AuthResult result =
+                    com.forgottenmelody.auth.AuthResult.empty("OAuthPlayer");
+            result.microsoftRefreshToken = "oauth-refresh-secret";
+            result.clientId = "client-guid";
+            com.forgottenmelody.auth.Account microsoft =
+                    com.forgottenmelody.auth.Account.microsoft(result);
+            store.add(microsoft);
+            com.forgottenmelody.auth.Account offline =
+                    com.forgottenmelody.auth.Account.offline("OfflinePlayer");
+            store.add(offline);
+
+            AccountStore loaded = new AccountStore();
+            com.forgottenmelody.auth.Account loadedMicrosoft = null;
+            com.forgottenmelody.auth.Account loadedOffline = null;
+            for (com.forgottenmelody.auth.Account account : loaded.all()) {
+                if (account.type == com.forgottenmelody.auth.Account.Type.MICROSOFT) loadedMicrosoft = account;
+                if (account.type == com.forgottenmelody.auth.Account.Type.OFFLINE) loadedOffline = account;
+            }
+            check(loadedMicrosoft != null
+                            && "oauth-refresh-secret".equals(loadedMicrosoft.microsoftRefreshToken),
+                    "微软 refresh token 在账号文件中持久化并可读取");
+            check(loadedOffline != null && loadedOffline.microsoftRefreshToken.isEmpty(),
+                    "离线账号不继承微软 refresh token");
+            check(loadedMicrosoft != null && "oauth-refresh-secret".equals(
+                            loadedMicrosoft.toAuthResult().microsoftRefreshToken),
+                    "微软令牌随账号刷新结果回传");
+            java.util.Map<String, Object> publicAccount =
+                    com.forgottenmelody.api.Facade.accountJson(loadedMicrosoft);
+            check(!publicAccount.containsKey("token") && !publicAccount.containsKey("refreshToken")
+                            && !publicAccount.containsKey("microsoftRefreshToken"),
+                    "账号展示 JSON 不暴露访问令牌或刷新令牌");
+            try (java.util.stream.Stream<Path> paths = Files.list(
+                    dir.resolve(".forgotten-melody"))) {
+                check(!paths.anyMatch(p -> p.getFileName().toString().contains("private-tmp")),
+                        "私密原子写入完成后不遗留临时文件");
+            }
+            if (Files.getFileStore(dir).supportsFileAttributeView("posix")) {
+                check(Files.getPosixFilePermissions(dir.resolve(".forgotten-melody/accounts.json"))
+                                .equals(java.util.EnumSet.of(PosixFilePermission.OWNER_READ,
+                                        PosixFilePermission.OWNER_WRITE)),
+                        "账号文件权限严格为 0600");
+                check(Files.getPosixFilePermissions(dir.resolve(".forgotten-melody"))
+                                .equals(java.util.EnumSet.of(PosixFilePermission.OWNER_READ,
+                                        PosixFilePermission.OWNER_WRITE,
+                                        PosixFilePermission.OWNER_EXECUTE)),
+                        "账号目录权限严格为 0700");
+            }
+        } finally {
+            System.setProperty("user.home", home);
+            deleteTree(dir);
+        }
+    }
+
+    // ------------------------------------------------------------ 5. diagnostic redaction
+
+    private static void diagnosticSecretsAreRedacted() {
+        String raw = "Authorization: Bearer abcdefghijklmnop\nrefresh_token=refresh-secret-value\n"
+                + "--accessToken command-secret-value";
+        String safe = com.forgottenmelody.util.LogSanitizer.sanitize(raw);
+        check(!safe.contains("abcdefghijklmnop") && !safe.contains("refresh-secret-value")
+                        && !safe.contains("command-secret-value"),
+                "日志脱敏器移除 Bearer、OAuth 字段和启动参数凭据");
+        String digest = com.forgottenmelody.mc.LogAnalyzer.digest(
+                "java.lang.IllegalStateException: refresh_token=refresh-secret-value");
+        check(!digest.contains("refresh-secret-value") && digest.contains("[REDACTED]"),
+                "诊断摘要先脱敏再分析");
+    }
+
+    // ------------------------------------------------------------ 6. digest algorithms
+
+    private static void digestAlgorithms() throws Exception {
+        Path file = Files.createTempFile("fm-digest", ".bin");
+        try {
+            Files.write(file, "abc".getBytes(StandardCharsets.UTF_8));
+            File target = file.toFile();
+            check("a9993e364706816aba3e25717850c26c9cd0d89d".equals(
+                            com.forgottenmelody.util.Digest.sha1(target)),
+                    "SHA-1 校验结果正确");
+            check("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad".equals(
+                            com.forgottenmelody.util.Digest.sha256(target)),
+                    "SHA-256 校验结果正确");
+            check(com.forgottenmelody.util.Digest.sha256Matches(target,
+                            "BA7816BF8F01CFEA414140DE5DAE2223B00361A396177A9CB410FF61F20015AD"),
+                    "SHA-256 大小写不敏感匹配");
+        } finally {
+            Files.deleteIfExists(file);
+        }
+    }
+
+    // ------------------------------------------------------------ 7. HTTP Range resume
+
+    private static void httpRangeResume() throws Exception {
+        final byte[] full = "abcdefghij".getBytes(StandardCharsets.UTF_8);
+        final ServerSocket server = new ServerSocket(0, 1,
+                java.net.InetAddress.getByName("127.0.0.1"));
+        final String[] range = {""};
+        Thread worker = new Thread(new Runnable() {
+            @Override public void run() {
+                try (Socket socket = server.accept()) {
+                    socket.setSoTimeout(3000);
+                    java.io.BufferedReader reader = new java.io.BufferedReader(
+                            new java.io.InputStreamReader(socket.getInputStream(), StandardCharsets.US_ASCII));
+                    StringBuilder request = new StringBuilder();
+                    String line;
+                    while ((line = reader.readLine()) != null && !line.isEmpty()) {
+                        request.append(line).append('\n');
+                    }
+                    for (String header : request.toString().split("\\r?\\n")) {
+                        if (header.toLowerCase(java.util.Locale.ROOT).startsWith("range:")) range[0] = header;
+                    }
+                    byte[] rest = java.util.Arrays.copyOfRange(full, 3, full.length);
+                    OutputStream out = socket.getOutputStream();
+                    out.write(("HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 3-9/10\r\n"
+                            + "Content-Length: 7\r\nConnection: close\r\n\r\n")
+                            .getBytes(StandardCharsets.US_ASCII));
+                    out.write(rest);
+                    out.flush();
+                } catch (Exception ignored) { }
+            }
+        }, "range-resume-test");
+        worker.setDaemon(true);
+        worker.start();
+        Path dir = Files.createTempDirectory("fm-range");
+        try {
+            File dest = dir.resolve("payload.bin").toFile();
+            Files.write(dir.resolve("payload.bin.part"), "abc".getBytes(StandardCharsets.UTF_8));
+            com.forgottenmelody.download.HttpUtil.downloadToFile(
+                    "http://127.0.0.1:" + server.getLocalPort() + "/payload", dest, null, null);
+            check("range: bytes=3-".equals(range[0].toLowerCase(java.util.Locale.ROOT)),
+                    "断点续传从 .part 已有字节位置发起 Range 请求");
+            check(java.util.Arrays.equals(full, Files.readAllBytes(dest.toPath())),
+                    "Range 响应拼接后完整替换正式文件");
+            check(!Files.exists(dir.resolve("payload.bin.part")),
+                    "完成后移除断点临时文件");
+        } finally {
+            server.close();
+            deleteTree(dir);
+        }
+    }
+
+    // ------------------------------------------------------------ 8. zip-slip
 
     private static void zipSlipIsBlocked() throws Exception {
         Path dir = Files.createTempDirectory("fm-zip");

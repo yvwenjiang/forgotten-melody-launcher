@@ -76,6 +76,11 @@ public final class MicrosoftAuth {
         boolean cancelled();
     }
 
+    /** Refresh-token rotation 回调：在后续 XBL/XSTS 交换前先持久化新令牌。 */
+    public interface RefreshTokenListener {
+        void onRefreshToken(String refreshToken) throws IOException;
+    }
+
     private MicrosoftAuth() {
     }
 
@@ -144,6 +149,7 @@ public final class MicrosoftAuth {
         long deadline = System.currentTimeMillis() + expiresIn * 1000L;
         long wait = Math.max(2, interval);
         String msaToken = null;
+        String refreshToken = "";
         int networkFailures = 0;
         while (System.currentTimeMillis() < deadline) {
             if (cancel != null && cancel.cancelled()) {
@@ -193,8 +199,9 @@ public final class MicrosoftAuth {
             }
             Map<String, Object> t = obj(tokenResp);
             msaToken = Json.str(t.get("access_token"));
+            refreshToken = Json.str(t.get("refresh_token"), "");
             if (msaToken != null && !msaToken.isEmpty()) {
-                step(steps, "msa-token-ok", "长度 " + msaToken.length());
+                step(steps, "msa-token-ok", "已取得 OAuth 访问令牌");
                 break;
             }
             throw new AuthException("登录响应缺少 access_token");
@@ -203,7 +210,50 @@ public final class MicrosoftAuth {
             throw new AuthException("登录超时，请重新登录");
         }
 
-        // 3. Xbox Live 认证（XBL）。MSA 令牌用裸值；Azure AD 令牌用 "d=" 前缀。
+        return authenticateWithMsaToken(msaToken, refreshToken, CLIENT_ID, steps);
+    }
+
+    /** 使用微软 OAuth refresh token 续期并重新获取 Minecraft 会话令牌。 */
+    public static AuthResult refresh(String refreshToken, String clientId, StepListener steps)
+            throws AuthException {
+        return refresh(refreshToken, clientId, steps, null);
+    }
+
+    public static AuthResult refresh(String refreshToken, String clientId, StepListener steps,
+                                     RefreshTokenListener listener) throws AuthException {
+        if (refreshToken == null || refreshToken.trim().isEmpty()) {
+            throw new AuthException("该账号没有可用的微软刷新令牌，请重新登录");
+        }
+        String id = clientId == null || clientId.trim().isEmpty() ? CLIENT_ID : clientId.trim();
+        boolean azure = id.indexOf('-') > 0;
+        try {
+            String tokenForm = azure
+                    ? form("client_id", id, "grant_type", "refresh_token",
+                            "refresh_token", refreshToken, "scope", SCOPE)
+                    : form("client_id", id, "grant_type", "refresh_token",
+                            "refresh_token", refreshToken);
+            String response = HttpUtil.postForm(azure ? AAD_TOKEN_URL : MSA_TOKEN_URL, tokenForm);
+            Map<String, Object> tokens = obj(response);
+            String access = Json.str(tokens.get("access_token"));
+            String rotated = Json.str(tokens.get("refresh_token"), refreshToken);
+            if (access == null || access.isEmpty()) throw new AuthException("刷新响应缺少 access_token");
+            if (listener != null && rotated != null && !rotated.isEmpty()) {
+                listener.onRefreshToken(rotated);
+            }
+            step(steps, "oauth-refresh-ok", "微软令牌已刷新");
+            return authenticateWithMsaToken(access, rotated, id, steps);
+        } catch (IOException e) {
+            String code = Json.str(parseErrorBody(e.getMessage()).get("error"));
+            if ("invalid_grant".equals(code) || "interaction_required".equals(code)) {
+                throw new AuthException("微软登录已过期或已撤销，请重新登录");
+            }
+            throw new AuthException("刷新微软令牌失败：" + briefHttpError(e.getMessage()));
+        }
+    }
+
+    private static AuthResult authenticateWithMsaToken(String msaToken, String refreshToken,
+                                                       String clientId, StepListener steps) throws AuthException {
+        // Xbox Live 认证（XBL）。MSA 令牌用裸值；Azure AD 令牌用 "d=" 前缀。
         String xblToken = xblAuthenticate(msaToken, steps);
 
         // 4. XSTS 授权
@@ -266,7 +316,8 @@ public final class MicrosoftAuth {
         AuthResult result = new AuthResult(mcToken, "", uuid, name, "msa",
                 new LinkedHashMap<String, String>());
         result.xuid = xuid == null ? "" : xuid;
-        result.clientId = CLIENT_ID;
+        result.clientId = clientId == null ? CLIENT_ID : clientId;
+        result.microsoftRefreshToken = refreshToken == null ? "" : refreshToken;
         return result;
     }
 

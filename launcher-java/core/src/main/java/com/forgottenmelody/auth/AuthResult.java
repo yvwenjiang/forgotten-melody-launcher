@@ -29,6 +29,8 @@ public final class AuthResult {
     public String clientId = "";
     /** 外置登录服务器地址（authlib-injector）；其它账号为空。 */
     public String authlibServer = "";
+    /** 微软 OAuth refresh token；只用于续期，不进入游戏启动参数或 RPC 展示数据。 */
+    public String microsoftRefreshToken = "";
 
     public AuthResult(String accessToken, String clientToken, String uuid, String playerName,
                       String userType, Map<String, String> userProperties) {

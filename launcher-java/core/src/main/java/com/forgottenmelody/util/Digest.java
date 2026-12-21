@@ -25,6 +25,11 @@ public final class Digest {
         return hash(file, "SHA-1");
     }
 
+    /** 计算文件 SHA-256；用于通用下载清单和发行校验。 */
+    public static String sha256(File file) {
+        return hash(file, "SHA-256");
+    }
+
     /** Modrinth 清单的 SHA-512，复用同一文件摘要实现。 */
     public static String sha512(File file) {
         return hash(file, "SHA-512");
@@ -50,10 +55,14 @@ public final class Digest {
     }
 
     public static boolean sha1Matches(File file, String expected) {
-        if (expected == null || expected.isEmpty()) {
-            return true;
-        }
+        if (expected == null || expected.isEmpty()) return true;
         String actual = sha1(file);
+        return actual != null && actual.equalsIgnoreCase(expected);
+    }
+
+    public static boolean sha256Matches(File file, String expected) {
+        if (expected == null || expected.isEmpty()) return true;
+        String actual = sha256(file);
         return actual != null && actual.equalsIgnoreCase(expected);
     }
 

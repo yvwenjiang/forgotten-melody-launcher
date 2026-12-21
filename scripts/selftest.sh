@@ -20,9 +20,11 @@ echo "     OK"
 
 echo "== [2/7] 单元测试（JSON / 版本模型 / 启动参数） =="
 javac --release 8 -encoding UTF-8 -cp "$CLASSES" -d "$CLASSES" \
-    "$ROOT/tools/LauncherTest.java" "$ROOT/tools/ReuseSafetyTest.java"
+    "$ROOT/tools/LauncherTest.java" "$ROOT/tools/ReuseSafetyTest.java" \
+    "$ROOT/tools/NetworkSecurityTest.java"
 java -Dmclauncher.selftest.offline=true -cp "$CLASSES" LauncherTest
 (cd "$ROOT" && java -cp "$CLASSES" com.forgottenmelody.mc.ReuseSafetyTest)
+java -cp "$CLASSES" NetworkSecurityTest
 
 echo "== [3/7] Rust 核心测试 =="
 (cd "$ROOT/native-rust" && cargo test --offline --quiet)

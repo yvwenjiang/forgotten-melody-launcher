@@ -26,8 +26,8 @@ import java.util.Map;
 /**
  * 账号仓库：把正版 / 离线账号持久化到 {@code ~/.forgotten-melody/accounts.json}。
  *
- * <p>文件为简单 JSON（零依赖解析器 {@link Json}），不保存任何密码；正版账号
- * 仅保存 Minecraft 服务令牌。所有方法在内部同步，可从任意线程调用。
+ * <p>文件为简单 JSON（零依赖解析器 {@link Json}），不保存任何密码；微软 OAuth
+ * refresh token 与 Minecraft 会话令牌保存在当前用户私有目录，所有方法在内部同步。
  */
 public final class AccountStore {
 
@@ -74,6 +74,7 @@ public final class AccountStore {
                     account.xuid = Json.str(m.get("xuid"), "");
                     account.clientId = Json.str(m.get("clientId"), "");
                     account.server = Json.str(m.get("server"), "");
+                    account.microsoftRefreshToken = Json.str(m.get("refreshToken"), "");
                     accounts.add(account);
                 }
             }
@@ -122,6 +123,43 @@ public final class AccountStore {
         save();
     }
 
+    /** 更新同一身份的账号而不改变当前选中账号。 */
+    public synchronized void update(Account account) {
+        if (account == null) return;
+        for (int i = 0; i < accounts.size(); i++) {
+            if (accounts.get(i).sameIdentity(account)) {
+                accounts.set(i, account);
+                save();
+                return;
+            }
+        }
+        accounts.add(account);
+        save();
+    }
+
+    /** 更新账号并显式传播持久化失败；用于 OAuth refresh-token 轮换。 */
+    public synchronized void updateOrThrow(Account account) throws IOException {
+        if (account == null) return;
+        int index = -1;
+        for (int i = 0; i < accounts.size(); i++) {
+            if (accounts.get(i).sameIdentity(account)) { index = i; break; }
+        }
+        Account previous = index < 0 ? null : accounts.get(index);
+        if (index < 0) {
+            accounts.add(account);
+            index = accounts.size() - 1;
+        } else {
+            accounts.set(index, account);
+        }
+        try {
+            com.forgottenmelody.util.Secrets.writePrivate(file, toJson());
+        } catch (IOException e) {
+            if (previous == null) accounts.remove(index);
+            else accounts.set(index, previous);
+            throw e;
+        }
+    }
+
     /** 删除账号；若删除的是当前选中项，则回退到第一个剩余账号。 */
     public synchronized void remove(Account account) {
         if (account == null) {
@@ -159,9 +197,8 @@ public final class AccountStore {
             return;
         }
         try {
-            // 原子写：账号/令牌写一半崩溃也不会把账号文件弄坏
-            com.forgottenmelody.util.Text.write(file, toJson());
-            com.forgottenmelody.util.Secrets.restrict(file);
+            // 临时文件先以私有权限创建，再原子替换，避免令牌短暂暴露给同机其他用户。
+            com.forgottenmelody.util.Secrets.writePrivate(file, toJson());
         } catch (IOException ignored) {
             // 写账号文件失败不影响主流程。
         }
@@ -181,7 +218,8 @@ public final class AccountStore {
                     .append("\",\"token\":\"").append(esc(a.accessToken))
                     .append("\",\"xuid\":\"").append(esc(a.xuid))
                     .append("\",\"clientId\":\"").append(esc(a.clientId))
-                    .append("\",\"server\":\"").append(esc(a.server)).append("\"}");
+                    .append("\",\"server\":\"").append(esc(a.server))
+                    .append("\",\"refreshToken\":\"").append(esc(a.microsoftRefreshToken)).append("\"}");
         }
         return sb.append("]}").toString();
     }

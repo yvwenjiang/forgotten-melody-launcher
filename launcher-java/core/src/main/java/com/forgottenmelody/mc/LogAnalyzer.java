@@ -190,7 +190,9 @@ public final class LogAnalyzer {
         if (log == null || log.isEmpty()) {
             return findings;
         }
-        String text = log.length() > 400000 ? log.substring(log.length() - 400000) : log;
+        String safeLog = com.forgottenmelody.util.LogSanitizer.sanitize(log);
+        String text = safeLog.length() > 400000
+                ? safeLog.substring(safeLog.length() - 400000) : safeLog;
         for (Rule rule : RULES) {
             Matcher m = rule.pattern.matcher(text);
             if (!m.find()) {
@@ -237,7 +239,9 @@ public final class LogAnalyzer {
         if (log == null || log.isEmpty()) {
             return ", ";
         }
-        String text = log.length() > 400000 ? log.substring(log.length() - 400000) : log;
+        String safeLog = com.forgottenmelody.util.LogSanitizer.sanitize(log);
+        String text = safeLog.length() > 400000
+                ? safeLog.substring(safeLog.length() - 400000) : safeLog;
         StringBuilder sb = new StringBuilder();
         String[] lines = text.split("\\r?\\n");
         int stackKept = 0;
@@ -291,7 +295,7 @@ public final class LogAnalyzer {
         if (log == null) {
             return ", ";
         }
-        String[] lines = log.split("\\r?\\n");
+        String[] lines = com.forgottenmelody.util.LogSanitizer.sanitize(log).split("\\r?\\n");
         String fallback = ", ";
         for (int i = lines.length - 1; i >= 0; i--) {
             String line = lines[i].trim();
