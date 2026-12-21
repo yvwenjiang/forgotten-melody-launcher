@@ -34,6 +34,8 @@ public final class Capabilities {
                 "version.list", "core.ping", "core.info"});
         // 只读：把日志翻译成结论 / 瘦身喂给本地 AI；改不了任何文件
         TABLE.put("diagnose.read", new String[]{"diagnose.analyzeLog", "diagnose.digest"});
+        // 导出脱敏诊断包（日志、退出信息、环境摘要）；单独列出，避免只读插件顺手写盘
+        TABLE.put("diagnose.export", new String[]{"diagnose.export"});
         TABLE.put("instance.write", new String[]{"instance.create", "instance.delete", "instance.rename"});
         TABLE.put("version.install", new String[]{"version.install", "version.repair",
                 "version.verify"});

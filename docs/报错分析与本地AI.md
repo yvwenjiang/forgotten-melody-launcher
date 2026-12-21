@@ -202,6 +202,10 @@ for finding_id in digest["ruleHits"]:
 
 插件清单里加 `"capabilities": ["diagnose.read"]` 即可；它**不能**改任何文件。
 
+需要让插件导出脱敏诊断包时，另行声明 `diagnose.export` 能力并调用
+`diagnose.export`（`params.versionId` 可选）。返回诊断包路径、大小、文件数、
+创建时间和解析到的退出码；压缩包只含白名单日志与摘要，已脱敏令牌、密码和用户主目录。
+
 ### 5.1 `launch.status` 事件的状态取值
 
 启动器在游戏生命周期的四个点推事件，`params.data.status` 取值固定为：

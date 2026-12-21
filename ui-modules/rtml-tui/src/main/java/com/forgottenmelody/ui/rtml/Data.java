@@ -307,6 +307,17 @@ final class Data {
         return facade.diagnose(id);
     }
 
+    java.util.Map<String, Object> exportDiagnostics(String id) {
+        try {
+            return facade.exportDiagnostics(id);
+        } catch (Exception e) {
+            java.util.Map<String, Object> out = new java.util.LinkedHashMap<String, Object>();
+            out.put("ok", Boolean.FALSE);
+            out.put("message", e.getMessage() == null ? e.toString() : e.getMessage());
+            return out;
+        }
+    }
+
     String microsoftHint() {
         java.util.Map<String, Object> ms = facade.microsoftStatus();
         if (Boolean.TRUE.equals(ms.get("running"))) {

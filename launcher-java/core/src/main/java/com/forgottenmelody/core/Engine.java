@@ -408,6 +408,20 @@ public final class Engine {
             }
         });
 
+        dispatcher.register("diagnose.export", new Dispatcher.Method() {
+            public Object call(Map<String, Object> params) throws Exception {
+                String versionId = Json.str(params.get("versionId"), config.getVersion());
+                MinecraftLauncher.Config cfg = plan(versionId, config.getMemoryMb());
+                com.forgottenmelody.mc.DiagnosticArchive.Result result =
+                        com.forgottenmelody.mc.DiagnosticArchive.export(
+                                cfg.gameDir, cfg.instanceDir, versionId, Integer.MIN_VALUE);
+                Map<String, Object> out = result.toMap();
+                out.put("ok", Boolean.TRUE);
+                out.put("versionId", versionId == null ? "" : versionId);
+                return out;
+            }
+        });
+
         // ---- content.* ----
         dispatcher.register("content.searchMods", new Dispatcher.Method() {
             public Object call(Map<String, Object> params) throws Exception {

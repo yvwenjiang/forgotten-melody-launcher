@@ -26,6 +26,7 @@ import com.forgottenmelody.download.HttpUtil;
 import com.forgottenmelody.mc.AuthlibInjector;
 import com.forgottenmelody.mc.Compatibility;
 import com.forgottenmelody.mc.DownloadSource;
+import com.forgottenmelody.mc.DiagnosticArchive;
 import com.forgottenmelody.mc.DownloadSources;
 import com.forgottenmelody.mc.Isolation;
 import com.forgottenmelody.mc.JavaDownloader;
@@ -78,6 +79,8 @@ public final class Facade {
     private volatile String launchError = "";
     private volatile boolean launchBusy;
     private volatile String runningId = "";
+    private volatile String lastLaunchVersion = "";
+    private volatile int lastExitCode = Integer.MIN_VALUE;
 
     private volatile boolean msRunning;
     private volatile String msStatus = "未开始";
@@ -768,6 +771,10 @@ public final class Facade {
         out.put("busy", Boolean.valueOf(launchBusy));
         out.put("status", launchStatus);
         out.put("error", launchError);
+        if (lastExitCode != Integer.MIN_VALUE) {
+            out.put("exitCode", Integer.valueOf(lastExitCode));
+            out.put("lastVersionId", lastLaunchVersion);
+        }
         out.put("done", Long.valueOf(0));
         out.put("total", Long.valueOf(0));
         return out;
@@ -795,6 +802,8 @@ public final class Facade {
         launchError = "";
         launchStatus = "正在检查运行环境…";
         runningId = e.id;
+        lastLaunchVersion = e.id;
+        lastExitCode = Integer.MIN_VALUE;
         selectedId = e.id;
         config.setVersion(e.id);
         config.save();
@@ -881,6 +890,7 @@ public final class Facade {
                         public void onExit(int code, MinecraftLauncher.LaunchHandle which) {
                             handle = null;
                             runningId = "";
+                            lastExitCode = code;
                             launchStatus = code == 0 ? "游戏已退出" : "游戏已退出（代码 " + code + "）";
                         }
                     });
@@ -952,6 +962,21 @@ public final class Facade {
         out.put("rootCause", LogAnalyzer.rootCauseLine(text));
         out.put("logFile", MinecraftLauncher.gameLogFile().getAbsolutePath());
         out.put("id", id == null ? selectedId : id);
+        return out;
+    }
+
+    /** 一键导出脱敏诊断包（日志、退出信息、环境摘要与规则结论）。 */
+    public Map<String, Object> exportDiagnostics(String id) throws Exception {
+        String version = id == null || id.trim().isEmpty() ? selectedId : id;
+        int exit = version != null && version.equals(lastLaunchVersion)
+                ? lastExitCode : Integer.MIN_VALUE;
+        File active = version == null || version.trim().isEmpty()
+                ? null : instanceDir(version);
+        DiagnosticArchive.Result result = DiagnosticArchive.export(
+                gameDir, active, version, exit);
+        Map<String, Object> out = result.toMap();
+        out.put("ok", Boolean.TRUE);
+        out.put("versionId", version == null ? "" : version);
         return out;
     }
 

@@ -905,7 +905,8 @@ final class App {
                     : text.contains("WARN") ? theme.warning() : theme.textDim();
             textAt(x, row, text, w, fg, false);
         }
-        textAt(x, y + contentH - 1, "↑/↓ 滚动 · r 重新读取 · 共 " + split.length + " 行",
+        textAt(x, y + contentH - 1, "↑/↓ 滚动 · r 重新读取 · e 导出诊断包 · a 诊断 · 共 "
+                        + split.length + " 行",
                 w, theme.textDim(), false);
     }
 
@@ -915,7 +916,7 @@ final class App {
         int w = contentW;
         String[][] keys = {
                 {"1 - 5", "启动 / 版本 / 内容 / 账号 / 设置"},
-                {"l / ?", "日志 / 帮助（日志页 a 诊断）"},
+                {"l / ?", "日志 / 帮助（日志页 a 诊断 / e 导出诊断包）"},
                 {"↑ ↓", "在实例、模组、账号、设置之间移动"},
                 {"Enter", "执行当前项（启动 / 切换 / 编辑）"},
                 {"← →", "内容页切换分类；设置页调整数值"},
@@ -1524,6 +1525,17 @@ final class App {
             if (entry != null) {
                 java.util.Map<String, Object> report = data.diagnose(entry.id);
                 toast(String.valueOf(report.get("summary")));
+            }
+            return;
+        }
+        if ("e".equals(key) && view == View.LOGS) {
+            Data.Entry entry = selected();
+            java.util.Map<String, Object> result = data.exportDiagnostics(
+                    entry == null ? "" : entry.id);
+            if (Boolean.TRUE.equals(result.get("ok"))) {
+                toast("诊断包已导出：" + result.get("file"));
+            } else {
+                toast("导出失败：" + result.get("message"));
             }
             return;
         }

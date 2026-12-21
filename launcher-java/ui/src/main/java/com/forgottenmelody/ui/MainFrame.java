@@ -411,7 +411,11 @@ public final class MainFrame extends JFrame {
         java.setToolTipText("Java 下载页：多版本下载 / 设为默认 / 删除 / 打开目录");
         java.addActionListener(e -> openJavaManager());
         FlatButton log = new FlatButton("运行日志", null, false);
-        log.addActionListener(e -> new LogDialog(this, getLogText()).setVisible(true));
+        log.addActionListener(e -> {
+            String version = selectedVersion();
+            new LogDialog(this, getLogText(), gameDir,
+                    version == null ? null : instanceDirOf(version), version).setVisible(true);
+        });
         right.add(java);
         right.add(tools);
         right.add(mods);

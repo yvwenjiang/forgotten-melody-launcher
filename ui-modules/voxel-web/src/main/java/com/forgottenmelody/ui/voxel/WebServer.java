@@ -413,6 +413,8 @@ final class WebServer {
         } else if ("/api/account/microsoft/cancel".equals(path)) {
             facade.cancelMicrosoftLogin();
             json(exchange, 200, ok("正在取消登录"));
+        } else if ("/api/diagnose/export".equals(path)) {
+            json(exchange, 200, facade.exportDiagnostics(Facade.str(body.get("id"), "")));
         } else if ("/api/task/cancel".equals(path)) {
             facade.task.cancel();
             json(exchange, 200, ok("正在取消任务"));

@@ -8,6 +8,7 @@
 
 package com.forgottenmelody.ui;
 
+import com.forgottenmelody.mc.DiagnosticArchive;
 import com.forgottenmelody.mc.LogAnalyzer;
 
 import javax.swing.BorderFactory;
@@ -22,12 +23,24 @@ import java.awt.Dimension;
 import java.awt.FlowLayout;
 import java.awt.Font;
 import java.awt.Window;
+import java.io.File;
 
 /** 运行日志窗：只读等宽文本，支持自动滚动。 */
 public final class LogDialog extends JDialog {
 
+    private final File gameDir;
+    private final File instanceDir;
+    private final String versionId;
+
     public LogDialog(Window owner, String content) {
+        this(owner, content, null, null, null);
+    }
+
+    public LogDialog(Window owner, String content, File gameDir, File instanceDir, String versionId) {
         super(owner, "运行日志", Dialog.ModalityType.MODELESS);
+        this.gameDir = gameDir;
+        this.instanceDir = instanceDir;
+        this.versionId = versionId;
         JPanel root = new JPanel(new BorderLayout(0, 10));
         root.setBackground(Skin.CARD);
         root.setBorder(BorderFactory.createEmptyBorder(14, 16, 12, 16));
@@ -48,8 +61,51 @@ public final class LogDialog extends JDialog {
         javax.swing.JButton analyze = Skin.button("分析报错", true);
         analyze.setToolTipText("识别常见崩溃/启动失败原因并给出处理建议");
         analyze.addActionListener(e -> showAnalysis(area.getText()));
+        javax.swing.JButton export = Skin.button("导出诊断包", false);
+        export.setToolTipText("导出已脱敏的日志、退出信息与环境摘要 ZIP");
+        export.addActionListener(e -> {
+            export.setEnabled(false);
+            export.setText("正在导出…");
+            Thread worker = new Thread(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        final DiagnosticArchive.Result result = DiagnosticArchive.export(
+                                gameDir, instanceDir, versionId, Integer.MIN_VALUE);
+                        SwingUtilities.invokeLater(new Runnable() {
+                            @Override
+                            public void run() {
+                                export.setEnabled(true);
+                                export.setText("导出诊断包");
+                                new MessageDialog(LogDialog.this, "诊断包已导出",
+                                        "已导出：\n" + result.file.getAbsolutePath()
+                                                + "\n\n文件数：" + result.files
+                                                + "\n大小：" + result.bytes + " 字节\n\n"
+                                                + "已自动脱敏令牌、密码与用户主目录；"
+                                                + "可直接发给排障者。", false).setVisible(true);
+                                com.forgottenmelody.util.Platform.openPath(result.file.getParentFile());
+                            }
+                        });
+                    } catch (final Exception ex) {
+                        SwingUtilities.invokeLater(new Runnable() {
+                            @Override
+                            public void run() {
+                                export.setEnabled(true);
+                                export.setText("导出诊断包");
+                                new MessageDialog(LogDialog.this, "导出失败",
+                                        ex.getMessage() == null ? ex.toString() : ex.getMessage(),
+                                        false).setVisible(true);
+                            }
+                        });
+                    }
+                }
+            }, "diagnostic-export");
+            worker.setDaemon(true);
+            worker.start();
+        });
         javax.swing.JButton close = Skin.button("关闭", false);
         close.addActionListener(e -> dispose());
+        buttons.add(export);
         buttons.add(analyze);
         buttons.add(close);
         root.add(buttons, BorderLayout.SOUTH);
@@ -57,7 +113,7 @@ public final class LogDialog extends JDialog {
         setContentPane(root);
         GlassDialog.wrap(this);
         pack();
-        UiScale.fitToScreen(this, 520, 360);
+        UiScale.fitToScreen(this, 560, 360);
         SwingUtilities.invokeLater(() -> area.setCaretPosition(area.getDocument().getLength()));
     }
 

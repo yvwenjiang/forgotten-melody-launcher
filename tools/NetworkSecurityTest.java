@@ -40,6 +40,7 @@ public final class NetworkSecurityTest {
         diagnosticSecretsAreRedacted();
         digestAlgorithms();
         httpRangeResume();
+        diagnosticArchiveIsRedacted();
         zipSlipIsBlocked();
 
         System.out.println("通过 " + pass + " 项，失败 " + fail + " 项");
@@ -265,7 +266,116 @@ public final class NetworkSecurityTest {
         }
     }
 
-    // ------------------------------------------------------------ 8. zip-slip
+    // ------------------------------------------------------------ 8. diagnostic archive
+
+    private static void diagnosticArchiveIsRedacted() throws Exception {
+        Path home = Files.createTempDirectory("fm-diag");
+        String oldHome = System.getProperty("user.home");
+        String oldMelody = System.getProperty("melody.home");
+        try {
+            Path root = home.resolve(".forgotten-melody");
+            System.setProperty("user.home", home.toString());
+            System.setProperty("melody.home", root.toString());
+            Path logs = root.resolve("logs");
+            Files.createDirectories(logs);
+            String launcherLog = "===== 启动 Sun Jan 01 00:00:00 UTC 2025 =====\n"
+                    + "java -Dfoo=bar --accessToken launch-secret --refreshToken refresh-secret\n"
+                    + "Authorization: Bearer bearer-secret\n"
+                    + "password=hunter2\n"
+                    + "access_token=access-secret\n"
+                    + "Caused by: java.lang.OutOfMemoryError: Java heap space\n"
+                    + "===== \u9000\u51fa\u7801 42 =====\n";
+            Files.write(logs.resolve("mclauncher-game.log"),
+                    launcherLog.getBytes(StandardCharsets.UTF_8));
+
+            Path game = home.resolve("game");
+            Path instance = game.resolve("versions/test");
+            Files.createDirectories(instance.resolve("logs"));
+            Files.createDirectories(instance.resolve("crash-reports"));
+            Files.createDirectories(instance.resolve("mods"));
+            Files.write(instance.resolve("logs/latest.log"),
+                    ("latest log token=latest-secret at " + home + "\n")
+                            .getBytes(StandardCharsets.UTF_8));
+            Files.write(instance.resolve("crash-reports/crash-test.txt"),
+                    ("crash refresh_token=crash-secret at " + instance + "\n")
+                            .getBytes(StandardCharsets.UTF_8));
+            Files.write(instance.resolve("hs_err_pid123.log"),
+                    ("SIGSEGV secret=hs-secret at " + instance + "\n")
+                            .getBytes(StandardCharsets.UTF_8));
+            Files.write(instance.resolve("mods/example-mod.jar"), new byte[]{1, 2, 3});
+
+            File outDir = home.resolve("diag-out").toFile();
+            com.forgottenmelody.mc.DiagnosticArchive.Result result =
+                    com.forgottenmelody.mc.DiagnosticArchive.export(
+                            outDir, game.toFile(), instance.toFile(), "test", Integer.MIN_VALUE);
+            check(result.file.isFile() && result.bytes > 0, "诊断包 ZIP 已生成");
+
+            boolean safeNames = true;
+            boolean noSecrets = true;
+            boolean noHome = true;
+            boolean hasGameLog = false;
+            boolean hasLatest = false;
+            boolean hasCrash = false;
+            boolean hasHsErr = false;
+            boolean hasDiagnosis = false;
+            String manifestText = "";
+            String diagnosisText = "";
+            try (ZipFile zip = new ZipFile(result.file)) {
+                java.util.Enumeration<? extends ZipEntry> entries = zip.entries();
+                while (entries.hasMoreElements()) {
+                    ZipEntry entry = entries.nextElement();
+                    String name = entry.getName();
+                    if (name.contains("..") || name.startsWith("/") || name.contains("\\")) {
+                        safeNames = false;
+                    }
+                    if ("logs/mclauncher-game.log".equals(name)) hasGameLog = true;
+                    if ("logs/latest.log".equals(name)) hasLatest = true;
+                    if (name.startsWith("logs/crash-reports/")) hasCrash = true;
+                    if ("logs/hs_err.log".equals(name)) hasHsErr = true;
+                    if ("diagnosis.txt".equals(name)) hasDiagnosis = true;
+                    try (InputStream in = zip.getInputStream(entry)) {
+                        java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream();
+                        byte[] buf = new byte[8192];
+                        int n;
+                        while ((n = in.read(buf)) > 0) bytes.write(buf, 0, n);
+                        String text = new String(bytes.toByteArray(), StandardCharsets.UTF_8);
+                        for (String secret : new String[]{"launch-secret", "refresh-secret",
+                                "bearer-secret", "hunter2", "access-secret", "latest-secret",
+                                "crash-secret", "hs-secret"}) {
+                            if (text.contains(secret)) noSecrets = false;
+                        }
+                        if (text.contains(home.toString())) noHome = false;
+                        if ("manifest.json".equals(name)) manifestText = text;
+                        if ("diagnosis.txt".equals(name)) diagnosisText = text;
+                    }
+                }
+            }
+            check(safeNames, "诊断包条目名无路径穿越");
+            check(hasGameLog && hasLatest && hasCrash && hasHsErr && hasDiagnosis,
+                    "诊断包包含日志、崩溃报告、hs_err 与诊断报告");
+            check(noSecrets, "诊断包已移除令牌、密码与 OAuth 秘密");
+            check(noHome, "诊断包已隐藏用户主目录路径");
+            check(diagnosisText.contains("42") && diagnosisText.contains("\u5185\u5b58\u4e0d\u8db3"),
+                    "诊断报告包含退出码与规则结论");
+            java.util.Map<String, Object> manifest = com.forgottenmelody.util.Json.obj(
+                    com.forgottenmelody.util.Json.parse(manifestText));
+            java.util.Map<String, Object> launch = manifest == null ? null
+                    : com.forgottenmelody.util.Json.obj(manifest.get("launch"));
+            java.util.Map<String, Object> inst = manifest == null ? null
+                    : com.forgottenmelody.util.Json.obj(manifest.get("instance"));
+            check(launch != null && com.forgottenmelody.util.Json.num(launch.get("exitCode"), -1) == 42,
+                    "清单记录了显式退出码 42");
+            check(inst != null && String.valueOf(inst.get("mods")).contains("example-mod.jar"),
+                    "清单记录了实例模组文件名");
+        } finally {
+            System.setProperty("user.home", oldHome == null ? "" : oldHome);
+            if (oldMelody == null) System.clearProperty("melody.home");
+            else System.setProperty("melody.home", oldMelody);
+            deleteTree(home);
+        }
+    }
+
+    // ------------------------------------------------------------ 9. zip-slip
 
     private static void zipSlipIsBlocked() throws Exception {
         Path dir = Files.createTempDirectory("fm-zip");

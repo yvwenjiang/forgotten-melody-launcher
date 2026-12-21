@@ -10,7 +10,7 @@ import java.util.regex.Pattern;
 public final class LogSanitizer {
     private static final Pattern BEARER = Pattern.compile("(?i)(\\bBearer\\s+)[A-Za-z0-9._~+/=-]{8,}");
     private static final Pattern KEY_VALUE = Pattern.compile(
-            "(?i)(\\b(?:access_token|refresh_token|accessToken|refreshToken|client_secret|clientSecret|password|passwd|token)\\b\\s*[=:]\\s*[\\\"']?)[^\\s,;\\\"']+");
+            "(?i)(\\b(?:access_token|refresh_token|accessToken|refreshToken|client_secret|clientSecret|password|passwd|token|secret|api_key|apiKey|session)\\b\\s*[=:]\\s*[\\\"']?)[^\\s,;\\\"']+");
     private static final Pattern COMMAND_TOKEN = Pattern.compile(
             "(?i)(--(?:accessToken|refreshToken|token|password)(?:=|\\s+))[^\\s\\\"]+");
 

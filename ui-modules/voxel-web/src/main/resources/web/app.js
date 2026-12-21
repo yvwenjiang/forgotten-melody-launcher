@@ -436,6 +436,7 @@ function renderLog() {
       <div class="section-head"><h2>游戏日志${cur ? ' · ' + esc(cur.id) : ''}</h2>
         <div class="flex gap8">
           ${cur ? `<button class="btn sm" data-act="diagnose" data-id="${esc(cur.id)}">诊断崩溃</button>` : ''}
+          ${cur ? `<button class="btn sm" data-act="exportDiagnose" data-id="${esc(cur.id)}">导出诊断包</button>` : ''}
           <button class="btn sm" data-act="reloadLog">刷新</button>
           <button class="btn sm" data-act="openLogs">打开日志目录</button>
         </div></div>
@@ -452,6 +453,7 @@ function diagnoseHtml() {
   return `<div class="card pad" style="margin-bottom:12px">
     <b style="font-size:13px">诊断结果</b>
     <p class="muted" style="font-size:12px;margin:6px 0">${esc(d.summary || '没有发现问题')}</p>
+    ${d.exportFile ? `<p class="muted" style="font-size:11.5px;margin:4px 0">诊断包：${esc(d.exportFile)}（${esc(String(d.exportFiles || 0))} 个文件，已脱敏）</p>` : ''}
     ${items.map((f) => `<div style="padding:8px 0;border-top:1px solid var(--border)">
       <b style="font-size:12.5px">${esc(f.title)}</b>
       <p class="muted" style="font-size:11.5px;margin:3px 0">${esc(f.detail || '')}</p>
@@ -1188,6 +1190,19 @@ async function doAction(name, el) {
         if (box) box.insertAdjacentHTML('beforebegin', diagnoseHtml());
       }
       toast(result.summary || '诊断完成', true);
+      return;
+    }
+    case 'exportDiagnose': {
+      const result = await api('/api/diagnose/export', { id });
+      if (result.ok) {
+        S.diagnose = Object.assign({}, S.diagnose || {}, {
+          exportFile: result.file, exportFiles: result.files,
+        });
+        render();
+        toast('诊断包已导出：' + result.file, true);
+      } else {
+        toast(result.message || '导出失败', false);
+      }
       return;
     }
     case 'contentTab':
