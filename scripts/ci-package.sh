@@ -31,7 +31,13 @@ archive_tree() {
         swing)
             cp "$ROOT/dist/linux/launcher-ui.jar" "$tree/"
             cp "$ROOT/dist/linux/launcher.jar" "$tree/"
-            cp "$ROOT/dist/linux/run.sh" "$tree/run.sh"
+            cat > "$tree/run.sh" <<'EOF'
+#!/usr/bin/env bash
+set -eu
+cd -- "$(dirname -- "$0")"
+exec "${FM_JAVA:-java}" -Xms16m -Xmx256m -XX:+UseSerialGC \\
+    -Djava.library.path=. -jar launcher.jar "$@"
+EOF
             ;;
         tui)
             cp "$ROOT/dist/modules/rtml-tui.jar" "$tree/"
