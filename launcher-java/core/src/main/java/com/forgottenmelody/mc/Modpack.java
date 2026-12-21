@@ -1295,7 +1295,7 @@ public final class Modpack {
      *   <li><b>符号链接</b>：zip 里的 symlink 条目在解压后会指向别处，一律跳过。</li>
      * </ol>
      */
-    private static int extractPrefix(ZipFile zip, String prefix, File destDir, Listener l)
+    static int extractPrefix(ZipFile zip, String prefix, File destDir, Listener l)
             throws IOException {
         int count = 0;
         long total = 0;
@@ -1374,7 +1374,7 @@ public final class Modpack {
         return false;
     }
 
-    private static String readText(ZipFile zip, String name) {
+    static String readText(ZipFile zip, String name) {
         ZipEntry entry = zip.getEntry(name);
         if (entry == null) {
             return null;
@@ -1412,19 +1412,19 @@ public final class Modpack {
         return cancel != null && cancel.isCancelled();
     }
 
-    private static void log(Listener l, String line) {
+    static void log(Listener l, String line) {
         if (l != null) {
             l.onLog(line);
         }
     }
 
-    private static void status(Listener l, String text) {
+    static void status(Listener l, String text) {
         if (l != null) {
             l.onStatus(text);
         }
     }
 
-    private static void progress(Listener l, long done, long total) {
+    static void progress(Listener l, long done, long total) {
         if (l != null) {
             l.onProgress(done, total);
         }

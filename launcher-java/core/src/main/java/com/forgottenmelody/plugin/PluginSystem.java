@@ -18,7 +18,7 @@ import java.util.List;
 /**
  * 插件系统（白皮书第 5 章）。
  *
- * <p>职责三件事：扫描 {@code plugins/}、按清单拉起 Python 子进程、统一关闭。
+ * <p>职责三件事：扫描 {@code plugins/}、按清单拉起 Python 子进程或加载进程内 Java 插件、统一关闭。
  * 宿主（启动器）本身不引入任何 Python 依赖；没装 Python 只是插件无法启动，
  * 主程序照常可用（UI 里会显示原因）。
  */
@@ -278,7 +278,15 @@ public final class PluginSystem {
             plugins.addAll(scan());
         }
         loadDisabled();
-        if (!plugins.isEmpty() && python.isEmpty()) {
+        boolean hasPython = false;
+        for (PluginProcess plugin : plugins) {
+            if (plugin.manifest().valid() && !disabled.contains(plugin.manifest().id)
+                    && !plugin.manifest().javaPlugin()) {
+                hasPython = true;
+                break;
+            }
+        }
+        if (hasPython && python.isEmpty()) {
             // 先看启动器自己装的便携版，再看系统里的 Python
             python = PythonRuntime.resolve("");
         }
@@ -292,7 +300,7 @@ public final class PluginSystem {
                 plugin.log("清单有问题：" + plugin.manifest().problem);
                 continue;
             }
-            if (python.isEmpty()) {
+            if (!plugin.manifest().javaPlugin() && python.isEmpty()) {
                 plugin.log("找不到 Python：" + PythonRuntime.installHint());
                 continue;
             }

@@ -1,0 +1,20 @@
+{
+  "id": "example-java",
+  "name": "示例：Java 进程内插件",
+  "version": "1.0.0",
+  "core_api_version": ">=1.0.0 <2.0.0",
+  "language": "java",
+  "entry": "plugin.jar",
+  "main_class": "example.java.plugin.ExampleJavaPlugin",
+  "capabilities": [
+    "instance.read",
+    "instance.snapshot",
+    "content.read",
+    "content.transfer",
+    "plugin.data",
+    "plugin.ui",
+    "event.read"
+  ],
+  "ui": {"type": "native", "window_title": "Java 示例插件"},
+  "description": "演示进程内 Java 插件 API：能力白名单调用、事件订阅、跨界面按钮/页面与插件数据。"
+}

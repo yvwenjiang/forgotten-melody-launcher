@@ -20,6 +20,7 @@ import com.forgottenmelody.mc.DownloadSources;
 import com.forgottenmelody.mc.FileOps;
 import com.forgottenmelody.mc.InstanceLayout;
 import com.forgottenmelody.mc.InstanceScanner;
+import com.forgottenmelody.mc.InstanceSnapshot;
 import com.forgottenmelody.mc.JavaRuntime;
 import com.forgottenmelody.mc.LaunchScript;
 import com.forgottenmelody.mc.MinecraftLauncher;
@@ -492,6 +493,71 @@ public final class FacadeInstall {
                 return "已导入 " + copied + " 个文件";
             }
         });
+    }
+
+    // ------------------------------------------------------------------ 实例快照
+
+    public List<Object> snapshots(String id) {
+        String vid = resolveId(id);
+        List<Object> out = new ArrayList<Object>();
+        for (InstanceSnapshot.Info info : InstanceSnapshot.list(vid)) {
+            out.add(info.toMap());
+        }
+        return out;
+    }
+
+    public Map<String, Object> createSnapshot(String id, String label) {
+        requireSnapshotIdle("创建快照");
+        String vid = resolveId(id);
+        String text = label == null ? "" : label.trim();
+        if (text.length() > 120) {
+            text = text.substring(0, 120);
+        }
+        if (text.isEmpty()) {
+            text = "手动快照";
+        }
+        try {
+            InstanceSnapshot.Info info = InstanceSnapshot.create(
+                    facade.instanceDir(vid), vid, text, false);
+            Map<String, Object> out = info.toMap();
+            out.put("ok", Boolean.TRUE);
+            return out;
+        } catch (java.io.IOException e) {
+            throw new IllegalStateException("创建快照失败：" + e.getMessage(), e);
+        }
+    }
+
+    public Map<String, Object> restoreSnapshot(String id, String snapshotId) {
+        requireSnapshotIdle("恢复快照");
+        String vid = resolveId(id);
+        if (snapshotId == null || snapshotId.trim().isEmpty()) {
+            throw new IllegalArgumentException("请指定快照 ID");
+        }
+        try {
+            InstanceSnapshot.RestoreResult result = InstanceSnapshot.restore(
+                    facade.instanceDir(vid), vid, snapshotId.trim());
+            facade.refresh();
+            Map<String, Object> out = result.toMap();
+            out.put("ok", Boolean.TRUE);
+            return out;
+        } catch (java.io.IOException e) {
+            throw new IllegalStateException("恢复快照失败：" + e.getMessage(), e);
+        }
+    }
+
+    public boolean deleteSnapshot(String id, String snapshotId) {
+        requireSnapshotIdle("删除快照");
+        String vid = resolveId(id);
+        if (snapshotId == null || snapshotId.trim().isEmpty()) {
+            return false;
+        }
+        return InstanceSnapshot.delete(vid, snapshotId.trim());
+    }
+
+    private void requireSnapshotIdle(String action) {
+        if (facade.running() || facade.launchBusy() || facade.task.isRunning()) {
+            throw new IllegalStateException("游戏运行或任务进行中，暂不能" + action);
+        }
     }
 
     private String resolveId(String id) {

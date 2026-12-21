@@ -129,7 +129,7 @@ public final class PluginsDialog extends JDialog {
         enableBox.setFont(Theme.font(Font.PLAIN, 10.5f));
         enableBox.setForeground(Skin.MUTED);
         enableBox.setSelected(config.getPluginSystemEnabled());
-        enableBox.setToolTipText("插件是独立的 Python 进程，崩溃不会影响启动器；需要本机 Python 3.9+");
+        enableBox.setToolTipText("支持 Python 子进程插件与进程内 Java 插件；Python 插件需要本机 Python 3.9+，Java 插件与启动器同 JVM 运行");
         enableBox.addActionListener(e -> {
             config.setPluginSystemEnabled(enableBox.isSelected());
             config.save();

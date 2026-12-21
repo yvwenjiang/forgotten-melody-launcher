@@ -13,6 +13,7 @@ import com.forgottenmelody.core.Dispatcher;
 import com.forgottenmelody.core.Engine;
 import com.forgottenmelody.core.Frames;
 import com.forgottenmelody.core.PluginStore;
+import com.forgottenmelody.plugin.api.JavaPlugin;
 import com.forgottenmelody.util.Json;
 
 import java.io.BufferedInputStream;
@@ -21,6 +22,8 @@ import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.net.URL;
+import java.net.URLClassLoader;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -30,16 +33,18 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
- * 一个 Python 插件进程（白皮书 5.4）。
+ * 一个 Python 插件进程或进程内 Java 插件（白皮书 5.4）。
  *
- * <p>宿主把它当子进程拉起来，双向都用 {@link Frames} 通信（stdin/stdout）：
+ * <p>Python 插件由宿主当子进程拉起来，双向都用 {@link Frames} 通信（stdin/stdout）：
  * <ul>
  *   <li>宿主 → 插件：{@code plugin.initialize}、{@code plugin.shutdown}、{@code event.emit}</li>
  *   <li>插件 → 宿主：任意被能力白名单允许的方法（{@code content.searchMods} 等），
  *       以及 {@code plugin.log} 日志</li>
  * </ul>
  *
- * <p>进程隔离带来的是「插件崩了启动器不会跟着崩」：reader 线程读到 EOF 就把状态置为 STOPPED。
+ * <p>Python 进程隔离带来的是「插件崩了启动器不会跟着崩」：reader 线程读到 EOF 就把状态置为 STOPPED。
+ * Java 插件则通过 {@code plugin.json} 的 {@code language=java} 在同一 JVM 中加载，
+ * 与其他插件共享能力白名单、事件总线和跨界面 UI 注册。
  */
 public final class PluginProcess {
 
@@ -111,10 +116,22 @@ public final class PluginProcess {
     private volatile State state = State.IDLE;
     private volatile String error = "";
     private volatile boolean stopping;
+    private volatile JavaPlugin javaPlugin;
+    private volatile JavaPluginContextImpl javaContext;
+    private volatile URLClassLoader javaLoader;
+    private volatile java.util.concurrent.ExecutorService javaEvents;
     /** 事件推送器（注册到 Engine，停止时摘掉）。 */
     private final Engine.Pusher pusher = new Engine.Pusher() {
         public void push(Dispatcher target, String frame) {
-            if (target == dispatcher) {
+            if (target != dispatcher) {
+                return;
+            }
+            if (manifest.javaPlugin()) {
+                JavaPluginContextImpl ctx = javaContext;
+                if (ctx != null) {
+                    ctx.onFrame(frame);
+                }
+            } else {
                 send(frame);
             }
         }
@@ -162,8 +179,15 @@ public final class PluginProcess {
         event.put("target", target);
         try {
             uiActions.execute(() -> {
-                if (running() && !stopping && ui.permitsButton(target, id))
+                if (!running() || stopping || !ui.permitsButton(target, id)) return;
+                if (manifest.javaPlugin()) {
+                    JavaPluginContextImpl ctx = javaContext;
+                    if (ctx != null) {
+                        ctx.fireButton(target, id);
+                    }
+                } else {
                     send(Dispatcher.notification("plugin.ui.action", event));
+                }
             });
             return true;
         } catch (java.util.concurrent.RejectedExecutionException e) {
@@ -202,7 +226,12 @@ public final class PluginProcess {
         }
         state = State.STARTING;
         error = "";
+        stopping = false;
         engineRef = engine;
+        if (manifest.javaPlugin()) {
+            startJava(engine);
+            return;
+        }
         try {
             ProcessBuilder builder = new ProcessBuilder(python, manifest.entry);
             builder.directory(dir);
@@ -269,6 +298,51 @@ public final class PluginProcess {
         }
     }
 
+    /** 启动进程内 Java 插件。 */
+    private void startJava(final Engine engine) {
+        try {
+            if (manifest.mainClass == null || manifest.mainClass.trim().isEmpty()) {
+                throw new IOException("Java 插件缺少 main_class");
+            }
+            File base = dir.getCanonicalFile();
+            File jar = new File(dir, manifest.entry).getCanonicalFile();
+            if (!jar.isFile() || !jar.toPath().startsWith(base.toPath())) {
+                throw new IOException("Java 插件入口 JAR 不存在或越界：" + manifest.entry);
+            }
+            URLClassLoader loader = new URLClassLoader(
+                    new URL[]{jar.toURI().toURL()}, PluginProcess.class.getClassLoader());
+            javaLoader = loader;
+            Class<?> type = Class.forName(manifest.mainClass, true, loader);
+            if (!JavaPlugin.class.isAssignableFrom(type)) {
+                throw new IOException("main_class 未实现 JavaPlugin：" + manifest.mainClass);
+            }
+            Object instance = type.getDeclaredConstructor().newInstance();
+            JavaPlugin plugin = (JavaPlugin) instance;
+
+            engine.registerOn(dispatcher, store);
+            engine.addListener(dispatcher);
+            engine.addPusher(pusher);
+            javaEvents = java.util.concurrent.Executors.newSingleThreadExecutor(task -> {
+                Thread thread = new Thread(task, "plugin-java-" + manifest.id);
+                thread.setDaemon(true);
+                return thread;
+            });
+            JavaPluginContextImpl context = new JavaPluginContextImpl(
+                    this, engine, dispatcher, ui, javaEvents);
+            javaPlugin = plugin;
+            javaContext = context;
+            plugin.onLoad(context);
+            if (state == State.STARTING) {
+                state = State.RUNNING;
+            }
+            initialized.countDown();
+            log("已启动（Java 进程内插件，主类 " + manifest.mainClass + "）");
+        } catch (Throwable t) {
+            String message = t.getMessage() == null ? t.toString() : t.getMessage();
+            fail("Java 插件启动失败：" + message);
+        }
+    }
+
     private Map<String, Object> initializeParams(String endpoint) {
         Map<String, Object> params = new LinkedHashMap<String, Object>();
         params.put("pluginId", manifest.id);
@@ -291,6 +365,10 @@ public final class PluginProcess {
 
     /** 优雅关闭：发 shutdown，等 10 秒，再强杀。 */
     public void stop(long timeoutMs) {
+        if (manifest.javaPlugin()) {
+            stopJava();
+            return;
+        }
         stopping = true;
         uiActions.shutdownNow();
         try {
@@ -322,6 +400,53 @@ public final class PluginProcess {
             }
             log("已停止");
         }
+    }
+
+    /** 停止进程内 Java 插件并释放类加载器。 */
+    private void stopJava() {
+        stopping = true;
+        uiActions.shutdownNow();
+        JavaPlugin plugin = javaPlugin;
+        JavaPluginContextImpl context = javaContext;
+        if (plugin != null) {
+            try {
+                plugin.onDisable();
+            } catch (Throwable t) {
+                log("Java 插件 onDisable 失败：" + t);
+            }
+        }
+        if (context != null) {
+            context.close();
+        }
+        Engine engine = engineRef;
+        if (engine != null) {
+            engine.removePusher(pusher);
+            engine.removeListener(dispatcher);
+        }
+        java.util.concurrent.ExecutorService events = javaEvents;
+        if (events != null) {
+            events.shutdownNow();
+        }
+        URLClassLoader loader = javaLoader;
+        if (loader != null) {
+            try {
+                loader.close();
+            } catch (IOException ignored) {
+                // 忽略
+            }
+        }
+        javaPlugin = null;
+        javaContext = null;
+        javaLoader = null;
+        javaEvents = null;
+        process = null;
+        out = null;
+        ui.clear();
+        if (state != State.FAILED) {
+            state = State.STOPPED;
+        }
+        initialized.countDown();
+        log("已停止");
     }
 
     private void closeQuietly() {

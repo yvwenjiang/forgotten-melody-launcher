@@ -1,0 +1,18 @@
+{
+  "id": "instance-packs",
+  "name": "整合包与实例快照",
+  "version": "1.0.0",
+  "core_api_version": ">=1.0.0 <2.0.0",
+  "entry": "main.py",
+  "sdk_modules": ["plugin_ui"],
+  "capabilities": [
+    "instance.read",
+    "instance.snapshot",
+    "content.read",
+    "content.transfer",
+    "plugin.data",
+    "plugin.ui"
+  ],
+  "ui": {"type": "none"},
+  "description": "以插件形式提供实例快照/回滚、整合包导出、升级预览与带自动回滚点的原地升级，并注册到现代桌面、2014 桌面、Web 和 TUI。"
+}

@@ -17,6 +17,7 @@ import com.forgottenmelody.mc.CurseForge;
 import com.forgottenmelody.mc.DownloadSources;
 import com.forgottenmelody.mc.FileOps;
 import com.forgottenmelody.mc.Modpack;
+import com.forgottenmelody.mc.ModpackTransfer;
 import com.forgottenmelody.mc.Modrinth;
 import com.forgottenmelody.mc.Mods;
 import com.forgottenmelody.mc.Paths;
@@ -565,6 +566,118 @@ public final class FacadeContent {
                 return "整合包安装完成：" + result.summary();
             }
         });
+    }
+
+    // ------------------------------------------------------------------ 整合包导出 / 升级 / 回滚
+
+    public Map<String, Object> describeModpack(String path) {
+        File pack = new File(path == null ? "" : path);
+        if (!pack.isFile()) {
+            throw new IllegalArgumentException("整合包文件不存在：" + pack);
+        }
+        try {
+            Modpack.Result result = Modpack.describe(pack);
+            Map<String, Object> out = new LinkedHashMap<String, Object>();
+            out.put("ok", Boolean.TRUE);
+            out.put("format", result.format == null ? "" : result.format.name());
+            out.put("packId", result.packId == null ? "" : result.packId);
+            out.put("packName", result.packName == null ? "" : result.packName);
+            out.put("packVersion", result.packVersion == null ? "" : result.packVersion);
+            out.put("mcVersion", result.mcVersion == null ? "" : result.mcVersion);
+            out.put("loaderName", result.loaderName == null ? "" : result.loaderName);
+            return out;
+        } catch (Exception e) {
+            throw new IllegalStateException("读取整合包失败：" + e.getMessage(), e);
+        }
+    }
+
+    public Map<String, Object> previewUpgrade(final Map<String, Object> body) {
+        final String id = Facade.str(body.get("id"), facade.selectedId());
+        final String path = Facade.str(body.get("path"), "").trim();
+        final Facade.Entry entry = facade.entry(id);
+        if (entry == null) {
+            throw new IllegalArgumentException("请先选择版本");
+        }
+        if (path.isEmpty()) {
+            throw new IllegalArgumentException("请选择整合包文件");
+        }
+        File pack = new File(path);
+        if (!pack.isFile()) {
+            throw new IllegalArgumentException("整合包文件不存在：" + pack);
+        }
+        try {
+            ModpackTransfer.Preview preview = ModpackTransfer.preview(pack,
+                    facade.gameDir(), entry.id, facade.instanceDir(entry.id));
+            return preview.toMap();
+        } catch (Exception e) {
+            throw new IllegalStateException("预览整合包升级失败：" + e.getMessage(), e);
+        }
+    }
+
+    public Task exportModpack(final Map<String, Object> body) {
+        final String id = Facade.str(body.get("id"), facade.selectedId());
+        final String path = Facade.str(body.get("path"), "").trim();
+        final Facade.Entry entry = facade.entry(id);
+        if (entry == null) {
+            throw new IllegalArgumentException("请先选择版本");
+        }
+        return facade.runTask("modpack-export", "导出整合包 " + entry.id,
+                new Facade.TaskBody() {
+                    @Override
+                    public String run(Task task) throws Exception {
+                        File out = path.isEmpty() ? null : new File(path);
+                        ModpackTransfer.ExportResult result = ModpackTransfer.export(
+                                facade.gameDir(), entry.id, facade.instanceDir(entry.id), out);
+                        task.detail("path", result.file.getAbsolutePath());
+                        task.detail("files", Integer.valueOf(result.files));
+                        task.detail("bytes", Long.valueOf(result.bytes));
+                        return "已导出整合包：" + result.file.getAbsolutePath();
+                    }
+                });
+    }
+
+    public Task upgradeModpack(final Map<String, Object> body) {
+        final String id = Facade.str(body.get("id"), facade.selectedId());
+        final String path = Facade.str(body.get("path"), "").trim();
+        final Facade.Entry entry = facade.entry(id);
+        if (entry == null) {
+            throw new IllegalArgumentException("请先选择版本");
+        }
+        if (path.isEmpty()) {
+            throw new IllegalArgumentException("请选择整合包文件");
+        }
+        final File pack = new File(path);
+        if (!pack.isFile()) {
+            throw new IllegalArgumentException("整合包文件不存在：" + pack);
+        }
+        return facade.runTask("modpack-upgrade", "升级整合包 " + entry.id,
+                new Facade.TaskBody() {
+                    @Override
+                    public String run(Task task) throws Exception {
+                        ModpackTransfer.UpgradeResult result = ModpackTransfer.applyUpgrade(
+                                pack, facade.gameDir(), entry.id, facade.instanceDir(entry.id),
+                                facade.config.getSegmentCount(), facade.config.source(),
+                                facade.config.getCurseForgeKey(), new Modpack.Listener() {
+                                    @Override
+                                    public void onLog(String line) {
+                                        task.log(line);
+                                    }
+
+                                    @Override
+                                    public void onStatus(String text) {
+                                        task.status(text);
+                                    }
+
+                                    @Override
+                                    public void onProgress(long done, long total) {
+                                        task.progress(done, total);
+                                    }
+                                }, task.cancelCheck());
+                        task.detail("snapshotId", result.snapshotId);
+                        facade.refresh();
+                        return result.summary;
+                    }
+                });
     }
 
     public Task completeDependencies(final String id) {

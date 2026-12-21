@@ -35,6 +35,10 @@ public final class PluginManifest {
     public String name = "";
     public String version = "0.0.0";
     public String coreApiVersion = ">=1.0.0 <2.0.0";
+    /** 插件语言：python（默认）或 java（进程内插件）。 */
+    public String language = "python";
+    /** Java 插件入口类；其他语言为空。 */
+    public String mainClass = "";
     public String entry = "main.py";
     public String uiType = "none";
     public String windowTitle = "";
@@ -56,7 +60,11 @@ public final class PluginManifest {
             manifest.name = Json.str(root.get("name"), manifest.id);
             manifest.version = Json.str(root.get("version"), "0.0.0");
             manifest.coreApiVersion = Json.str(root.get("core_api_version"), ">=1.0.0 <2.0.0");
-            manifest.entry = Json.str(root.get("entry"), "main.py");
+            manifest.language = Json.str(root.get("language"), "python").trim()
+                    .toLowerCase(java.util.Locale.ROOT);
+            manifest.mainClass = Json.str(root.get("main_class"), "").trim();
+            manifest.entry = Json.str(root.get("entry"),
+                    "java".equals(manifest.language) ? "plugin.jar" : "main.py");
             manifest.description = Json.str(root.get("description"), "");
             manifest.uiSdk = Json.list(root.get("sdk_modules")) != null
                     && Json.list(root.get("sdk_modules")).contains("plugin_ui");
@@ -94,13 +102,32 @@ public final class PluginManifest {
             problem = "插件要求核心 " + coreApiVersion + "，当前是 " + CORE_API;
             return;
         }
+        if (!"python".equals(language) && !"java".equals(language)) {
+            problem = "不支持的语言：" + language;
+            return;
+        }
         if (entry.contains("..") || entry.startsWith("/") || entry.contains("\\")) {
             problem = "entry 不允许跳出插件目录：" + entry;
             return;
         }
+        if ("java".equals(language)) {
+            if (!entry.toLowerCase(java.util.Locale.ROOT).endsWith(".jar")) {
+                problem = "Java 插件的 entry 必须是 .jar：" + entry;
+                return;
+            }
+            if (mainClass.isEmpty()
+                    || !mainClass.matches("[A-Za-z_$][A-Za-z0-9_$.]*")) {
+                problem = "Java 插件缺少有效的 main_class";
+                return;
+            }
+        }
         if (dir != null && !new File(dir, entry).isFile()) {
             problem = "入口文件不存在：" + entry;
         }
+    }
+
+    public boolean javaPlugin() {
+        return "java".equals(language);
     }
 
     // ---------------------------------------------------------------- 版本区间

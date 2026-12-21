@@ -37,6 +37,9 @@ public final class Capabilities {
         // 导出脱敏诊断包（日志、退出信息、环境摘要）；单独列出，避免只读插件顺手写盘
         TABLE.put("diagnose.export", new String[]{"diagnose.export"});
         TABLE.put("instance.write", new String[]{"instance.create", "instance.delete", "instance.rename"});
+        // 实例快照与回滚（只保存模组/配置等受管文件，默认不含存档；恢复前自动建回滚点）
+        TABLE.put("instance.snapshot", new String[]{"snapshot.list", "snapshot.create",
+                "snapshot.restore", "snapshot.delete"});
         TABLE.put("version.install", new String[]{"version.install", "version.repair",
                 "version.verify"});
         TABLE.put("launch.execute", new String[]{"launch.plan", "launch.launch", "launch.stop",
@@ -44,6 +47,14 @@ public final class Capabilities {
         TABLE.put("content.search", new String[]{"content.searchMods", "content.searchModpacks",
                 "content.search"});
         TABLE.put("content.install", new String[]{"content.installMod", "content.installModpack"});
+        // 只读查看实例内已安装内容与整合包描述
+        TABLE.put("content.read", new String[]{"content.mods", "content.files", "content.counts",
+                "modpack.describe"});
+        // 启用/禁用或删除实例内容（会改磁盘，与只读分开）
+        TABLE.put("content.manage", new String[]{"content.toggle", "content.delete"});
+        // 整合包导出、升级预览与带自动回滚点的原地升级
+        TABLE.put("content.transfer", new String[]{"modpack.export", "modpack.previewUpgrade",
+                "modpack.upgrade"});
         TABLE.put("auth.read", new String[]{"auth.listAccounts", "auth.selected"});
         TABLE.put("auth.write", new String[]{"auth.startDeviceFlow", "auth.pollDeviceFlow"});
         TABLE.put("plugin.data", new String[]{"plugin.data.read", "plugin.data.write",

@@ -18,9 +18,11 @@ import com.forgottenmelody.mc.FileOps;
 import com.forgottenmelody.mc.InstallRecord;
 import com.forgottenmelody.mc.InstanceLayout;
 import com.forgottenmelody.mc.InstanceScanner;
+import com.forgottenmelody.mc.InstanceSnapshot;
 import com.forgottenmelody.mc.Isolation;
 import com.forgottenmelody.mc.MinecraftLauncher;
 import com.forgottenmelody.mc.Modpack;
+import com.forgottenmelody.mc.ModpackTransfer;
 import com.forgottenmelody.mc.Modrinth;
 import com.forgottenmelody.mc.Mods;
 import com.forgottenmelody.mc.Paths;
@@ -261,6 +263,83 @@ public final class Engine {
                 out.put("recorded", record != null);
                 out.put("damaged", record == null ? -1 : record.damaged(active).size());
                 return out;
+            }
+        });
+
+        // ---- snapshot.* ----
+        dispatcher.register("snapshot.list", new Dispatcher.Method() {
+            public Object call(Map<String, Object> params) {
+                String versionId = Json.str(params.get("versionId"), config.getVersion());
+                List<Object> items = new ArrayList<Object>();
+                for (InstanceSnapshot.Info info : InstanceSnapshot.list(versionId)) {
+                    items.add(info.toMap());
+                }
+                Map<String, Object> out = new LinkedHashMap<String, Object>();
+                out.put("versionId", versionId);
+                out.put("items", items);
+                out.put("count", items.size());
+                return out;
+            }
+        });
+        dispatcher.register("snapshot.create", new Dispatcher.Method() {
+            public Object call(Map<String, Object> params) throws Exception {
+                String versionId = Json.str(params.get("versionId"), config.getVersion());
+                String label = Json.str(params.get("label"), "手动快照");
+                boolean includeSaves = Json.bool(params.get("includeSaves"), false);
+                if (label.length() > 120) label = label.substring(0, 120);
+                ensureNotRunning();
+                lock(versionId);
+                try {
+                    InstanceSnapshot.Info info = InstanceSnapshot.create(
+                            instanceDir(versionId), versionId, label, includeSaves);
+                    emit("snapshot.created", map("versionId", versionId, "snapshotId", info.id));
+                    Map<String, Object> out = info.toMap();
+                    out.put("ok", Boolean.TRUE);
+                    out.put("versionId", versionId);
+                    return out;
+                } finally {
+                    unlock(versionId);
+                }
+            }
+        });
+        dispatcher.register("snapshot.restore", new Dispatcher.Method() {
+            public Object call(Map<String, Object> params) throws Exception {
+                String versionId = Json.str(params.get("versionId"), config.getVersion());
+                String snapshotId = Json.str(params.get("snapshotId"), "");
+                if (snapshotId.trim().isEmpty()) {
+                    throw new Dispatcher.CapabilityException(Dispatcher.FAILED, "请指定 snapshotId");
+                }
+                ensureNotRunning();
+                lock(versionId);
+                try {
+                    InstanceSnapshot.RestoreResult result = InstanceSnapshot.restore(
+                            instanceDir(versionId), versionId, snapshotId.trim());
+                    emit("snapshot.restored", map("versionId", versionId, "snapshotId", snapshotId));
+                    Map<String, Object> out = result.toMap();
+                    out.put("ok", Boolean.TRUE);
+                    out.put("versionId", versionId);
+                    return out;
+                } finally {
+                    unlock(versionId);
+                }
+            }
+        });
+        dispatcher.register("snapshot.delete", new Dispatcher.Method() {
+            public Object call(Map<String, Object> params) throws Exception {
+                String versionId = Json.str(params.get("versionId"), config.getVersion());
+                String snapshotId = Json.str(params.get("snapshotId"), "");
+                ensureNotRunning();
+                lock(versionId);
+                try {
+                    boolean removed = InstanceSnapshot.delete(versionId, snapshotId.trim());
+                    Map<String, Object> out = new LinkedHashMap<String, Object>();
+                    out.put("ok", Boolean.valueOf(removed));
+                    out.put("removed", Boolean.valueOf(removed));
+                    out.put("versionId", versionId);
+                    return out;
+                } finally {
+                    unlock(versionId);
+                }
             }
         });
 
@@ -529,6 +608,243 @@ public final class Engine {
             }
         });
 
+        dispatcher.register("content.mods", new Dispatcher.Method() {
+            public Object call(Map<String, Object> params) {
+                String versionId = Json.str(params.get("versionId"), config.getVersion());
+                List<Object> items = new ArrayList<Object>();
+                for (Mods.ModFile mod : Mods.listFast(Mods.modsDir(instanceDir(versionId), false))) {
+                    Map<String, Object> item = new LinkedHashMap<String, Object>();
+                    item.put("file", mod.fileName());
+                    item.put("name", mod.name == null || mod.name.isEmpty()
+                            ? mod.fileName() : mod.name);
+                    item.put("version", mod.version == null ? "" : mod.version);
+                    item.put("loader", mod.loader == null ? "" : mod.loader);
+                    item.put("enabled", Boolean.valueOf(mod.enabled));
+                    item.put("size", Long.valueOf(mod.size));
+                    items.add(item);
+                }
+                Map<String, Object> out = new LinkedHashMap<String, Object>();
+                out.put("versionId", versionId);
+                out.put("items", items);
+                out.put("count", items.size());
+                return out;
+            }
+        });
+        dispatcher.register("content.files", new Dispatcher.Method() {
+            public Object call(Map<String, Object> params) {
+                String versionId = Json.str(params.get("versionId"), config.getVersion());
+                String kind = normalizeContentKind(Json.str(params.get("kind"), "mod"));
+                File base = instanceDir(versionId);
+                String folder = "resourcepack".equals(kind) ? "resourcepacks"
+                        : "shader".equals(kind) ? "shaderpacks"
+                        : "world".equals(kind) ? "saves"
+                        : "screenshot".equals(kind) ? "screenshots" : "mods";
+                List<Object> items = new ArrayList<Object>();
+                File[] files = new File(base, folder).listFiles();
+                if (files != null) {
+                    for (File file : files) {
+                        if (file == null || !file.exists()) continue;
+                        String lower = file.getName().toLowerCase(java.util.Locale.ROOT);
+                        if (lower.endsWith(".part") || lower.endsWith(".tmp")) continue;
+                        if (!("world".equals(kind) ? file.isDirectory() : file.isFile())) continue;
+                        Map<String, Object> item = new LinkedHashMap<String, Object>();
+                        item.put("name", file.getName());
+                        item.put("size", Long.valueOf(file.isDirectory()
+                                ? directorySize(file) : file.length()));
+                        item.put("enabled", Boolean.valueOf(!lower.endsWith(Mods.DISABLED_SUFFIX)));
+                        items.add(item);
+                    }
+                }
+                Map<String, Object> out = new LinkedHashMap<String, Object>();
+                out.put("versionId", versionId);
+                out.put("kind", kind);
+                out.put("items", items);
+                out.put("count", items.size());
+                return out;
+            }
+        });
+        dispatcher.register("content.counts", new Dispatcher.Method() {
+            public Object call(Map<String, Object> params) {
+                String versionId = Json.str(params.get("versionId"), config.getVersion());
+                File base = instanceDir(versionId);
+                Map<String, Object> out = new LinkedHashMap<String, Object>();
+                out.put("versionId", versionId);
+                out.put("mod", Integer.valueOf(countFiles(new File(base, "mods"), false)));
+                out.put("resourcepack", Integer.valueOf(countFiles(new File(base, "resourcepacks"), false)));
+                out.put("shader", Integer.valueOf(countFiles(new File(base, "shaderpacks"), false)));
+                out.put("world", Integer.valueOf(countFiles(new File(base, "saves"), true)));
+                out.put("screenshot", Integer.valueOf(countFiles(new File(base, "screenshots"), false)));
+                return out;
+            }
+        });
+        dispatcher.register("content.toggle", new Dispatcher.Method() {
+            public Object call(Map<String, Object> params) throws Exception {
+                String versionId = Json.str(params.get("versionId"), config.getVersion());
+                String file = Json.str(params.get("file"), "");
+                ensureNotRunning();
+                lock(versionId);
+                try {
+                    boolean ok = false;
+                    boolean enabled = false;
+                    for (Mods.ModFile mod : Mods.listFast(Mods.modsDir(instanceDir(versionId), false))) {
+                        if (mod.fileName().equals(file)) {
+                            boolean next = !mod.enabled;
+                            ok = Mods.setEnabled(mod, next);
+                            enabled = next;
+                            break;
+                        }
+                    }
+                    Map<String, Object> out = new LinkedHashMap<String, Object>();
+                    out.put("ok", Boolean.valueOf(ok));
+                    out.put("enabled", Boolean.valueOf(enabled));
+                    out.put("versionId", versionId);
+                    out.put("file", file);
+                    return out;
+                } finally {
+                    unlock(versionId);
+                }
+            }
+        });
+        dispatcher.register("content.delete", new Dispatcher.Method() {
+            public Object call(Map<String, Object> params) throws Exception {
+                String versionId = Json.str(params.get("versionId"), config.getVersion());
+                String kind = normalizeContentKind(Json.str(params.get("kind"), "mod"));
+                String name = Json.str(params.get("name"), "");
+                if (name.isEmpty() || name.contains("/") || name.contains("\\")
+                        || name.contains("..") || name.contains(":")) {
+                    throw new Dispatcher.CapabilityException(Dispatcher.FAILED, "文件名无效");
+                }
+                ensureNotRunning();
+                lock(versionId);
+                try {
+                    boolean ok;
+                    if ("mod".equals(kind)) {
+                        ok = false;
+                        for (Mods.ModFile mod : Mods.listFast(Mods.modsDir(instanceDir(versionId), false))) {
+                            if (mod.fileName().equals(name)) {
+                                ok = Mods.delete(mod);
+                                break;
+                            }
+                        }
+                    } else if ("resourcepack".equals(kind) || "shader".equals(kind)) {
+                        File dir = new File(instanceDir(versionId),
+                                "resourcepack".equals(kind) ? "resourcepacks" : "shaderpacks");
+                        File target = new File(dir, name);
+                        ok = dir.isDirectory() && target.isFile() && target.delete();
+                    } else if ("world".equals(kind)) {
+                        com.forgottenmelody.mc.VersionArchive.removeWorld(
+                                instanceDir(versionId), name);
+                        ok = true;
+                    } else {
+                        ok = false;
+                    }
+                    Map<String, Object> out = new LinkedHashMap<String, Object>();
+                    out.put("ok", Boolean.valueOf(ok));
+                    out.put("removed", Boolean.valueOf(ok));
+                    out.put("versionId", versionId);
+                    out.put("kind", kind);
+                    out.put("name", name);
+                    return out;
+                } finally {
+                    unlock(versionId);
+                }
+            }
+        });
+        dispatcher.register("modpack.describe", new Dispatcher.Method() {
+            public Object call(Map<String, Object> params) throws Exception {
+                String path = Json.str(params.get("path"), "");
+                File pack = new File(path);
+                if (!pack.isFile()) {
+                    throw new Dispatcher.CapabilityException(Dispatcher.NOT_FOUND,
+                            "整合包不存在：" + path);
+                }
+                Modpack.Result result = Modpack.describe(pack);
+                Map<String, Object> out = new LinkedHashMap<String, Object>();
+                out.put("format", result.format == null ? "" : result.format.name());
+                out.put("packId", result.packId == null ? "" : result.packId);
+                out.put("packName", result.packName == null ? "" : result.packName);
+                out.put("packVersion", result.packVersion == null ? "" : result.packVersion);
+                out.put("mcVersion", result.mcVersion == null ? "" : result.mcVersion);
+                out.put("loaderName", result.loaderName == null ? "" : result.loaderName);
+                return out;
+            }
+        });
+        dispatcher.register("modpack.export", new Dispatcher.Method() {
+            public Object call(Map<String, Object> params) throws Exception {
+                final String versionId = Json.str(params.get("versionId"), config.getVersion());
+                String path = Json.str(params.get("path"), "").trim();
+                lock(versionId);
+                try {
+                    ModpackTransfer.ExportResult result = ModpackTransfer.export(
+                            new File(config.getGameDir()), versionId, instanceDir(versionId),
+                            path.isEmpty() ? null : new File(path));
+                    Map<String, Object> out = result.toMap();
+                    out.put("ok", Boolean.TRUE);
+                    out.put("versionId", versionId);
+                    return out;
+                } finally {
+                    unlock(versionId);
+                }
+            }
+        });
+        dispatcher.register("modpack.previewUpgrade", new Dispatcher.Method() {
+            public Object call(Map<String, Object> params) throws Exception {
+                String versionId = Json.str(params.get("versionId"), config.getVersion());
+                String path = Json.str(params.get("path"), "");
+                File pack = new File(path);
+                if (!pack.isFile()) {
+                    throw new Dispatcher.CapabilityException(Dispatcher.NOT_FOUND,
+                            "整合包不存在：" + path);
+                }
+                ModpackTransfer.Preview preview = ModpackTransfer.preview(
+                        pack, new File(config.getGameDir()), versionId, instanceDir(versionId));
+                Map<String, Object> out = preview.toMap();
+                out.put("versionId", versionId);
+                return out;
+            }
+        });
+        dispatcher.register("modpack.upgrade", new Dispatcher.Method() {
+            public Object call(Map<String, Object> params) throws Exception {
+                final String versionId = Json.str(params.get("versionId"), config.getVersion());
+                String path = Json.str(params.get("path"), "");
+                File pack = new File(path);
+                if (!pack.isFile()) {
+                    throw new Dispatcher.CapabilityException(Dispatcher.NOT_FOUND,
+                            "整合包不存在：" + path);
+                }
+                ensureNotRunning();
+                lock(versionId);
+                try {
+                    ModpackTransfer.UpgradeResult result = ModpackTransfer.applyUpgrade(
+                            pack, new File(config.getGameDir()), versionId, instanceDir(versionId),
+                            config.getSegmentCount(), DownloadSources.OFFICIAL,
+                            config.getCurseForgeKey(), new Modpack.Listener() {
+                                public void onLog(String line) {
+                                    emit("modpack.progress", map("versionId", versionId,
+                                            "log", line));
+                                }
+
+                                public void onStatus(String status) {
+                                    emit("modpack.progress", map("versionId", versionId,
+                                            "status", status));
+                                }
+
+                                public void onProgress(long done, long total) {
+                                    emit("modpack.progress", map("versionId", versionId,
+                                            "done", done, "total", total));
+                                }
+                            }, null);
+                    emit("modpack.upgraded", map("versionId", versionId,
+                            "snapshotId", result.snapshotId));
+                    Map<String, Object> out = result.toMap();
+                    out.put("versionId", versionId);
+                    return out;
+                } finally {
+                    unlock(versionId);
+                }
+            }
+        });
+
         // ---- auth.* ----
         dispatcher.register("auth.listAccounts", new Dispatcher.Method() {
             public Object call(Map<String, Object> params) {
@@ -733,9 +1049,55 @@ public final class Engine {
         return com.forgottenmelody.util.Platform.openUrl(url);
     }
 
+    private void ensureNotRunning() throws Dispatcher.CapabilityException {
+        if (running != null && running.isRunning()) {
+            throw new Dispatcher.CapabilityException(Dispatcher.FAILED,
+                    "游戏正在运行，暂不能修改实例或快照");
+        }
+    }
+
+    private File instanceDir(String versionId) {
+        return InstanceLayout.activeDir(new File(config.getGameDir()), versionId,
+                config.getIsolation(), config.getInstanceDir(versionId));
+    }
+
+    private static String normalizeContentKind(String kind) {
+        String k = kind == null ? "" : kind.trim().toLowerCase(java.util.Locale.ROOT);
+        if ("resourcepacks".equals(k) || "resource_pack".equals(k)) return "resourcepack";
+        if ("shaders".equals(k) || "shaderpacks".equals(k) || "shaderpack".equals(k)) return "shader";
+        if ("worlds".equals(k) || "saves".equals(k)) return "world";
+        if ("screenshots".equals(k)) return "screenshot";
+        return k.isEmpty() ? "mod" : k;
+    }
+
+    private static long directorySize(File dir) {
+        if (dir == null) return 0L;
+        if (dir.isFile()) return dir.length();
+        long total = 0L;
+        File[] children = dir.listFiles();
+        if (children != null) {
+            for (File child : children) {
+                total += directorySize(child);
+            }
+        }
+        return total;
+    }
+
+    private static int countFiles(File dir, boolean directories) {
+        File[] files = dir == null ? null : dir.listFiles();
+        if (files == null) return 0;
+        int count = 0;
+        for (File file : files) {
+            if (file == null) continue;
+            String lower = file.getName().toLowerCase(java.util.Locale.ROOT);
+            if (lower.endsWith(".part") || lower.endsWith(".tmp")) continue;
+            if (directories ? file.isDirectory() : file.isFile()) count++;
+        }
+        return count;
+    }
+
     private File modsDir(String versionId) {
-        File gameDir = new File(config.getGameDir());
-        File active = InstanceLayout.activeDir(gameDir, versionId, config.getIsolation(), "");
+        File active = instanceDir(versionId);
         File mods = new File(active, "mods");
         mods.mkdirs();
         return mods;

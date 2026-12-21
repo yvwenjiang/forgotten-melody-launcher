@@ -31,7 +31,9 @@ PLUGINS = os.path.join(ROOT, "plugins")
 KNOWN_CAPABILITIES = {
     "instance.read", "instance.write", "version.install", "launch.execute",
     "content.search", "content.install", "auth.read", "auth.write",
-    "plugin.data", "event.read", "plugin.ui", "diagnose.read", "plugin.api",
+    "plugin.data", "event.read", "plugin.ui", "diagnose.read", "diagnose.export",
+    "plugin.api", "instance.snapshot", "content.read", "content.manage",
+    "content.transfer",
 }
 
 PASS = 0
