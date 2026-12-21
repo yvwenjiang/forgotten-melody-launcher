@@ -1,0 +1,176 @@
+name: Build and publish release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: '要创建或更新的 Release 标签'
+        required: true
+        default: 'v1.0.0-release'
+        type: string
+
+permissions:
+  contents: write
+
+env:
+  JAVA_VERSION: '17'
+
+jobs:
+  linux:
+    name: Linux x86_64 packages
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout launcher
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: ${{ env.JAVA_VERSION }}
+          cache: maven
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.x'
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@nightly
+        with:
+          targets: x86_64-unknown-linux-gnu
+          components: rust-src
+
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y zopfli zip
+
+      - name: Build Linux jars and modules
+        run: |
+          ./scripts/build.sh --no-exe
+          test -f dist/linux/launcher-core.jar
+          test -f dist/linux/launcher-ui.jar
+          test -f dist/modules/rtml-tui.jar
+          test -f dist/modules/voxel-web.jar
+
+      - name: Build release archives and plugin package
+        env:
+          PLUGIN_REPO: https://github.com/yvwenjiang/forgotten-melody-plugins.git
+        run: |
+          bash scripts/ci-package.sh build/ci-release
+          test -n "$(find build/ci-release -name 'unfinished-strings-swing-*-linux-x86_64.tar.gz' -print -quit)"
+          cat build/ci-release/SHA256SUMS
+
+      - name: Upload Linux packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-linux
+          path: build/ci-release/*
+          if-no-files-found: error
+
+  windows:
+    name: Windows x86_64 executable
+    runs-on: windows-2022
+    steps:
+      - name: Checkout launcher
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: ${{ env.JAVA_VERSION }}
+          cache: maven
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.x'
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Download Launch4j
+        shell: bash
+        run: bash scripts/get-launch4j.sh
+
+      - name: Build Windows executable
+        shell: pwsh
+        run: ./scripts/build.ps1 -NoProguard -NoFemtojar
+
+      - name: Verify executable
+        shell: pwsh
+        run: |
+          if (-not (Test-Path dist/windows/unfinished-strings.exe)) { throw '缺少 Windows EXE' }
+          Get-Item dist/windows/unfinished-strings.exe
+
+      - name: Upload Windows package
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-windows
+          path: dist/windows/unfinished-strings.exe
+          if-no-files-found: error
+
+  publish:
+    name: Publish GitHub Release
+    needs: [linux, windows]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Download Linux packages
+        uses: actions/download-artifact@v4
+        with:
+          name: release-linux
+          path: release
+
+      - name: Download Windows package
+        uses: actions/download-artifact@v4
+        with:
+          name: release-windows
+          path: release
+
+      - name: Calculate checksums
+        working-directory: release
+        run: find . -maxdepth 1 -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS
+
+      - name: Select release tag
+        id: release
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_TAG: ${{ inputs.release_tag }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          if [[ "$EVENT_NAME" == workflow_dispatch ]]; then
+            echo "tag=$INPUT_TAG" >> "$GITHUB_OUTPUT"
+          else
+            echo "tag=$REF_NAME" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Decide prerelease channel
+        id: channel
+        env:
+          TAG: ${{ steps.release.outputs.tag }}
+        run: |
+          if [[ "$TAG" =~ (alpha|beta|rc|test) ]]; then
+            echo "prerelease=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "prerelease=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Publish assets
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.release.outputs.tag }}
+          name: 未尽之弦 ${{ steps.release.outputs.tag }}
+          generate_release_notes: true
+          prerelease: ${{ steps.channel.outputs.prerelease }}
+          files: release/*

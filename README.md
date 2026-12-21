@@ -36,6 +36,21 @@
 
 当前主线为 **v1.0.0 正式版**。此前的 v10.0.0 属于 Alpha 版本系列，历史实现与记录继续保留在仓库中。
 
+## 在 GitHub Actions 上一键编译
+
+仓库自带 `.github/workflows/release.yml`。在 GitHub 的 **Actions → Build and publish release → Run workflow** 中输入 Release 标签即可；向仓库推送 `v*` 标签也会自动触发同一流程。
+
+工作流使用 GitHub runner 编译 Linux x86_64 和 Windows x86_64，生成现代桌面、RTML TUI、本地 Web、无头核心服务压缩包、Windows 单文件 EXE，以及插件仓库中的 `terracotta-play` ZIP。构建结束后会自动创建或更新 GitHub Release，并附带 `SHA256SUMS`。生成的 `dist/` 和 `build/` 内容只存在于 runner 与 Release 资产，不提交到源码仓库。
+
+本地也可以执行：
+
+```bash
+./scripts/build.sh --no-exe
+./scripts/ci-package.sh build/ci-release
+```
+
+`ci-package.sh` 假定 Java/Rust 主构建已经完成，负责整理四种 Linux 归档、拉取插件仓库并打包陶瓦联机示例。Windows EXE 由 Actions 的 Windows runner 执行 `scripts/build.ps1` 和 Launch4j 生成。
+
 ## 快速开始
 
 从 [GitHub Releases](https://github.com/yvwenjiang/forgotten-melody-launcher/releases) 下载适合系统和架构的包。启动器需要 **Java 8 或以上**，Minecraft 所需的 Java 由游戏版本决定。
