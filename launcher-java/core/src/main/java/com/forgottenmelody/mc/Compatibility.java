@@ -14,8 +14,12 @@ import java.io.File;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * 启动前兼容性检查。
@@ -157,6 +161,10 @@ public final class Compatibility {
             r.issues.add(new Issue(true, "版本 JSON 无法解析：" + json.getAbsolutePath()));
             return r;
         }
+        VersionInfo mergedInfo = loadMerged(gameDir, versionId);
+        if (mergedInfo == null) {
+            mergedInfo = info;
+        }
 
         // 客户端 jar：本版本目录或继承父版本目录至少有一个 jar。
         File clientJar = findClientJar(gameDir, versionId, info, 0);
@@ -205,9 +213,11 @@ public final class Compatibility {
         }
 
         File natives = new File(dir, versionId + "-natives");
-        if (needsNatives(info) && !natives.isDirectory()) {
+        if (needsNatives(mergedInfo) && !natives.isDirectory()) {
             r.issues.add(new Issue(false, "原生库将在首次启动时自动下载（" + natives.getName() + "）。"));
         }
+        checkLibraries(r, gameDir, mergedInfo, java);
+        checkLibraryConflicts(r, gameDir, versionId);
 
         String lower = versionId.toLowerCase();
         if (lower.contains("optifine") && !hasForgeProfile(gameDir)) {
@@ -454,12 +464,234 @@ public final class Compatibility {
     }
 
     private static boolean needsNatives(VersionInfo vi) {
+        if (vi == null) {
+            return false;
+        }
         for (VersionInfo.Library lib : vi.libraries) {
             if (!lib.natives.isEmpty()) {
                 return true;
             }
         }
         return false;
+    }
+
+    /** 读取带 inheritsFrom 合并的版本信息；失败时返回 null。 */
+    private static VersionInfo loadMerged(File gameDir, String versionId) {
+        String id = versionId;
+        Set<String> seen = new LinkedHashSet<String>();
+        List<VersionInfo> chain = new ArrayList<VersionInfo>();
+        for (int depth = 0; depth < 8 && id != null && !id.isEmpty(); depth++) {
+            if (!seen.add(id)) {
+                break;
+            }
+            File json = new File(new File(new File(gameDir, "versions"), id), id + ".json");
+            VersionInfo info = readVersion(json);
+            if (info == null) {
+                break;
+            }
+            chain.add(info);
+            id = info.inheritsFrom;
+        }
+        if (chain.isEmpty()) {
+            return null;
+        }
+        VersionInfo merged = chain.get(0);
+        for (int i = 1; i < chain.size(); i++) {
+            merged.merge(chain.get(i));
+        }
+        return merged;
+    }
+
+    private static void checkLibraries(Report r, File gameDir, VersionInfo merged,
+                                       JavaRuntime java) {
+        if (merged == null) {
+            return;
+        }
+        File libRoot = new File(gameDir, "libraries");
+        String os = currentOs();
+        String arch = currentArch();
+        boolean x64 = java == null || java.x64;
+        int missing = 0;
+        int missingNatives = 0;
+        List<String> samples = new ArrayList<String>();
+        List<String> nativeSamples = new ArrayList<String>();
+        for (VersionInfo.Library lib : merged.libraries) {
+            if (!libraryApplies(lib, os, arch)) {
+                continue;
+            }
+            String classifierFromName = classifierFromName(lib.name);
+            boolean modernNatives = classifierFromName != null
+                    && classifierFromName.startsWith("natives-");
+            if (!lib.natives.isEmpty()) {
+                String raw = lib.natives.get(os);
+                if (raw == null || raw.isEmpty()) {
+                    continue;
+                }
+                String classifier = raw.replace("${arch}", x64 ? "64" : "32")
+                        .replace("${arch32}", "32");
+                if (classifier.contains("${")) {
+                    continue;
+                }
+                VersionInfo.Download d = lib.classifiers.get(classifier);
+                String path = d != null && d.path != null && !d.path.isEmpty()
+                        ? d.path : mavenPath(lib, classifier);
+                if (path != null && !new File(libRoot, path).isFile()) {
+                    missing++;
+                    missingNatives++;
+                    addSample(nativeSamples, path);
+                    addSample(samples, path);
+                }
+                if (lib.artifactPath != null || lib.artifactUrl != null) {
+                    String mainPath = lib.artifactPath != null && !lib.artifactPath.isEmpty()
+                            ? lib.artifactPath : mavenPath(lib, null);
+                    if (mainPath != null && !new File(libRoot, mainPath).isFile()) {
+                        missing++;
+                        addSample(samples, mainPath);
+                    }
+                }
+            } else {
+                String path = lib.artifactPath != null && !lib.artifactPath.isEmpty()
+                        ? lib.artifactPath
+                        : mavenPath(lib, modernNatives ? classifierFromName : null);
+                if (path == null || new File(libRoot, path).isFile()) {
+                    continue;
+                }
+                missing++;
+                addSample(samples, path);
+                if (modernNatives || lib.name.toLowerCase(Locale.ROOT).contains("lwjgl")) {
+                    missingNatives++;
+                    addSample(nativeSamples, path);
+                }
+            }
+        }
+        if (missingNatives > 0) {
+            r.issues.add(new Issue(false, "LWJGL/原生库文件缺失 " + missingNatives
+                    + " 个（如 " + String.join("、", nativeSamples)
+                    + "），启动时会尝试自动下载；若失败请在版本管理执行校验/修复。"));
+        }
+        if (missing > 0) {
+            r.issues.add(new Issue(false, "运行库文件缺失 " + missing
+                    + " 个（如 " + String.join("、", samples)
+                    + "），启动时会尝试自动补齐；若仍失败请执行校验/修复。"));
+        }
+    }
+
+    private static void addSample(List<String> samples, String path) {
+        if (samples.size() < 3 && !samples.contains(path)) {
+            samples.add(path);
+        }
+    }
+
+    /** 继承链里同一核心库（ASM/Mixin/LaunchWrapper/LWJGL 等）出现多个版本时提醒。 */
+    private static void checkLibraryConflicts(Report r, File gameDir, String versionId) {
+        Map<String, Set<String>> versions = new LinkedHashMap<String, Set<String>>();
+        String id = versionId;
+        Set<String> seenIds = new LinkedHashSet<String>();
+        for (int depth = 0; depth < 8 && id != null && !id.isEmpty(); depth++) {
+            if (!seenIds.add(id)) {
+                break;
+            }
+            File json = new File(new File(new File(gameDir, "versions"), id), id + ".json");
+            VersionInfo info = readVersion(json);
+            if (info == null) {
+                break;
+            }
+            for (VersionInfo.Library lib : info.libraries) {
+                if (!isCoreLibrary(lib.name)) {
+                    continue;
+                }
+                String[] parts = lib.name.split(":");
+                if (parts.length < 3) {
+                    continue;
+                }
+                String key = parts[0] + ":" + parts[1];
+                Set<String> set = versions.get(key);
+                if (set == null) {
+                    set = new LinkedHashSet<String>();
+                    versions.put(key, set);
+                }
+                set.add(parts[2]);
+            }
+            id = info.inheritsFrom;
+        }
+        List<String> conflicts = new ArrayList<String>();
+        for (Map.Entry<String, Set<String>> e : versions.entrySet()) {
+            if (e.getValue().size() > 1) {
+                conflicts.add(e.getKey() + "=" + e.getValue());
+            }
+        }
+        if (!conflicts.isEmpty()) {
+            r.issues.add(new Issue(false, "继承链中存在多个版本的核心库："
+                    + String.join("、", conflicts)
+                    + "；启动器会选取最高版本，若仍报重复 ASM/Mixin 类请清理模组自带旧库。"));
+        }
+    }
+
+    private static boolean isCoreLibrary(String name) {
+        String lower = name == null ? "" : name.toLowerCase(Locale.ROOT);
+        return lower.startsWith("org.ow2.asm:")
+                || lower.startsWith("org.spongepowered:mixin:")
+                || lower.startsWith("net.fabricmc:sponge-mixin:")
+                || lower.startsWith("net.minecraft:launchwrapper:")
+                || lower.startsWith("org.lwjgl:")
+                || lower.startsWith("com.google.guava:")
+                || lower.startsWith("org.apache.logging.log4j:");
+    }
+
+    private static String currentOs() {
+        return com.forgottenmelody.util.Platform.isWindows() ? "windows"
+                : com.forgottenmelody.util.Platform.isMac() ? "osx" : "linux";
+    }
+
+    private static String currentArch() {
+        String arch = System.getProperty("os.arch", "").toLowerCase(Locale.ROOT);
+        if (arch.contains("aarch64") || arch.contains("arm64")) {
+            return "arm64";
+        }
+        if (arch.equals("x86") || arch.contains("i386") || arch.contains("i486")
+                || arch.contains("i586") || arch.contains("i686")) {
+            return "x86";
+        }
+        return "x86_64";
+    }
+
+    private static boolean libraryApplies(VersionInfo.Library lib, String os, String arch) {
+        if (lib.rules.isEmpty()) {
+            return true;
+        }
+        boolean allowed = false;
+        for (VersionInfo.Rule r : lib.rules) {
+            boolean osMatches = (r.osName == null || r.osName.equals(os))
+                    && (r.arch == null || r.arch.equals(arch));
+            if (osMatches) {
+                allowed = r.allow;
+            }
+        }
+        return allowed;
+    }
+
+    private static String classifierFromName(String name) {
+        if (name == null) {
+            return null;
+        }
+        String[] parts = name.split(":");
+        return parts.length >= 4 ? parts[3] : null;
+    }
+
+    private static String mavenPath(VersionInfo.Library lib, String classifier) {
+        String[] parts = lib.name.split(":");
+        if (parts.length < 3) {
+            return null;
+        }
+        String group = parts[0].replace('.', '/');
+        String artifact = parts[1];
+        String version = parts[2];
+        StringBuilder sb = new StringBuilder(group).append('/').append(artifact).append('/')
+                .append(version).append('/').append(artifact).append('-').append(version);
+        if (classifier != null) {
+            sb.append('-').append(classifier);
+        }
+        return sb.append(".jar").toString();
     }
 
     private static boolean hasForgeProfile(File gameDir) {
